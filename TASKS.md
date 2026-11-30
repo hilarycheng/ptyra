@@ -910,7 +910,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
 使用者只批准寫入以下 7 個 TASK，**尚未 APPROVE 實作**。全部保持 `[ ]`，每次實作仍需指定一個 TASK。UI 使用英文，沿用 Native Wayland renderer，唔加入 GTK、Qt 或 WebView。SSH 操作由 user 主動決定；唔自動 query、選擇 TERM、fallback、重連、安裝 software 或儲存 host 設定。
 
-- [ ] **TASK-203 — Right-click context menu 同 input ownership**
+- [x] **TASK-203 — Right-click context menu 同 input ownership**
   - **Dependencies:** `TASK-130`, `TASK-133`, `TASK-134`, `TASK-140`, `TASK-158`, `TASK-162`, `TASK-175` | **Unit Test:** `runtime_context_menu_preserves_input_ownership`
   - **Done:** Native UI 提供 Settings、SSH Session、Help、About 入口；未完成入口標示 unavailable，唔執行 placeholder action。冇 mouse reporting 時普通右鍵開選單；有 mouse reporting 時普通右鍵交畀程式；Shift + right-click 開本機選單。支援 mouse、keyboard navigation、Enter 同 Escape；選單限制喺可見範圍，切 Tab／失焦／關 Tab 時關閉。開選單唔發送 shell command；選單消耗嘅 press/release/repeat／IME input 唔漏入 PTY，唔重複觸發 selection、Paste 或 mouse report。
   - **Verification:** Fake pointer/key/focus sequences 驗證上述 ownership 同 lifecycle；加跑 Selection、Clipboard、IME、Tabs 同 mouse reporting regression。真 Sway 驗證選單位置、操作同 TUI mouse reporting。

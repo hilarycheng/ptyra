@@ -18,6 +18,7 @@ mod ime;
 mod keyboard;
 #[cfg(test)]
 mod kitty_tests;
+mod menu;
 mod mouse;
 mod paste;
 mod pointer;
@@ -199,6 +200,7 @@ struct Runtime {
     seat_name: Option<u32>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wayland_client::protocol::wl_pointer::WlPointer>,
+    menu: Option<menu::Menu>,
     pointer_input: pointer::PointerInput,
     selection_input: selection::SelectionInput,
     wheel: scroll::Wheel,
@@ -248,6 +250,7 @@ fn new_runtime(config: crate::config::Config, raster: raster::Raster) -> Result<
         seat_name: None,
         keyboard: None,
         pointer: None,
+        menu: None,
         pointer_input: pointer::PointerInput::default(),
         selection_input: selection::SelectionInput::with_limit(config.clipboard_bytes),
         wheel: scroll::Wheel::default(),
@@ -829,6 +832,15 @@ impl Runtime {
             &mut overlays,
             damage::Band::new(height - overlay_height, height),
         );
+        let menu_layout = self.menu.as_ref().and_then(|menu| {
+            menu.layout(
+                self.paint.buffer_size,
+                (self.raster.cell_width, self.raster.cell_height),
+            )
+        });
+        if let Some(layout) = &menu_layout {
+            damage::Band::add(&mut overlays, layout.damage());
+        }
         let plan = self.damage.prepare(
             damage::View {
                 tab: active,
@@ -919,6 +931,9 @@ impl Runtime {
         } else {
             None
         };
+        if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
+            menu.draw(layout, &mut self.raster, width, &mut self.pixels)?;
+        }
         let slot = self.slots[index].as_mut().ok_or("frame slot unavailable")?;
         if let Some(stale) = self.damage.stale(index) {
             write_frame_rows(&slot.file, &self.pixels, width, stale)?;
@@ -956,7 +971,7 @@ impl Runtime {
                 size: content_size,
                 cell: (self.raster.cell_width, self.raster.cell_height),
             },
-            notice.is_some() || presented.is_some(),
+            notice.is_some() || presented.is_some() || self.menu.is_some(),
         );
         if !selecting {
             self.tabs.sync_presented();

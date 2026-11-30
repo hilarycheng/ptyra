@@ -183,7 +183,7 @@ def main():
             env["SHELL"] = str(wrapper)
             if os.environ.get("PTYRA_TEST_TRACE"):
                 env["PTYRA_TRACE_INPUT"] = "1"
-            if os.environ.get("PTYRA_TEST_MOUSE") or os.environ.get("PTYRA_TEST_POINTER") or os.environ.get("PTYRA_TEST_CLIPBOARD_RECEIVE") or os.environ.get("PTYRA_TEST_SCROLL") or os.environ.get("PTYRA_TEST_HISTORY_SELECTION"):
+            if os.environ.get("PTYRA_TEST_MOUSE") or os.environ.get("PTYRA_TEST_POINTER") or os.environ.get("PTYRA_TEST_CLIPBOARD_RECEIVE") or os.environ.get("PTYRA_TEST_SCROLL") or os.environ.get("PTYRA_TEST_HISTORY_SELECTION") or os.environ.get("PTYRA_TEST_MENU"):
                 env["PTYRA_TRACE_POINTER"] = "1"
             if os.environ.get("PTYRA_TEST_CLIPBOARD_DEVICE") or os.environ.get("PTYRA_TEST_PRIMARY") or os.environ.get("PTYRA_TEST_NO_PRIMARY"):
                 env["PTYRA_TRACE_CLIPBOARD"] = "1"
@@ -309,6 +309,9 @@ def main():
             if os.environ.get("PTYRA_TEST_MOUSE"):
                 from native_mouse import check_mouse
                 check_mouse(root, env, keyboard, app, wait_until, ipc, nodes, u32)
+            if os.environ.get("PTYRA_TEST_MENU"):
+                from native_menu import check_menu
+                check_menu(root, env, keyboard, wait_until, u32)
             if os.environ.get("PTYRA_TEST_SELECTION_SNAPSHOT"):
                 from native_selection_snapshot import check_selection_snapshot
                 check_selection_snapshot(root, env, keyboard, wait_until, ipc, nodes, u32)

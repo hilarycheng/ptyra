@@ -27,6 +27,20 @@ pub(super) struct Routed {
     pub position: Point,
     pub kind: Kind,
 }
+impl Routed {
+    fn opens_menu(&self, origin: u32, size: (u32, u32), reporting: bool, shift: bool) -> bool {
+        matches!(
+            self.kind,
+            Kind::Button {
+                button: 273,
+                pressed: true,
+                ..
+            }
+        ) && (!reporting || shift)
+            && (0.0..f64::from(size.0)).contains(&self.position.x())
+            && (0.0..f64::from(size.1)).contains(&(self.position.y() - f64::from(origin)))
+    }
+}
 #[derive(Default)]
 pub(super) struct PointerInput {
     focus: PointerFocus,
@@ -114,6 +128,7 @@ impl Runtime {
         self.paint.dirty |= self.selection_input.cancel(&mut self.tabs);
     }
     pub(super) fn remove_pointer(&mut self) {
+        self.close_menu();
         self.cancel_pointer_drag();
         if let Some(pointer) = self.pointer.take() {
             pointer.release();
@@ -171,6 +186,38 @@ impl Runtime {
             };
             eprintln!("Ptyra pointer: {kind}");
         }
+        let (origin, size) = self.content_geometry();
+        let geometry = super::selection::Geometry {
+            origin,
+            size,
+            cell: (self.raster.cell_width, self.raster.cell_height),
+        };
+        let modifiers = self
+            .input
+            .map
+            .as_ref()
+            .map(|map| map.modifiers())
+            .unwrap_or_default();
+        if self.menu.is_some() {
+            // Finish only a press the application already received before the menu opened.
+            if matches!(event.kind, Kind::Button { pressed: false, .. })
+                && self
+                    .pointer_input
+                    .mouse
+                    .route(
+                        &mut self.tabs,
+                        &event,
+                        geometry,
+                        modifiers,
+                        self.input.focus.target(),
+                    )
+                    .is_err()
+            {
+                self.show_clipboard_notice(super::notice::Notice::MouseRejected);
+            }
+            self.menu_pointer(&event);
+            return;
+        }
         if let Kind::Button {
             button: 272,
             pressed: true,
@@ -193,18 +240,33 @@ impl Runtime {
         {
             return;
         }
-        let (origin, size) = self.content_geometry();
-        let geometry = super::selection::Geometry {
-            origin,
-            size,
-            cell: (self.raster.cell_width, self.raster.cell_height),
-        };
-        let modifiers = self
-            .input
-            .map
-            .as_ref()
-            .map(|map| map.modifiers())
-            .unwrap_or_default();
+        if self.paint.geometry_presented
+            && self.input.focus.target() == Some(event.target)
+            && self
+                .tabs
+                .get(event.target.tab)
+                .and_then(|tab| tab.terminal().mode())
+                .is_some_and(|mode| {
+                    event.opens_menu(
+                        origin,
+                        size,
+                        mode.intersects(alacritty_terminal::term::TermMode::MOUSE_MODE),
+                        modifiers.shift(),
+                    )
+                })
+        {
+            let menu = super::menu::Menu::new(event.position);
+            if menu.layout(self.paint.buffer_size, geometry.cell).is_some() {
+                self.wheel.reset();
+                self.pointer_input.cancel_drag();
+                self.selection_input.cancel(&mut self.tabs);
+                self.input.repeat.cancel();
+                self.menu = Some(menu);
+                self.sync_ime_focus();
+                self.paint.dirty = true;
+            }
+            return;
+        }
         match self.pointer_input.mouse.route(
             &mut self.tabs,
             &event,
@@ -430,6 +492,33 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_right_click_respects_reporting_shift_and_content_geometry() {
+        let target = FocusTarget {
+            window: WindowId(1),
+            tab: TabId(1),
+        };
+        for (x, y, pressed, reporting, shift, expected) in [
+            (10., 40., true, false, false, true),
+            (10., 40., true, true, false, false),
+            (10., 40., true, true, true, true),
+            (10., 40., false, false, true, false),
+            (10., 19., true, false, true, false),
+            (100., 40., true, false, true, false),
+            (10., 120., true, false, true, false),
+        ] {
+            let event = Routed {
+                target,
+                position: Point::new(x, y).unwrap(),
+                kind: Kind::Button {
+                    button: 273,
+                    pressed,
+                    serial: 1,
+                },
+            };
+            assert_eq!(event.opens_menu(20, (100, 100), reporting, shift), expected);
+        }
+    }
     #[test]
     fn viewport_scroll_preserves_mouse_press_ownership() {
         use crate::{

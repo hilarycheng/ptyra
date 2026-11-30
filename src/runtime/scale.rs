@@ -117,6 +117,7 @@ impl Runtime {
         );
         let size = buffer_size(self.paint.size, factor).expect("validated logical surface size");
         if self.paint.scale != factor || self.paint.buffer_size != size {
+            self.close_menu();
             self.raster.set_scale(factor);
             self.paint.scale = factor;
             self.paint.buffer_size = size;

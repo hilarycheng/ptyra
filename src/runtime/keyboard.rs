@@ -37,6 +37,26 @@ impl KeyboardInput {
         self.consumed.clear();
         self.action = None;
     }
+    fn menu_press(&mut self, code: u32, pressed: bool) -> Result<Option<TranslatedKey>> {
+        self.repeat.cancel();
+        if !pressed {
+            self.consumed.remove(&code);
+            return Ok(None);
+        }
+        if self.consumed.contains(&code) {
+            return Ok(None);
+        }
+        let (Some(map), Some(route)) = (&self.map, self.focus.route_key(code, true)) else {
+            return Ok(None);
+        };
+        let key = map
+            .translate(route, false)
+            .map_err(|_| "key translation failed")?;
+        if key.is_some() {
+            self.consumed.insert(code);
+        }
+        Ok(key)
+    }
     pub fn key(
         &mut self,
         code: u32,
@@ -204,6 +224,9 @@ impl Runtime {
             self.input.clear_focus();
             self.running = false;
         }
+        if previous == Some(id) {
+            self.close_menu();
+        }
         self.sync_focus_reports();
         self.sync_ime_focus();
         self.paint.dirty = true;
@@ -214,6 +237,7 @@ impl Runtime {
             self.cancel_pointer_drag();
             self.input.retarget(id);
             self.pointer_input.retarget(id);
+            self.close_menu();
             self.sync_focus_reports();
             self.sync_ime_focus();
             self.paint.dirty = true;
@@ -295,6 +319,7 @@ impl Runtime {
         }
         self.cancel_pointer_drag();
         self.input.clear_focus();
+        self.close_menu();
         self.input.map = None;
         self.sync_focus_reports();
         self.sync_ime_focus();
@@ -313,12 +338,18 @@ impl Runtime {
                 }
                 self.input.map = Some(read_keymap(&File::from(fd), size as usize)?);
             }
-            wl_keyboard::Event::Enter { surface, .. }
+            wl_keyboard::Event::Enter { surface, keys, .. }
                 if self.surface.as_ref() == Some(&surface) =>
             {
                 self.cancel_paste();
                 self.cancel_pointer_drag();
                 self.input.clear_focus();
+                self.close_menu();
+                // A key held across focus changes has no press in this focus epoch.
+                self.input.consumed.extend(
+                    keys.chunks_exact(4)
+                        .map(|bytes| u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+                );
                 self.paint.dirty = true;
                 if let Some(id) = self.tabs.active() {
                     self.input.focus.enter(WindowId(1), id);
@@ -334,6 +365,7 @@ impl Runtime {
                 self.primary.clear_external_offers();
                 self.cancel_pointer_drag();
                 self.input.clear_focus();
+                self.close_menu();
                 self.sync_focus_reports();
                 self.sync_ime_focus();
                 self.paint.dirty = true;
@@ -388,6 +420,12 @@ impl Runtime {
                         serial,
                         crate::clipboard::InputSerialEvent::KeyPress,
                     );
+                }
+                if self.menu.is_some() {
+                    if let Some(key) = self.input.menu_press(key, pressed)? {
+                        self.menu_key(&key);
+                    }
+                    return Ok(());
                 }
                 if self.paste_prompt_key(key, pressed)? {
                     return Ok(());
@@ -470,6 +508,46 @@ mod tests {
         keymap::{Keymap, Modifiers},
     };
     const LEGACY: KeyboardFlags = KeyboardFlags::empty();
+
+    #[test]
+    fn menu_owns_key_press_repeat_and_release_after_dismissal() {
+        let clock = FakeClock::default();
+        let mut input = KeyboardInput {
+            map: Some(
+                Keymap::from_bytes(include_bytes!("../../tests/fixtures/keypad.xkb")).unwrap(),
+            ),
+            ..Default::default()
+        };
+        input.focus.enter(WindowId(1), TabId(1));
+        input.repeat.configure(20, 100).unwrap();
+        assert!(
+            input
+                .key(30, true, false, false, LEGACY, &clock)
+                .unwrap()
+                .is_some()
+        );
+        assert!(input.menu_press(28, true).unwrap().is_some());
+        assert!(input.menu_press(28, true).unwrap().is_none());
+        clock
+            .advance(std::time::Duration::from_millis(150))
+            .unwrap();
+        assert!(input.tick(false, false, LEGACY, &clock).unwrap().is_none());
+        let flags = crate::kitty::encode::READY_KEYBOARD_FLAGS;
+        assert!(
+            input
+                .key(28, false, false, false, flags, &clock)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!input.consumed.contains(&28));
+        assert!(
+            input
+                .key(28, true, false, false, flags, &clock)
+                .unwrap()
+                .is_some()
+        );
+        assert!(input.action.is_none());
+    }
 
     #[test]
     fn legacy_keypad_obeys_terminal_modes() {

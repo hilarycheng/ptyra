@@ -178,11 +178,12 @@ impl Runtime {
     pub(super) fn sync_ime_focus(&mut self) {
         if let (Some(ime), Some(input)) = (&mut self.ime, &self.text_input) {
             let no_focus = KeyboardFocus::default();
-            let focus = if self
-                .tabs
-                .active()
-                .and_then(|id| self.tabs.get(id))
-                .is_some_and(|tab| tab.pty().is_some())
+            let focus = if self.menu.is_none()
+                && self
+                    .tabs
+                    .active()
+                    .and_then(|id| self.tabs.get(id))
+                    .is_some_and(|tab| tab.pty().is_some())
             {
                 &self.input.focus
             } else {
@@ -200,6 +201,9 @@ impl Runtime {
             .is_some_and(|tab| tab.failure().is_some())
         {
             self.sync_ime_focus();
+        }
+        if self.menu.is_some() {
+            return Ok(());
         }
         let (bar_height, content_size) = self.content_geometry();
         if let (Some(ime), Some(input)) = (&mut self.ime, &self.text_input)

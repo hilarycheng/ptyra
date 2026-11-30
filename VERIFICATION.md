@@ -716,3 +716,8 @@ The 100-round SHM/GLES offscreen replay produced identical 800-frame sequences a
 The first soak attempt hit an existing Sway IPC readiness race during setup. The successful-start rerun used an in-memory retry around `get_version`; no source file changed. A 60-second smoke passed 346 operations, all seven scenarios, 55 samples and cleanup. The requested 3,600-second run later ended after 2,624 seconds on a `reopen` timeout; the report status is `ERROR`, not PASS. Five children remained in recorded samples and cleanup passed. One isolated five-Tab reopen action passed afterward, but the long-run timeout was not reproduced or explained. Reports: `/tmp/ptyra-gates-soak-smoke.json` and `/tmp/ptyra-gates-soak-8aa0c80-retry.json`.
 
 Full browser-to-terminal Clipboard, real desktop candidate placement, Codex interactive use, official Kitty protocol probes, real-display FPS and the completed one-hour soak remain outstanding. Headless results do not check those gates.
+
+## TASK-203 — isolated context-menu verification (2026-11-30)
+
+- Three menu-focused Rust tests passed. The native Sway 1.10.1 headless test passed for mouse reporting, Shift/right-click override, visible context menu, Escape and exact PTY bytes. Unimplemented actions are visibly unavailable.
+- No live desktop session or user settings were changed.
