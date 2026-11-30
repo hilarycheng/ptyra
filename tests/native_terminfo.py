@@ -10,15 +10,15 @@ from pathlib import Path
 root=Path(''' + repr(str(root)) + ''')
 def check(screen):
  curses.start_color()
- assert curses.COLORS==16 and curses.COLOR_PAIRS==256
+ assert curses.COLORS==256 and curses.COLOR_PAIRS==32767
  curses.use_default_colors()
  # htop initializes its normal color pairs with default background (-1).
  for index in range(16):
   curses.init_pair(index+1,index,-1)
   assert curses.pair_content(index+1)==(index,-1)
  # Check the full advertised pair range, not only htop's 64 pairs.
- curses.init_pair(255,15,15)
- assert curses.pair_content(255)==(15,15)
+ curses.init_pair(32766,255,255)
+ assert curses.pair_content(32766)==(255,255)
 curses.wrapper(check)
 foreground=[curses.tparm(curses.tigetstr('setaf'),i) for i in range(16)]
 background=[curses.tparm(curses.tigetstr('setab'),i) for i in range(16)]
@@ -76,4 +76,4 @@ finally:
         raise AssertionError(last) from None
     (root / 'terminfo-stop').touch()
     wait_until((root / 'terminfo-done').exists)
-    print('PASS: embedded ncurses default-background pairs, 16-color tparm expansion, 256 pairs, bright ANSI foreground/background pixels and op preserves bold')
+    print('PASS: embedded ncurses default-background pairs, 16-color tparm expansion, 32767 pairs, bright ANSI foreground/background pixels and op preserves bold')

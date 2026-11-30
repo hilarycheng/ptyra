@@ -32,6 +32,7 @@ struct KeyboardState {
     failed: bool,
     sync: crate::terminal::sync::State,
     graphics_change: u8,
+    grid_operation: bool,
     graphics_region: Option<(u16, u16)>,
 }
 
@@ -58,6 +59,9 @@ impl KeyboardProtocol {
     pub(crate) fn graphics_change(&self) -> u8 {
         self.state.graphics_change
     }
+    pub(crate) fn grid_operation(&self) -> bool {
+        self.state.grid_operation
+    }
     #[cfg_attr(
         target_os = "windows",
         allow(dead_code, reason = "Windows key adapter is TASK-234")
@@ -77,6 +81,7 @@ impl KeyboardProtocol {
     pub(crate) fn advance(&mut self, bytes: &[u8]) -> bool {
         self.state.sync.query = false;
         self.state.graphics_change = 0;
+        self.state.grid_operation = false;
         self.parser.advance(&mut self.state, bytes);
         !self.state.failed
     }
@@ -110,6 +115,8 @@ impl Perform for KeyboardState {
     }
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        self.grid_operation =
+            !ignore && intermediates.is_empty() && matches!(action, '@' | 'P' | 'X' | 'Z');
         self.sync.csi(params, intermediates, ignore, action);
         if !ignore && intermediates.is_empty() && action == 'r' {
             let mut p = params.iter();

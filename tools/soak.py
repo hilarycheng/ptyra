@@ -10,6 +10,7 @@ import platform
 import random
 import signal
 import subprocess
+import sys
 import time
 
 from benchmark import NA, command_text, sha256
@@ -17,7 +18,7 @@ from benchmark import NA, command_text, sha256
 SCENARIOS = ("output", "resize", "switch", "reopen", "input", "clipboard", "ime")
 
 
-def run(session, seconds, seed, clock=time.monotonic, stopped=lambda: False):
+def run(session, seconds, seed, clock=time.monotonic, stopped=lambda: False, progress=None):
     report = {"status": "ERROR", "assessment": "NOT EVALUATED", "seed": seed,
               "requested_seconds": seconds, "operations": 0, "sample_count": 0,
               "scenarios": {name: {"status": "NOT RUN", "count": 0} for name in SCENARIOS}}
@@ -30,6 +31,7 @@ def run(session, seconds, seed, clock=time.monotonic, stopped=lambda: False):
         started = clock()  # Setup is excluded from requested soak duration.
         deadline = started + seconds
         next_sample = started
+        next_progress = started + 60
         report["status"] = "RECORDED"
         while clock() < deadline and not stopped():
             order = list(SCENARIOS)
@@ -45,13 +47,16 @@ def run(session, seconds, seed, clock=time.monotonic, stopped=lambda: False):
                 report["operations"] += 1
                 entry = report["scenarios"][scenario]
                 entry.update(status="EXERCISED", count=entry["count"] + 1)
+                if progress and clock() >= next_progress:
+                    progress(int(clock() - started), report["operations"])
+                    next_progress = clock() + 60
         if stopped():
             report["status"] = "STOPPED"
         samples.append(session.sample())
         report["sample_count"] += 1
     except (OSError, ValueError, AssertionError, RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
         report.update(status="ERROR", failure={"scenario": scenario, "kind": type(error).__name__,
-                                              "operation": report["operations"]})
+                                              "operation": report["operations"], **session.failure_metadata()})
         if scenario in report["scenarios"]:
             report["scenarios"][scenario]["status"] = "FAILED"
     finally:
@@ -107,7 +112,10 @@ def main():
                   "Each sample separates Ptyra, workload children and FD counts; CPU uses one core.",
                   "No automatic leak slope or resource budget verdict; inspect sampled trends."]}
     with args.output.open("x") as output:
-        report["run"] = run(Session(binary, args.tabs), args.seconds, args.seed, stopped=lambda: interrupted)
+        def progress(seconds, operations):
+            print(f"Soak: {seconds}s, {operations} operations", file=sys.stderr, flush=True)
+        report["run"] = run(Session(binary, args.tabs), args.seconds, args.seed,
+                            stopped=lambda: interrupted, progress=progress)
         report["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
         json.dump(report, output, indent=2, allow_nan=False)
         output.write("\n")

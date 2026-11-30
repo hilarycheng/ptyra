@@ -21,7 +21,7 @@ impl Default for Palette {
         }
     }
 }
-const ANSI_NAMES: [&str; 16] = [
+pub(super) const ANSI_NAMES: [&str; 16] = [
     "black",
     "red",
     "green",
@@ -82,8 +82,11 @@ impl Palette {
     }
 }
 fn rgb(value: &toml::Value, field: &'static str) -> Result<u32, ConfigError> {
+    parse_rgb(value.as_str().unwrap_or_default(), field)
+}
+
+pub(super) fn parse_rgb(text: &str, field: &'static str) -> Result<u32, ConfigError> {
     let invalid = || error(field, "expected '#RRGGBB' RGB color");
-    let text = value.as_str().ok_or_else(invalid)?;
     let bytes = text.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
         return Err(invalid());

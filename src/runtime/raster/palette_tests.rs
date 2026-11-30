@@ -183,13 +183,13 @@ fn runtime_palette_precedence_reset_cursor_and_overlays() {
                 .as_bytes()
         );
     }
-    // RIS preserves upstream OSC overrides; explicit OSC reset reveals config again.
+    // Full reset discards OSC overrides and restores the configured palette.
     terminal
         .feed(first, b"\x1b]4;1;#010203\x07\x1bc\x1b]4;1;?\x07")
         .unwrap();
     assert_eq!(
         terminal.take_core_replies().0,
-        reply("4;1", 0x010203).as_bytes()
+        reply("4;1", palette.ansi[1]).as_bytes()
     );
     terminal.feed(first, b"\x1b]104\x07").unwrap();
     // Every cursor shape uses configured color, and blinking-off restores cell colors.

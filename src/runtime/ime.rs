@@ -33,6 +33,38 @@ struct Done {
     committed: bool,
 }
 
+struct SettingsCommit {
+    tab: crate::TabId,
+    text: String,
+}
+
+impl SettingsCommit {
+    fn new(tab: crate::TabId) -> Self {
+        Self {
+            tab,
+            text: String::new(),
+        }
+    }
+}
+
+impl PasteSink for SettingsCommit {
+    type Error = ();
+
+    fn tab(&self) -> crate::TabId {
+        self.tab
+    }
+
+    fn enqueue(&mut self, bytes: &[u8]) -> std::result::Result<(), ()> {
+        if bytes.len() > crate::ime::MAX_IME_TEXT_BYTES || !self.text.is_empty() {
+            return Err(());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| ())?;
+        self.text.try_reserve_exact(text.len()).map_err(|_| ())?;
+        self.text.push_str(text);
+        Ok(())
+    }
+}
+
 impl ImeInput {
     pub(super) fn damage(
         &mut self,
@@ -139,12 +171,17 @@ impl ImeInput {
     }
 }
 
-fn send_requests(input: &TextInput, requests: &[ImeRequest]) {
+fn send_requests(input: &TextInput, requests: &[ImeRequest], editing_settings: bool) {
     for request in requests {
         match request {
             ImeRequest::Enable => {
                 input.enable();
-                input.set_content_type(ContentHint::None, ContentPurpose::Terminal);
+                let purpose = if editing_settings {
+                    ContentPurpose::Normal
+                } else {
+                    ContentPurpose::Terminal
+                };
+                input.set_content_type(ContentHint::None, purpose);
             }
             ImeRequest::Disable => input.disable(),
             ImeRequest::Commit => input.commit(),
@@ -176,21 +213,32 @@ impl Runtime {
     }
 
     pub(super) fn sync_ime_focus(&mut self) {
+        let editing = self.editing_settings();
         if let (Some(ime), Some(input)) = (&mut self.ime, &self.text_input) {
             let no_focus = KeyboardFocus::default();
-            let focus = if self.menu.is_none()
-                && self
-                    .tabs
-                    .active()
-                    .and_then(|id| self.tabs.get(id))
-                    .is_some_and(|tab| tab.pty().is_some())
+            let focus = if editing
+                || self.menu.is_none()
+                    && self
+                        .tabs
+                        .active()
+                        .and_then(|id| self.tabs.get(id))
+                        .is_some_and(|tab| tab.pty().is_some())
             {
                 &self.input.focus
             } else {
                 &no_focus
             };
-            send_requests(input, ime.sync_focus(focus));
+            send_requests(input, ime.sync_focus(focus), editing);
         }
+    }
+
+    pub(super) fn settings_preedit(&mut self) -> Option<String> {
+        if !self.editing_settings() {
+            return None;
+        }
+        let ime = self.ime.as_mut()?;
+        let preedit = ime.preedit.as_mut()?.preedit(&ime.state, &self.input.focus);
+        (!preedit.text.is_empty()).then(|| preedit.text.clone())
     }
 
     pub(super) fn update_ime_cursor(&mut self) -> Result<()> {
@@ -202,33 +250,43 @@ impl Runtime {
         {
             self.sync_ime_focus();
         }
-        if self.menu.is_some() {
+        let editing = self.editing_settings();
+        if self.menu.is_some() && !editing {
             return Ok(());
         }
+        let settings_rect = if editing {
+            self.settings_cursor_rect()
+        } else {
+            None
+        };
         let (bar_height, content_size) = self.content_geometry();
         if let (Some(ime), Some(input)) = (&mut self.ime, &self.text_input)
             && ime.state_is_current
         {
-            let layout = self.raster.layout(content_size)?;
             let Some(tab) = self.tabs.active().and_then(|id| self.tabs.get(id)) else {
                 return Ok(());
             };
-            let snapshot = tab.terminal().snapshot().ok_or("terminal unavailable")?;
-            let empty = crate::ime::ImePreedit::default();
-            let preedit = ime
-                .preedit
-                .as_mut()
-                .map(|p| p.preedit(&ime.state, &self.input.focus))
-                .unwrap_or(&empty);
-            let rect = layout::compose(snapshot, &layout, preedit)?
-                .map(|view| view.surface_anchor(bar_height, self.paint.scale));
+            let rect = if editing {
+                settings_rect
+            } else {
+                let layout = self.raster.layout(content_size)?;
+                let snapshot = tab.terminal().snapshot().ok_or("terminal unavailable")?;
+                let empty = crate::ime::ImePreedit::default();
+                let preedit = ime
+                    .preedit
+                    .as_mut()
+                    .map(|p| p.preedit(&ime.state, &self.input.focus))
+                    .unwrap_or(&empty);
+                layout::compose(snapshot, &layout, preedit)?
+                    .map(|view| view.surface_anchor(bar_height, self.paint.scale))
+            };
             if let Some(requests) = ime.state.update_cursor_rect(
                 ime.state.seat(),
                 &self.input.focus,
                 tab.terminal().tab(),
                 rect,
             ) {
-                send_requests(input, &requests);
+                send_requests(input, &requests, editing);
             }
         }
         Ok(())
@@ -239,6 +297,7 @@ impl Runtime {
         if matches!(event, Event::Done { .. }) {
             self.sync_terminal()?;
         }
+        let editing = self.editing_settings();
         let Some(ime) = &mut self.ime else {
             return Ok(());
         };
@@ -286,11 +345,27 @@ impl Runtime {
                 },
             ),
             Event::Done { serial } => {
-                if let Some(pty) = self
-                    .tabs
-                    .active()
-                    .and_then(|id| self.tabs.get_mut(id))
-                    .and_then(|tab| tab.pty_mut())
+                if editing {
+                    let Some(tab) = self.tabs.active() else {
+                        return Ok(());
+                    };
+                    let mut commit = SettingsCommit::new(tab);
+                    let done = ime.done(
+                        &self.input.focus,
+                        serial,
+                        &mut commit,
+                        &mut self.input.repeat,
+                    )?;
+                    self.paint.dirty |= done.changed;
+                    if done.committed {
+                        self.settings_ime_commit(&commit.text);
+                    }
+                } else if self.menu.is_none()
+                    && let Some(pty) = self
+                        .tabs
+                        .active()
+                        .and_then(|id| self.tabs.get_mut(id))
+                        .and_then(|tab| tab.pty_mut())
                 {
                     let done = ime.done(&self.input.focus, serial, pty, &mut self.input.repeat)?;
                     self.paint.dirty |= done.changed;
@@ -334,6 +409,97 @@ delegate_noop!(Runtime: ignore TextInputManager);
 mod tests {
     use super::*;
     use crate::{TabId, WindowId, clipboard::PasteSink, ime::ImeEvent, input::KeyboardFocus};
+
+    #[test]
+    fn settings_ime_routes_bounded_commits_once_and_discards_stale_editor_focus() {
+        let tab = TabId(1);
+        let mut input = ImeInput::new(7, 3);
+        let mut focus = KeyboardFocus::default();
+        let mut repeat = crate::repeat::RepeatScheduler::default();
+        focus.enter(WindowId(1), tab);
+        input.state.enter(SeatId(7), WindowId(1));
+        input.sync_focus(&focus);
+        let shell_serial = input.state.commit_serial();
+        input.stage(&focus, ImeEvent::Commit { text: Some("舊") });
+        focus.enter(WindowId(1), tab);
+        input.sync_focus(&focus);
+        let editor_serial = input.state.commit_serial();
+        let mut editor = SettingsCommit::new(tab);
+        input
+            .done(&focus, shell_serial, &mut editor, &mut repeat)
+            .unwrap();
+        assert!(editor.text.is_empty());
+        input.stage(
+            &focus,
+            ImeEvent::Preedit {
+                text: Some("香港"),
+                cursor_begin: 6,
+                cursor_end: 6,
+            },
+        );
+        input
+            .done(&focus, editor_serial, &mut editor, &mut repeat)
+            .unwrap();
+        assert!(editor.text.is_empty());
+        assert_eq!(
+            input
+                .preedit
+                .as_mut()
+                .unwrap()
+                .preedit(&input.state, &focus)
+                .text,
+            "香港"
+        );
+        input.stage(
+            &focus,
+            ImeEvent::Commit {
+                text: Some("香港")
+            },
+        );
+        input
+            .done(&focus, editor_serial, &mut editor, &mut repeat)
+            .unwrap();
+        assert_eq!(editor.text, "香港");
+        let mut fresh = SettingsCommit::new(tab);
+        input
+            .done(&focus, editor_serial, &mut fresh, &mut repeat)
+            .unwrap();
+        assert!(fresh.text.is_empty());
+        let too_long = "a".repeat(crate::ime::MAX_IME_TEXT_BYTES + 1);
+        input.stage(
+            &focus,
+            ImeEvent::Commit {
+                text: Some(&too_long),
+            },
+        );
+        input
+            .done(&focus, editor_serial, &mut fresh, &mut repeat)
+            .unwrap();
+        assert!(fresh.text.is_empty());
+        input.stage(
+            &focus,
+            ImeEvent::Commit {
+                text: Some("原本 Tab"),
+            },
+        );
+        let mut other = SettingsCommit::new(TabId(2));
+        input
+            .done(&focus, editor_serial, &mut other, &mut repeat)
+            .unwrap();
+        assert!(other.text.is_empty());
+        input.stage(
+            &focus,
+            ImeEvent::Commit {
+                text: Some("舊欄位"),
+            },
+        );
+        focus.enter(WindowId(1), tab);
+        input.sync_focus(&focus);
+        input
+            .done(&focus, editor_serial, &mut fresh, &mut repeat)
+            .unwrap();
+        assert!(fresh.text.is_empty());
+    }
 
     #[test]
     fn runtime_kitty_ime_ownership_never_duplicates_text() {

@@ -59,17 +59,25 @@ fn main() -> ExitCode {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
             .map(|base| base.join("ptyra/config.toml")),
     };
-    let config = match path
-        .map(|path| ptyra::config::load::load_config(&path))
-        .transpose()
-    {
-        Ok(config) => config.unwrap_or_default(),
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
+    let (config, file) = if let Some(path) = path {
+        let path = match std::path::absolute(&path) {
+            Ok(path) => path,
+            Err(_) => {
+                eprintln!("Ptyra: cannot resolve config path");
+                return ExitCode::FAILURE;
+            }
+        };
+        match ptyra::config::load::load_with_source(&path) {
+            Ok((config, source)) => (config, Some((path, source))),
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
         }
+    } else {
+        (ptyra::config::Config::default(), None)
     };
-    match ptyra::runtime::run(config) {
+    match ptyra::runtime::run_with_config_file(config, file) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Ptyra: {error}");

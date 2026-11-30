@@ -318,6 +318,27 @@ The Linux app presents via Wayland/EGL unconditionally. It no longer allocates a
 Verification covers workspace, format and Clippy, an AMD RX 6600 headless Sway run (text/styles, image placement, native menu, HiDPI, frozen selection, paste, keyboard and reconnect), an explicit missing-EGL run, a private Fcitx5 Cangjie session, and an EGL pixel comparison for both desktop OpenGL 3.3 core and GLES 3.0. The Windows library target shares the drawing code; a native Windows window, WGL, ConPTY and Windows input remain out of scope. No physical desktop long soak or 4K result is claimed.
 
 
+## TASK-224: Earlier opt-in prototype benchmark (2026-11-30)
+
+The shared terminal-grid raster, glyph masks and GL batches build without a Wayland dependency on the Windows target. Linux connects the same renderer to an EGL Wayland window. OpenGL is opt-in at build and run time; CPU/wl_shm remains the default. The GL path draws glyph masks directly (no CPU-frame upload or production readback). Visible menus, selection, preedit, notices and Kitty image placements use the existing CPU renderer; a lost/invalid GL backend falls back for the remainder of that run.
+
+- Workspace suites passed with default CPU (390 tests, 2 opt-in ignored) and with OpenGL enabled (392 tests, 3 opt-in ignored). Format and Clippy with warnings denied passed on both Linux configurations. The opt-in desktop/GLES pixel test was also run explicitly and passed.
+- Deterministic atlas bounds/reuse and failed-backend checks pass. The Mesa pbuffer test compares OpenGL ES 3 and desktop OpenGL 3.3 core output with the CPU reference, including scale changes, CJK, combining marks, styles and cursor.
+- On owned headless Sway, the actual OpenGL path passed synthetic-font CJK and style pixels, scale 1/2/1, cursor blink/focus, Tab switching, graphical menus, Kitty image fallback, and Wayland reconnects. A separate run forced EGL unavailable and confirmed CPU rendering, input and reconnect. In a private headless Sway/Fcitx5 session, Cangjie preedit, exact Chinese commit, focus reset, IME restart and Tab isolation passed.
+- Windows target: `cargo check --offline --features opengl --target x86_64-pc-windows-gnu --lib` checks the shared library. No Windows native window, WGL presentation, keyboard/IME, clipboard, fonts or ConPTY was implemented or run.
+
+### Same-machine scrolling comparison
+
+Ubuntu 24.04.4, headless Sway 1.9 / wlroots 0.17.1, Mesa with AMD Radeon RX 6600 (radeonsi). Release build, identical fixed fonts and input, one Tab, 2 s warmup and 8 s sample per case, same 2-CPU affinity. CPU use is percent of one core; PSS and frame-submission time are means. Frame counts include startup/warmup; the timing is not display latency.
+
+| Viewport | CPU usage: SHM → GL | Draw/submit: SHM → GL | PSS: SHM → GL | Frames: SHM → GL |
+| --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | 51.6% → 11.1% | 8.13 → 1.40 ms | 17.4 → 57.3 MiB | 605 → 605 |
+| 2560×1440 | 72.7% → 12.7% | 11.75 → 1.74 ms | 25.0 → 59.0 MiB | 603 → 604 |
+
+Linux DRM reported about 42 / 63 MiB resident VRAM for GL at these sizes; CPU SHM GPU memory was NOT AVAILABLE. An additional llvmpipe comparison showed higher CPU and fewer frames for software GL than SHM. This is a synthetic scrolling comparison, not desktop end-to-end or long-soak acceptance. Full 3840×2160 is outside the current 4,194,304-pixel surface cap and was not tested. No user installation or default change. TASK-224 remains unchecked pending approval to close.
+
+
 ## TASK-201（2026-11-13）
 
 ```text
@@ -1035,13 +1056,178 @@ The first soak attempt hit an existing Sway IPC readiness race during setup. The
 
 Full browser-to-terminal Clipboard, real desktop candidate placement, Codex interactive use, official Kitty protocol probes, real-display FPS and the completed one-hour soak remain outstanding. Headless results do not check those gates.
 
-## TASK-203 — isolated context-menu verification (2026-11-30)
 
-- Three menu-focused Rust tests passed. The native Sway 1.10.1 headless test passed for mouse reporting, Shift/right-click override, visible context menu, Escape and exact PTY bytes. Unimplemented actions are visibly unavailable.
-- No live desktop session or user settings were changed.
+## TASK-210 / TASK-211 — 2026-11-15
 
-## TASK-206 — isolated Check TERM verification (2026-11-30)
+使用者要求先修正 selection auto-scroll 同 reset。兩項按次序實作；checkbox 保持 `[ ]`，等待真 desktop 驗收同狀態更新批准。
 
-- Workspace regression: 366 passed, 2 opt-in tests ignored. The isolated OpenSSH opt-in test passed separately with temporary identities and no listener. It covered real infocmp, missing tools and an indeterminate lookup. No external SSH host was contacted.
-- Sway 1.10.1 headless UI: opening the preview and cancelling sent nothing; explicit confirmation ran exactly four lookups and a parsed reply enabled a fresh query. Context-menu, mouse ownership and PTY keyboard regression also passed. Format, Clippy and build passed.
-- No TERM application, automatic query, user configuration change or desktop session restart. An actual external host and old Unix remain unverified.
+```text
+TASK: TASK-210
+Status: TODO（實作／自動驗證完成；真 desktop 手感驗收待做）
+Dependencies: satisfied — TASK-006/141/143/144/156/158/159 全部 [x]
+Changed files: src/runtime/selection.rs, src/runtime.rs, src/runtime/pointer.rs,
+  src/runtime/raster.rs, src/terminal.rs, src/tabs/selection.rs,
+  tests/native_selection_snapshot.py, tests/native_runtime.py,
+  README.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace runtime_selection_autoscroll_is_bounded_and_variable_speed
+Result: PASS
+Workspace tests: PASS
+Format / Clippy: PASS
+Manual / Integration checks: headless Sway 1.10.1 PASS；真 desktop mouse 手感 NOT RUN
+Security / Privacy impact: 無新 dependency、unsafe、network 或 payload logs；snapshot 最多
+  MAX_TERMINAL_CELLS（2,000,000）個 occupied cells，唔複製 core spare rows。
+Known limitations: 拖曳期間 RAM 隨 retained history 增加；未做新 benchmark。
+  Auto-scroll 後 snapshot 只畫文字，沿用現有無 image-history anchors 嘅限制。
+  放手恢復 live view，選取文字另行保存；Copy byte limit 不變。
+Ready for [x]: NO（等待真 desktop 驗收同批准）
+```
+
+Auto-scroll 每 100 ms 移動 1–10 行，速度按超出內容區嘅 cell 距離增加。
+Fake-clock tests 覆蓋上下方向、靜止 pointer、history 邊界、回到內容區、放手、切 Tab、reset、resize、alt screen、零 history。
+Frozen-history rendering test 覆蓋 live output／palette 改動、CJK、combining 同 soft/hard wrap；原有 selection snapshot regression 保留。
+
+```text
+TASK: TASK-211
+Status: TODO（實作／自動驗證完成；真 desktop 驗收待做）
+Dependencies: satisfied — TASK-141/144/159/189/193 全部 [x]
+Changed files: assets/ptyra.terminfo, assets/ptyra.terminfo.bin, src/terminfo.rs,
+  src/terminal.rs, src/tabs/selection.rs, src/tabs/output.rs,
+  src/runtime/raster/palette_tests.rs, src/runtime/selection.rs,
+  tests/pty_spawn.rs, tests/native_selection_snapshot.py, tests/native_runtime.py,
+  README.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace terminal_reset_clears_history_modes_and_saved_selection
+Result: PASS（修正前重現 reset 後仍可 Copy 舊 saved selection）
+Workspace tests: PASS
+Format / Clippy: PASS
+Manual / Integration checks: 真 reset utility + owned PTY PASS；headless Sway PASS；
+  真 desktop／remote SSH reset NOT RUN
+Security / Privacy impact: 只清除原 Tab terminal state；唔終止 shell，唔清除系統 Clipboard，
+  唔修改全域 terminfo。清除 scrollback 無法復原。
+Known limitations: 已開啟／已安裝嘅舊 binary 唔會自動更新；需要用新 binary 開啟 session。
+  Remote reset 仍使用 remote host 自己嘅 terminfo。
+Ready for [x]: NO（等待真 desktop 驗收同批准）
+```
+
+`rs2=\Ec` 已加入 source 同 compiled terminfo。RIS 清除 main/alt grid、history、graphics、saved selection、snapshot，恢復 modes、cursor、title 同 configured palette。原有 shell process 同其他 Tabs 保留。
+
+### 實際驗證
+
+- `cargo test --workspace`：**365 PASS，1 個原有 fish opt-in test ignored**。涵蓋 Clipboard、Selection、IME、Tabs、Renderer 同 Kitty regression。
+- `cargo fmt --all -- --check`：PASS。
+- `cargo clippy --workspace --all-targets -- -D warnings`：PASS。
+- `cargo build --locked`：PASS，產物 `target/debug/ptyra`；未安裝、未替換 desktop launcher。
+- `git diff --check`：PASS。
+- `reset_utility_uses_embedded_terminfo_and_clears_history`：PASS。真正 `reset` command 經 private TERMINFO 產生 RIS；餵入有 history 嘅 terminal 後，history／display offset 為零，舊行不可再捲回。
+- `PATH=/opt/sway-1.10.1/bin:$PATH PTYRA_TEST_SELECTION_SNAPSHOT=1 PTYRA_TEST_TERMINFO=1 python3 tests/native_runtime.py target/debug/ptyra /tmp/ptyra-selection-reset.png`：PASS。獨立 headless Sway `1.10.1-fde480b`／pixman；驗證原有 frozen pixels、持續 PTY output、Clipboard／Primary、stationary pointer 跨 12 行 history 嘅精確中文 Copy、reset 後空白畫面／無舊 history／舊 selection 失效，系統 Clipboard 保留。
+- 測試曾遇 sandbox 拒絕 Unix socket／暫存 install 操作；取得執行權限後完整重跑通過。新增 fixture 嘅超界 pointer、escape 同 cursor-over-pixel 問題已修正，最後結果以上述完整重跑為準。
+
+Logs：`/tmp/ptyra-task211-tests.log`、`/tmp/ptyra-selection-reset-native.log`。Headless integration 唔代替真 desktop mouse 速度手感、Fcitx5 或 Firefox／Kitty 互通驗收。
+
+
+## TASK-212 — Color profile urgent fix (2026-11-15)
+
+User APPROVE covers this fix. Checkbox remains pending desktop acceptance and status approval.
+
+- Dependencies: TASK-020, TASK-172, TASK-173, TASK-193 are checked.
+- Changed files: `src/shell.rs`, `src/pty.rs`, `src/pty/tests.rs`, `src/runtime.rs`, `src/runtime/failure_tests.rs`, `src/terminfo.rs`, `assets/ptyra.terminfo`, `assets/ptyra.terminfo.bin`, `tests/pty_spawn.rs`, `tests/fixtures/color_profile.py`, `tests/native_terminfo.py`, README/TASKS/VERIFICATION.
+- Behavior: preserve TERM=ptyra; advertise 256 indexed colors and truecolor; derive COLORFGBG startup brightness hint from configured palette. Preserve explicit ANSI/RGB values and application themes.
+- RED: `cargo test --workspace terminal_color_profile_matches_palette` failed before implementation because COLORTERM was removed.
+- GREEN: `cargo test --workspace terminal_color_profile` PASS. Actual PTY integration runs Vim defaults with dark and light backgrounds; verifies background, 256 colors, syntax, dircolors recognition and ls SGR output. Uses temporary files and no user vimrc.
+- Compiled terminfo tparm checked for every foreground/background index 0..255. Core test checks all indexed colors. Native fixture checks default-color pairs through pair 32766.
+- Workspace: `cargo test --workspace` PASS outside sandbox: 345 unit tests, 20 integration tests, 2 doc tests; 1 pre-existing ignored test. Initial sandbox attempt blocked four filesystem/process tests with EPERM.
+- Format / Clippy: `cargo fmt --all -- --check` PASS; `cargo clippy --workspace --all-targets -- -D warnings` PASS.
+- Headless Sway: separate `PTYRA_TEST_TERMINFO=1` and `PTYRA_TEST_PALETTE=1` native runs PASS. Covers default and custom colors, cursor pixels, OSC replies/resets, truecolor/indexed rendering and new-Tab isolation. Initial combined flags failed because the custom palette replaces default expected colors; separate fixture runs resolve this conflict.
+- Build: `cargo build --release --locked` PASS; workspace `ptyra` artifact replaced atomically with release binary. No user installation or global configuration changed.
+- Security / privacy: no dependency, network, unsafe or logging changes; only child environment and bundled capabilities change.
+- Limitations: COLORFGBG is a startup hint, not live theme synchronization. Explicit user Vim themes/settings retain control. Existing sessions require restart. Remote SSH terminfo remains separate. User desktop Vim/colorscheme acceptance NOT RUN; Ready for [x]: NO.
+
+## TASK-213 — less warning / reverse scroll（2026-11-16）
+
+```text
+TASK: TASK-213
+Status: TODO（實作及自動測試完成，待真 Sway 畫面驗收同狀態批准）
+Dependencies: satisfied（TASK-027、TASK-193）
+Changed files: assets/ptyra.terminfo, assets/ptyra.terminfo.bin,
+  src/terminfo.rs, tests/pty_spawn.rs, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace terminfo_reverse_scroll_matches_core
+Result: PASS（先因缺少 capability 而 FAIL，再補宣告後 PASS）
+Workspace tests: PASS（346 unit、21 integration、2 doc；1 個原有 fish test ignored）
+Format / Clippy: PASS
+Manual / Integration checks: 真 PTY + less 590 PASS；真 Sway 畫面 NOT RUN
+Security / Privacy impact: 無新增 dependency、unsafe、網絡或 payload logging；
+  無修改全域 terminfo 或 user settings。
+Known limitations: 未安裝或替換現有 launcher binary；已開啟 session 不會自動更新。
+Ready for [x]: NO（待真 Sway 畫面驗收同狀態批准）
+```
+
+- `ri=\EM` 同 `il1=\E[L` 嘅 core fixtures 覆蓋 main／alt screen、頂行、scroll region 上下邊界、一般位置同 region 外；核對 grid 同 cursor。
+- `less_uses_embedded_terminfo_without_warning` 使用 Ptyra 真 PTY/private TERMINFO；`tput` 核對 compiled bytes，實際 less 顯示 80 行固定資料，確認無 warning，`j` 後第一行係 row002，`k` 後恢復 row001，`q` 正常退出。無使用壓制 warning 選項。
+- `cargo test --workspace terminfo` PASS；涵蓋 private entry lifecycle、capability allowlist 同 reset utility regression。
+- `cargo test --workspace` 完整重跑 PASS，包含 packaging source／compiled／install 一致性。初次 sandbox run 有四個既有 filesystem／process tests 被 EPERM 阻擋；獲執行權限後重跑通過。
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`git diff --check` PASS。
+- Logs：`/tmp/ptyra-task213-unit.log`、`/tmp/ptyra-task213-tests.log`、`/tmp/ptyra-task213-clippy.log`。
+
+## TASK-214–220 — Terminfo 宣告同能力驗證（2026-11-17）
+
+使用者 APPROVE 實作 TASK-214–220，逐項完成 RED → 最小宣告／保留未宣告 → regression。使用者另外批准 TASK-217 嘅 dependency 例外，並確認 TASK-213「係 work」；TASK-213 真機驗收記錄通過，checkbox 未作狀態更新。
+
+| TASK | Status | Dependencies | Unit test（`cargo test --workspace <name>`） | Result | Ready for [x] |
+|---|---|---|---|---|---|
+| 214 | TODO：實作完成，待驗收／狀態批准 | satisfied | `terminfo_keys_match_legacy_encoder_modes` | PASS | NO |
+| 215 | TODO：實作完成，待真 desktop 驗收 | satisfied | `terminfo_cursor_visibility_matches_raster` | PASS | NO |
+| 216 | TODO：實作完成，待真 TUI 驗收 | satisfied | `terminfo_text_styles_match_raster` | PASS | NO |
+| 217 | TODO：實作完成，待真 TUI 驗收 | TASK-213 checkbox 未完成；使用者批准例外 | `terminfo_line_operations_respect_scroll_region` | PASS | NO |
+| 218 | BLOCKED：core wide-cell 邊界問題 | satisfied | `terminfo_character_operations_preserve_cell_boundaries` | PASS：重現已知問題並禁止宣告；功能未修復 | NO |
+| 219 | BLOCKED：部分完成，CBT 邊界問題 | satisfied | `terminfo_cursor_operations_match_core_state` | PASS：其餘能力正常；CBT 仍未宣告 | NO |
+| 220 | TODO：實作完成，待真 TUI 驗收 | satisfied | `terminfo_background_erase_matches_core_and_raster` | PASS | NO |
+
+### Changed files / scope
+
+- `assets/ptyra.terminfo`、`assets/ptyra.terminfo.bin`：加入驗證通過嘅能力，TERM 仍然係 ptyra。
+- `src/terminfo.rs`：test-only sequence helpers、core fixtures、allowlist；冇新增 production parser。
+- `src/kitty/encode.rs`：fake translated-key／mode tests，production encoder 無改動。
+- `src/runtime/raster.rs`：test-only cursor、style、background erase 驗證。原 cursor blink test 改名為 TASK-215 test，保留原有檢查。
+- `tests/pty_spawn.rs`、`tests/fixtures/terminfo_keys.py`、`tests/fixtures/terminfo_operations.py`：真 PTY/private TERMINFO、ncurses getch／tparm／flags 驗證。
+- `TASKS.md`、`VERIFICATION.md`：批准、結果同限制記錄。保留工作區既有其他改動。
+
+### 實際測試結果
+
+- 每項 target test 先 FAIL：214／215／216／217／219／220 因缺少 capability；218 因 ICH 留下不完整 wide cell。219 加宣告後再發現自訂 tab stops 嘅 CBT 邊界錯誤，已移除 cbt 宣告，保留 regression。
+- 每個 TASK 嘅 workspace regression 同 Clippy 均完成；最終 `cargo test --workspace`：**352 unit + 23 integration + 2 doc = 377 PASS**，1 個既有 fish opt-in test ignored。Workspace 包含 Shift/Ctrl／legacy／Kitty／IME ownership、Selection／Clipboard／CJK／Tabs 同 packaging source／compiled／install consistency。
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`git diff --check`：PASS。
+- `cargo build --locked`：PASS，更新 `target/debug/ptyra`；未替換 repo root release artifact 或安裝 binary。
+- `terminfo_ncurses_keypad_decodes_compiled_keys`：PASS。25 個 key definitions 經實際 ncurses keypad/getch 解碼；使用獨立 PTY 同 private entry。
+- `terminfo_compiled_operations_match_ncurses`：PASS。核對 cursor／style bytes、scroll region、line operation／position 參數、bce flag，同六個暫緩能力保持缺席。
+- TASK-215：cursor 顯示／隱藏、focus、blink、三種 shape 同 scale 1／2 pixels；render 唔改 grid。
+- TASK-216：standout／underline／italic／dim／hidden flags 同 raster，退出一項樣式時保留其他 attributes；既有 SGR raster tests 一併通過。
+- TASK-217：main／alt grid、region 外首尾行保留、正常／超量計數同 cursor；ncurses tparm 參數展開通過。既有真 PTY less 前後捲動 regression 保持 PASS。
+- TASK-219：home／hpa／vpa 邊界、save／restore cursor 同 attributes、el1、default／自訂 tab stops 通過；CBT 問題另列。
+- TASK-220：120 組 core／raster cases 通過。涵蓋 default／indexed／RGB 背景、inverse、main／alt、clear line／screen、ECH、ICH／DCH、insert／delete line、scroll 同 reverse index。空白格背景色正確唔代表 ICH／DCH／ECH 嘅 CJK 邊界亦正確。
+- `PATH=/opt/sway-1.10.1/bin:$PATH PTYRA_TEST_TERMINFO=1 python3 tests/native_runtime.py target/debug/ptyra /tmp/ptyra-terminfo-214-220.png`：PASS。獨立 headless Sway 驗證 ncurses default-color pairs、ANSI colors、op 保留 bold，同真 Wayland keyboard／focus／rendered PTY output；唔代替新增所有能力嘅真 desktop 驗收。
+- Logs：`/tmp/ptyra-214-*` 至 `/tmp/ptyra-220-*`、`/tmp/ptyra-terminfo-build.log`、`/tmp/ptyra-terminfo-native.log`。
+
+### 未修復問題 / proposed follow-up
+
+1. **TASK-218**：5-column row `ABC中` 喺第一格 ICH 1 後，行尾剩下 wide leading cell；`A中BC` 喺第二格 DCH／ECH 1 後，留下孤立 wide spacer。`ich1`、`ich`、`dch1`、`dch`、`ech` 全部保持未宣告。下一個獨立變更需要修正 core 邊界處理，驗證 combining、行尾、selection／Copy 同 raster，再補宣告。
+2. **TASK-219**：清除預設 tab stops，設 zero-based columns 5、11；由 column 5 執行 CBT，core 停喺 5，應退到 0。`cbt` 保持未宣告；`kcbt` 係 Shift+Tab input key，已獨立驗證，唔受呢個 output 操作問題影響。需獨立修正 core backward-tab 邊界，再補宣告。
+
+以上 core 修正尚未實作，按 TASK contract 先提出範圍，唔喺 terminfo 宣告工作內擴大修改 parser。
+
+Security / Privacy：無新 dependency、unsafe、telemetry 或 payload logs；無改全域 terminfo／Sway／Fcitx5／user settings。所有 `[ ]` 保留；新 binary 要重新啟動 session 先套用。新能力嘅真 desktop acceptance NOT RUN；TASK-213 嘅使用者驗收獨立記錄為 PASS。
+
+## 2026-11-27 工作目錄驗證
+
+- TASK-213 DONE。Dependencies TASK-027 同 TASK-193 已完成。重新執行 `cargo test --workspace terminfo_reverse_scroll_matches_core` PASS。Workspace PASS（377 passed、1 ignored），fmt 同 Clippy PASS。沿用 11 月 17 日使用者對 `less` 嘅真機確認。今次只更新 TASK 狀態同驗證紀錄。
+- TASK-202 TODO。TASK-193、194 已完成。改動 `.github/workflows/release.yml` 同 `tests/release_workflow.rs`。指定測試 `release_workflow_config_is_valid` RED → PASS，workspace 378 passed、1 ignored，fmt、Clippy、locked release build PASS。本機以有效及無效 tag、實際 tarball、SHA-256 同模擬 gh 參數驗證。Workflow 限定兩份指定檔案，只用 contents:write。GitHub 公開查詢見 0 runs，hosted draft 上載未驗證，保留 [ ]。
+- TASK-203 DONE。Dependencies 130、133、134、140、158、162、175 已完成。新增 native menu、render/hit testing、pointer/key/IME ownership 同 lifecycle，見 `src/runtime/menu.rs`、`src/runtime{.rs,/keyboard.rs,/ime.rs,/pointer.rs,/scale.rs,/sessions.rs}`、`tests/native_menu.py` 同 `tests/native_runtime.py`。指定測試 `runtime_context_menu_preserves_input_ownership` 先 RED 後 PASS，三項 menu tests 通過。修正測試使用嘅 Kitty flags 後 workspace 381 passed、1 ignored。fmt 同 Clippy PASS。獨立 Sway 1.10.1 真 compositor 上，`PTYRA_TEST_MENU=1 PTYRA_TEST_MOUSE=1 python3 -B tests/native_runtime.py target/debug/ptyra` PASS，核實選單 pixels、右鍵／Shift 右鍵、raw PTY press/release、Esc 關閉同 mouse reporting。虛擬 pointer／keyboard。開 menu 唔寫檔或執行 shell command。
+- TASK-201：舊 packaging failure 已喺新 workspace 通過。實際 Byobu/tmux pane 喺私人 Sway 持續刷新，選取期間畫面保持、放手恢復、Copy／Primary 精確保留 CJK 同 combining bytes。獨立驗收 PASS。使用虛擬 pointer。
+- TASK-218 DONE。TASK-193 已完成。改動 `src/terminal{.rs,/grid_ops.rs,/tests.rs}`、`src/kitty/protocol.rs`、`src/terminfo.rs`、`assets/ptyra.terminfo*`、`tests/fixtures/terminfo_operations.py`。兩項 core regression 同目標 `terminfo_character_operations_preserve_cell_boundaries` 先 RED 後 PASS。9 組行界／Copy fixtures，同 compiled ncurses 參數測試 PASS。selection 34、raster 17 項通過。Workspace 383 passed、1 ignored；fmt、Clippy PASS。同步跑多套測試時一度遇到既有 Vim fixture timeout；單獨重跑通過。計數限制喺當前行，只檢查切點，無新 dependency 或 payload log。
+
+- TASK-219 DONE。TASK-193 已完成。`src/terminal/grid_ops.rs`、`src/terminal.rs`、`src/kitty/protocol.rs`、`src/terminfo.rs`、`assets/ptyra.terminfo*` 同 ncurses fixture。目標 `terminfo_cursor_operations_match_core_state` RED → PASS。驗證自訂／清空 tab stops、ORIGIN、右邊界 pending wrap、過量 count，真 PTY ncurses PASS。修正 capability allowlist 後，跟 TASK-204 一齊跑完整 regression 通過。
+- TASK-204 DONE。Dependencies 已完成。改動 config model/validators、runtime/menu、keyboard／IME、headless settings/IME probes。`settings_draft_validates_before_apply` RED → PASS。33 個欄位驗證、shortcut conflict、Apply／Cancel、F2 熱套用、原檔完整 PASS。真 headless Sway + Fcitx5 倉頡驗證欄位 preedit pixels、候選框位置、「日」只 commit 一次、PTY 冇收到操作。Workspace 385 passed、1 ignored，fmt、Clippy PASS。Vim regression 原本三秒 timeout 喺高負載下失敗，改用 -X、隔離 display、排清 PTY output 同有界等待，單獨同完整重跑通過。Settings 唔傳送 shell command。
+- TASK-201、211、214 DONE。201 已用戶指定嘅 headless 方法喺真 Byobu/tmux 驗證，另有 Firefox／Kitty 互通測試。211 真 reset utility、scrollback 清空、系統 Clipboard 保留喺私人 Sway 驗證。214 真 PTY ncurses key decoding、mode、modifier 同 IME regressions PASS。沿用先前記錄嘅 dependencies、source 同指定 deterministic tests，此輪 workspace 385 passed、1 ignored。實體桌面驗收獨立保留。
+- TASK-215、216、217、220 DONE。Dependencies 已滿足，包括 217 依賴嘅 213。指定 tests、workspace、fmt、Clippy 已通過。2026-11-27 headless Sway 1.10.1 pixman、800×600 scale 1，真 ncurses 驗收 curs_set(0)／endwin 游標恢復、standout／underline／dim／invisible／italic 同回復 normal，每項核對 compositor pixels。scroll region 上下捲，對五行三個狀態逐行核對，邊界外完整，新行繼承 bkgd。見 /tmp/ptyra-20261127-gates-ukq4dpNe/curses-acceptance.log。
+- Daily TUI gate：獨立 headless Ptyra 實際開啟 Vim、htop、tmux、Codex CLI 0.165.0。核對畫面、鍵盤操作、各程式 exit 0。Codex 使用離線測試 profile。
+- TASK-210、212 DONE。兩項指定 unit tests 同 workspace、fmt、Clippy 通過。Headless Sway 嘅真 Wayland pointer 靜止 0.80 秒，超出邊界 1 px、90 px 分別捲 7 同 35 行，放手再讀 Clipboard 核實。真 PTY Vim、ls、ncurses 同 compositor pixels 確認 TERM、COLORFGBG、default/explicit colors。用戶指定 headless；未評估實體滑鼠手感或實體屏幕顏色。
+- Firefox → Ptyra：真 Firefox 喺獨立 Wayland session 用 Clipboard 傳繁體中文同換行，Ptyra 收到嘅 bytes 一致。反方向嘅行尾空格另見 TASK-221。
+- Performance gate：headless Sway/pixman 量度 1、5、10 Tabs 各 60 秒。PSS 分別 13.77、30.13、50.83 MiB，idle 單核 CPU 同閒置畫面提交率為 0。30 Hz 工作負載嘅提交率分別 26.30、29.30、27.77 fps。RX 6600/Mesa 26.2.4 offscreen SHM/GLES 畫面一致。GPU memory 未量到。

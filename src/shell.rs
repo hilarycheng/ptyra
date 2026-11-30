@@ -34,8 +34,24 @@ pub fn shell_command(program: &OsStr, args: &[OsString]) -> Result<Command, AppE
 
 /// Advertise the bundled conservative entry supplied by the PTY adapter.
 /// These overrides affect the child Command, never the application's environment.
-pub fn apply_terminal_environment(command: &mut Command) {
-    command.env("TERM", "ptyra").env_remove("COLORTERM");
+pub fn apply_terminal_environment(command: &mut Command, palette: crate::config::palette::Palette) {
+    // COLORFGBG is a startup brightness hint for apps that do not query OSC 11.
+    let brightness =
+        |rgb: u32| 299 * ((rgb >> 16) & 255) + 587 * ((rgb >> 8) & 255) + 114 * (rgb & 255);
+    let fg = if brightness(palette.foreground) >= 128_000 {
+        15
+    } else {
+        0
+    };
+    let bg = if brightness(palette.background) >= 128_000 {
+        15
+    } else {
+        0
+    };
+    command
+        .env("TERM", "ptyra")
+        .env("COLORTERM", "truecolor")
+        .env("COLORFGBG", format!("{fg};{bg}"));
 }
 
 #[cfg(test)]
@@ -47,12 +63,38 @@ mod tests {
     };
 
     #[test]
+    fn terminal_color_profile_matches_palette() {
+        let mut command = std::process::Command::new("/bin/sh");
+        apply_terminal_environment(&mut command, Default::default());
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(env[OsStr::new("COLORTERM")], Some(OsStr::new("truecolor")));
+        assert_eq!(
+            env.get(OsStr::new("COLORFGBG")),
+            Some(&Some(OsStr::new("15;0")))
+        );
+        let light = crate::config::palette::Palette {
+            foreground: 0x181818,
+            background: 0xffffff,
+            ..Default::default()
+        };
+        apply_terminal_environment(&mut command, light);
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(k, _)| *k == "COLORFGBG")
+                .unwrap()
+                .1,
+            Some(OsStr::new("0;15"))
+        );
+    }
+
+    #[test]
     fn term_env_matches_supported_features() {
         let mut command = shell_command(OsStr::new("/bin/sh"), &[]).unwrap();
         command.env("TERM", "xterm-kitty");
         command.env("COLORTERM", "truecolor");
         command.env("LANG", "zh_HK.UTF-8");
-        apply_terminal_environment(&mut command);
+        apply_terminal_environment(&mut command, Default::default());
         let get = |name| {
             command
                 .get_envs()
@@ -61,9 +103,9 @@ mod tests {
                 .1
         };
         assert_eq!(get("TERM"), Some(OsStr::new("ptyra")));
-        assert_eq!(get("COLORTERM"), None);
+        assert_eq!(get("COLORTERM"), Some(OsStr::new("truecolor")));
         assert_eq!(get("LANG"), Some(OsStr::new("zh_HK.UTF-8")));
-        assert_eq!(command.get_envs().count(), 3);
+        assert_eq!(command.get_envs().count(), 4);
     }
 
     #[test]

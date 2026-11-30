@@ -45,6 +45,14 @@ The harness defaults to Pixman for the compositor. Use `PTYRA_BENCHMARK_COMPOSIT
 
 Use `SHELL` to select the shell executable. If it is unset, Ptyra uses `/bin/sh`. Hyperlinks open only after an explicit user action.
 
+Child applications receive `TERM=ptyra`, a bundled 256-color terminfo entry, and `COLORTERM=truecolor`.
+`COLORFGBG` provides a startup light/dark hint based on the configured foreground and background.
+This lets Vim defaults choose the appropriate background and enables GNU dircolors recognition.
+Explicit application themes and user color settings still take precedence.
+Restart Ptyra after updating; existing shells retain their original environment.
+SSH servers need their own matching terminfo entry; local color support does not install remote entries.
+
+
 ## Configuration
 
 Pass a config file directly with `--config`:
@@ -93,7 +101,9 @@ Ptyra keeps the Wayland Clipboard separate from Primary Selection. Middle-click 
 
 Copy preserves Unicode, spaces, tabs, and hard line breaks. Soft-wrapped lines do not gain extra newlines. Pressing Copy without a selection leaves the existing Clipboard owner unchanged.
 
-During a drag, Ptyra keeps a bounded snapshot of the visible terminal content while the shell and PTY continue running. Releasing the mouse restores the live view and saves the selected text for later Copy. A new selection replaces that tab's saved text, and closing the tab releases it. Focus loss, tab changes, scrolling, resizing, and terminal-screen changes cancel an unfinished drag.
+During a drag, Ptyra keeps a bounded snapshot of the terminal content and retained scrollback while the shell and PTY continue running. Releasing the mouse restores the live view and saves the selected text for later Copy. A new selection replaces that tab's saved text, and closing the tab releases it. Drag above or below the content area to scroll while selecting. Moving farther beyond the edge increases the speed, up to ten lines every 100 ms. Returning inside stops scrolling. Releasing the button or reaching the history boundary stops the timer. Focus loss, tab changes, wheel/keyboard scrolling, resizing, and terminal-screen changes cancel an unfinished drag.
+
+The shell `reset` command clears the current tab's screen, scrollback, graphics, and saved selection. It restores terminal modes and configured colors. It keeps the shell process, other tabs, user configuration, and system Clipboard. Cleared history cannot be recovered. Existing sessions need a newly built Ptyra instance to use the updated private terminfo entry.
 
 Saved selection text is limited by `clipboard_bytes`, and all tabs together may retain up to 16 MiB. Ptyra rejects oversized selections instead of silently truncating them. If Copy fails, the saved text remains available for another attempt.
 

@@ -19,11 +19,17 @@ use unicode_width::UnicodeWidthChar;
 #[derive(Clone, Copy)]
 enum Source<'a> {
     Live(&'a Terminal),
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
+    Selection(&'a crate::terminal::SelectionSnapshot, crate::TabId),
 }
 impl<'a> Source<'a> {
     fn snapshot(self) -> Option<crate::terminal::TerminalSnapshot<'a>> {
         match self {
             Self::Live(terminal) => terminal.snapshot(),
+            Self::Selection(snapshot, tab) => Some(snapshot.snapshot(tab)),
         }
     }
 }
@@ -354,6 +360,25 @@ impl Raster {
         )
     }
 
+    // shortcut: history selection renders text only; add image history anchors before retaining graphics.
+    #[cfg(all(target_os = "linux", test))]
+    pub(crate) fn draw_selection(
+        &mut self,
+        snapshot: &crate::terminal::SelectionSnapshot,
+        tab: crate::TabId,
+        size: (u32, u32),
+        pixels: &mut [u8],
+    ) -> Result<()> {
+        self.draw_source(
+            Source::Selection(snapshot, tab),
+            size,
+            &mut Canvas::Cpu(pixels),
+            false,
+            false,
+            0..size.1,
+        )
+    }
+
     pub fn draw_gl(
         &mut self,
         terminal: &Terminal,
@@ -386,6 +411,25 @@ impl Raster {
             Source::Live(terminal),
             size,
             &mut Canvas::Gl(renderer, origin),
+            false,
+            false,
+            0..size.1,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn draw_gl_history(
+        &mut self,
+        snapshot: &crate::terminal::SelectionSnapshot,
+        tab: crate::TabId,
+        size: (u32, u32),
+        origin: u32,
+        renderer: &mut crate::renderer::opengl::Renderer,
+    ) -> Result<()> {
+        self.draw_source(
+            Source::Selection(snapshot, tab),
+            size,
+            &mut Canvas::Gl(renderer, (0, origin)),
             false,
             false,
             0..size.1,
@@ -473,8 +517,7 @@ impl Raster {
                 block_rect = Some((x, y, span * self.cell_width, self.cell_height));
             }
         }
-        {
-            let Source::Live(terminal) = source;
+        if let Source::Live(terminal) = source {
             let cell = (self.cell_width, self.cell_height);
             match canvas {
                 Canvas::Cpu(pixels) => graphics::draw(
@@ -564,8 +607,7 @@ impl Raster {
                 )?;
             }
         }
-        {
-            let Source::Live(terminal) = source;
+        if let Source::Live(terminal) = source {
             let cell = (self.cell_width, self.cell_height);
             match canvas {
                 Canvas::Cpu(pixels) => graphics::draw(

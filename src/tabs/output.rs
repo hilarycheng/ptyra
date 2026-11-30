@@ -127,6 +127,7 @@ impl<P: TabPtyRead> TabRegistry<P> {
             tab.terminal
                 .feed_with_replies(id, &buffer[..length])
                 .map_err(|error| error.error)?;
+            tab.sync_reset();
             tab.refresh_title()?;
         }
         Ok(result)

@@ -17,6 +17,7 @@ fn runtime() -> Runtime {
     for _ in 0..2 {
         sessions::spawn_tab(&mut app.tabs, 2, 40, |r| {
             PtySession::spawn(PtySpawnRequest {
+                palette: Default::default(),
                 tab: r.tab,
                 program: OsStr::new("/bin/sleep"),
                 args: &["60".into()],

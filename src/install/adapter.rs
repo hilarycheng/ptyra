@@ -6,6 +6,7 @@ use std::{
 };
 
 mod filesystem;
+pub(crate) use filesystem::open_parent;
 
 const MAX_BINARY_BYTES: u64 = 128 * 1024 * 1024;
 

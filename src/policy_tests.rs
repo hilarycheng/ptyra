@@ -41,6 +41,7 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                     "kbvm" => ("=0.2.0", &[]),
                     "log" => ("=0.4.34", &["max_level_off", "release_max_level_off"]),
                     "toml" => ("=1.1.6", &["std", "parse", "serde"]),
+                    "toml_edit" => ("=0.25.18", &["parse", "display"]),
                     "nix" => (
                         "=0.31.3",
                         &["feature", "fs", "poll", "process", "signal", "term", "user"],
@@ -50,9 +51,12 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                 let Some(spec) = spec.as_table() else {
                     return false;
                 };
-                spec.keys()
-                    .all(|key| matches!(key.as_str(), "version" | "default-features" | "features"))
-                    && spec.get("version").and_then(toml::Value::as_str) == Some(version)
+                spec.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "version" | "default-features" | "features" | "optional"
+                    )
+                }) && spec.get("version").and_then(toml::Value::as_str) == Some(version)
                     && spec.get("default-features").and_then(toml::Value::as_bool) == Some(false)
                     && spec.get("features").is_none_or(|features| {
                         features.as_array().is_some_and(|features| {

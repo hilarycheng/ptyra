@@ -95,7 +95,32 @@ class Session:
         self.ipc_path = None
         self.sequence = self.active = self.resizes = 0
         self.previous_samples = {}
+        self.last_request = {}
         self.deadline = time.monotonic() + 60
+        self.stage = "setup"
+
+    def failure_metadata(self):
+        workloads = []
+        for pid in self.pids:
+            try:
+                state = self.state(pid)
+            except (OSError, ValueError):
+                state = {}
+            try:
+                proc_stat = Path(f"/proc/{pid}/stat").read_text()
+                process_state = (proc_stat.rsplit(")", 1)[1].split()[0]
+                                 if parse_stat(proc_stat)["start_ticks"] == self.identities.get(pid) else None)
+            except (IndexError, OSError, ValueError):
+                process_state = None
+            phase = state.get("phase")
+            sequence = state.get("sequence")
+            sent = self.last_request.get(pid)
+            workloads.append({"pid": pid, "process_state": process_state,
+                              "request_age_seconds": time.monotonic() - sent if sent is not None else None,
+                              "phase": phase if phase in ("ready", "waiting", "done", "error") else None,
+                              "sequence": sequence if type(sequence) is int else None})
+        return {"stage": self.stage, "sequence": self.sequence, "active_index": self.active,
+                "workloads": workloads}
 
     def wait(self, check):
         while time.monotonic() < self.deadline:
@@ -121,6 +146,18 @@ class Session:
         except subprocess.SubprocessError as error:
             raise RuntimeError("owned compositor unavailable") from error
 
+    def wait_for_compositor(self, sway):
+        self.stage = "sway_startup"
+        def ready():
+            if sway.poll() is not None:
+                raise RuntimeError("owned compositor exited")
+            try:
+                return self.ipc("-t", "get_version")
+            except RuntimeError:
+                # The socket can appear before Sway accepts IPC requests.
+                return None
+        self.wait(ready)
+
     def children(self):
         return list(map(int, Path(f"/proc/{self.app.pid}/task/{self.app.pid}/children").read_text().split()))
 
@@ -139,6 +176,7 @@ class Session:
                      if node.get("pid") == self.app.pid), None)
 
     def add_tab(self, first=False):
+        self.stage = "create_child"
         if not first:
             self.key(20, 5)
         added = self.wait(lambda: set(self.children()) - set(self.pids))
@@ -187,11 +225,12 @@ class Session:
         self.wait((root / "bus").exists)
         self.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(root / "bus")
         (root / "sway.conf").write_text("output * mode 800x600 scale 1\nseat seat0 fallback true\ndefault_border none\n")
-        self.spawn(["sway", "-c", str(root / "sway.conf")])
+        sway = self.spawn(["sway", "-c", str(root / "sway.conf")])
         self.ipc_path = self.wait(lambda: next(root.glob("sway-ipc*"), None))
         display = self.wait(lambda: next((p for p in root.glob("wayland-*") if not p.name.endswith(".lock")), None))
         self.env["WAYLAND_DISPLAY"] = display.name
-        self.ipc("-t", "get_version")
+        self.wait_for_compositor(sway)
+        self.stage = "workload_setup"
         keymap = root / "keymap.xkb"
         source = 'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; xkb_types { include "complete" }; xkb_compatibility { include "complete" }; xkb_symbols { include "pc+us+inet(evdev)" }; };'
         try:
@@ -219,6 +258,7 @@ class Session:
     def request(self, pid, action):
         self.sequence += 1
         save(self.root / f"command-{pid}", {"sequence": self.sequence, "action": action})
+        self.last_request[pid] = time.monotonic()
         return self.sequence
 
     def completed(self, pid, sequence):
@@ -229,7 +269,9 @@ class Session:
 
     def action(self, name, deadline):
         self.deadline = deadline
+        self.stage = "input_method"
         self.english()
+        self.stage = name
         pid = self.pids[self.active]
         if name == "output":
             pending = [(p, self.request(p, "output")) for p in self.pids]
@@ -240,8 +282,8 @@ class Session:
             self.ipc("output * mode " + ("960x640" if self.resizes % 2 else "800x600"))
             time.sleep(0.1)
             sizes = []
-            for p in self.pids:
-                sequence = self.request(p, "size")
+            pending = [(p, self.request(p, "size")) for p in self.pids]
+            for p, sequence in pending:
                 state = self.wait(lambda: self.completed(p, sequence))
                 sizes.append((state["columns"], state["rows"]))
             if len(set(sizes)) != 1 or min(sizes[0]) <= 0:
@@ -255,12 +297,20 @@ class Session:
             self.wait(lambda: pid not in self.children() and not Path(f"/proc/{pid}").exists())
             self.pids.remove(pid)
             self.identities.pop(pid)
+            self.last_request.pop(pid, None)
             for prefix in ("state", "command"):
                 (self.root / f"{prefix}-{pid}").unlink(missing_ok=True)
             self.add_tab()
         else:
             sequence = self.request(pid, name)
-            self.wait(lambda: self.state(pid).get("sequence") == sequence)
+            self.stage = "workload_acknowledgment"
+            def waiting():
+                state = self.state(pid)
+                if state.get("phase") == "error":
+                    raise RuntimeError("workload validation failed")
+                return state.get("sequence") == sequence and state.get("phase") == "waiting"
+            self.wait(waiting)
+            self.stage = "deliver_input"
             if name == "input":
                 self.key(30)
             elif name == "clipboard":
@@ -275,7 +325,9 @@ class Session:
                                 env=self.env, text=True, stderr=subprocess.DEVNULL, timeout=2)
                         except subprocess.SubprocessError:
                             return False
+                    self.stage = "clipboard_offer"
                     self.wait(offered)
+                    self.stage = "paste_delivery"
                     self.key(47, 5)
                     self.wait(lambda: self.completed(pid, sequence))
                 finally:
@@ -286,6 +338,7 @@ class Session:
                 self.key(30)
                 time.sleep(0.15)
                 self.key(57)
+            self.stage = "workload_completion"
             self.wait(lambda: self.completed(pid, sequence))
             self.english()
         time.sleep(0.05)

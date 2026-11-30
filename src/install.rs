@@ -3,6 +3,8 @@
 mod adapter;
 use crate::error::{AppError, Component};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) use adapter::open_parent;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use adapter::{InstallFailure, InstallReceipt, InstalledFile, RollbackFailure};
 use std::{
     io::ErrorKind,

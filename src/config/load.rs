@@ -34,6 +34,10 @@ fn diagnostic(path: &Path, error: ConfigError) -> ConfigDiagnostic {
 }
 
 pub fn read_config(path: &Path, reader: impl Read) -> Result<Config, ConfigDiagnostic> {
+    read_source(path, reader).map(|(config, _)| config)
+}
+
+fn read_source(path: &Path, reader: impl Read) -> Result<(Config, String), ConfigDiagnostic> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_CONFIG_BYTES as u64 + 1)
@@ -42,16 +46,21 @@ pub fn read_config(path: &Path, reader: impl Read) -> Result<Config, ConfigDiagn
     if bytes.len() > MAX_CONFIG_BYTES {
         return Err(diagnostic(path, error("config", "file exceeds 64 KiB")));
     }
-    let source = std::str::from_utf8(&bytes)
+    let source = String::from_utf8(bytes)
         .map_err(|_| diagnostic(path, error("config", "expected UTF-8")))?;
-    Config::from_toml(Some(source)).map_err(|error| diagnostic(path, error))
+    let config = Config::from_toml(Some(&source)).map_err(|error| diagnostic(path, error))?;
+    Ok((config, source))
 }
 
 /// Read-only; a missing optional config uses defaults. All other failures return visible diagnostics.
 pub fn load_config(path: &Path) -> Result<Config, ConfigDiagnostic> {
+    load_with_source(path).map(|(config, _)| config)
+}
+
+pub fn load_with_source(path: &Path) -> Result<(Config, Option<String>), ConfigDiagnostic> {
     let file = match File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Config::default()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((Config::default(), None)),
         Err(_) => return Err(diagnostic(path, error("config", "cannot open config"))),
     };
     if !file
@@ -61,7 +70,7 @@ pub fn load_config(path: &Path) -> Result<Config, ConfigDiagnostic> {
     {
         return Err(diagnostic(path, error("config", "expected a regular file")));
     }
-    read_config(path, file)
+    read_source(path, file).map(|(config, source)| (config, Some(source)))
 }
 
 #[cfg(test)]

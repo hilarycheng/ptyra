@@ -1,5 +1,6 @@
 //! Stateful byte-to-grid adapter. No PTY, Wayland, clipboard or renderer I/O.
 pub(crate) mod graphics;
+mod grid_ops;
 mod queries;
 pub(crate) mod sync;
 use crate::{
@@ -89,7 +90,7 @@ pub struct TerminalSnapshot<'a> {
     pub content: RenderableContent<'a>,
 }
 
-/// Only visible cells are retained during a drag; never clone the scrollback.
+/// One active drag retains bounded history cells; CellExtra allocations are shared.
 pub(crate) struct SelectionSnapshot {
     pub grid: Grid<Cell>,
     pub offset: usize,
@@ -103,15 +104,43 @@ pub(crate) struct SelectionSnapshot {
         )
     )]
     stops: Vec<bool>,
+    colors: alacritty_terminal::term::color::Colors,
+    cursor: alacritty_terminal::term::RenderableCursor,
+    mode: TermMode,
 }
 
 impl SelectionSnapshot {
+    pub(crate) fn snapshot(&self, tab: TabId) -> TerminalSnapshot<'_> {
+        TerminalSnapshot {
+            tab,
+            rows: self.grid.screen_lines(),
+            columns: self.grid.columns(),
+            content: RenderableContent {
+                display_iter: self.grid.display_iter(),
+                display_offset: self.offset,
+                selection: None,
+                colors: &self.colors,
+                cursor: self.cursor,
+                mode: self.mode,
+            },
+        }
+    }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
+    pub(crate) fn scroll(&mut self, lines: i32) -> bool {
+        let before = self.offset;
+        self.grid
+            .scroll_display(alacritty_terminal::grid::Scroll::Delta(lines));
+        self.offset = self.grid.display_offset();
+        before != self.offset
+    }
+
     pub fn range(
         &self,
-        mut range: alacritty_terminal::selection::SelectionRange,
+        range: alacritty_terminal::selection::SelectionRange,
     ) -> Option<alacritty_terminal::selection::SelectionRange> {
-        range.start.line.0 += self.offset as i32;
-        range.end.line.0 += self.offset as i32;
         crate::selection::whole_glyph_range(&self.grid, range)
     }
     #[cfg_attr(
@@ -175,7 +204,9 @@ impl Terminal {
             allocated_cells: cell_reservation(rows, columns, scrollback_lines)
                 .ok_or_else(invalid)?,
             core: Some(Core {
+                edited_previous_row: false,
                 selection_layout_epoch: Some(0),
+                reset_pending: false,
                 term: Term::new(terminal_config(scrollback_lines), &size, events.clone()),
                 parser: Processor::new(),
                 osc: OscLimit::Ground,
@@ -194,6 +225,11 @@ impl Terminal {
     /// Exhaustion fails closed rather than allowing an old anchor generation to be reused.
     pub(crate) fn content_epoch(&self) -> Option<u64> {
         self.content_epoch
+    }
+    pub(crate) fn take_reset(&mut self) -> bool {
+        self.core
+            .as_mut()
+            .is_some_and(|core| std::mem::take(&mut core.reset_pending))
     }
     pub(crate) fn selection_layout_epoch(&self) -> Option<u64> {
         self.core.as_ref()?.selection_layout_epoch
@@ -216,7 +252,7 @@ impl Terminal {
     )]
     pub(crate) fn damage_rows(&mut self) -> Option<(usize, usize)> {
         let core = self.core.as_mut()?;
-        if core.graphics.dirty {
+        if core.graphics.dirty || core.edited_previous_row {
             return Some((0, core.term.screen_lines()));
         }
         let term = &mut core.term;
@@ -244,6 +280,7 @@ impl Terminal {
         if let Some(core) = &mut self.core {
             core.term.reset_damage();
             core.graphics.dirty = false;
+            core.edited_previous_row = false;
         }
     }
 
@@ -456,19 +493,30 @@ impl Terminal {
     pub(crate) fn selection_snapshot(&mut self) -> Option<SelectionSnapshot> {
         let stops = self.tab_stops()?;
         let source = self.grid()?;
-        let mut grid = Grid::new(source.screen_lines(), source.columns(), 0);
-        let offset = source.display_offset();
-        for cell in source.display_iter() {
-            let mut point = cell.point;
-            point.line.0 += offset as i32;
-            grid[point] = cell.cell.clone();
+        let history = source.history_size();
+        let cells = (source.screen_lines() + history).checked_mul(source.columns())?;
+        if cells > MAX_TERMINAL_CELLS {
+            return None;
         }
+        // Rebuild only occupied rows; cloning Grid also duplicates its spare capacity.
+        let mut grid = Grid::new(source.screen_lines(), source.columns(), history);
+        grid.initialize_all();
+        for line in -(history as i32)..source.screen_lines() as i32 {
+            grid[alacritty_terminal::index::Line(line)] =
+                source[alacritty_terminal::index::Line(line)].clone();
+        }
+        let offset = source.display_offset();
+        grid.scroll_display(alacritty_terminal::grid::Scroll::Delta(offset as i32));
+        let content = self.snapshot()?.content;
         Some(SelectionSnapshot {
             grid,
             offset,
             stops,
             screen: crate::selection::Screen::from_mode(self.mode()?),
             layout_epoch: self.selection_layout_epoch()?,
+            colors: *content.colors,
+            cursor: content.cursor,
+            mode: content.mode,
         })
     }
 
@@ -711,7 +759,9 @@ impl EventListener for ClipboardEvents {
 }
 
 struct Core {
+    edited_previous_row: bool,
     selection_layout_epoch: Option<u64>,
+    reset_pending: bool,
     term: Term<ClipboardEvents>,
     parser: Processor<ImmediateParsing>,
     osc: OscLimit,
@@ -743,7 +793,15 @@ impl Core {
             }
             let old_screen = crate::selection::Screen::from_mode(self.term.mode());
             match self.keyboard.graphics_change() {
-                1 => self.graphics.reset(),
+                1 => {
+                    self.graphics.reset();
+                    self.reset_pending = true;
+                    *self.events.title.borrow_mut() = Some("Terminal".into());
+                    *self.events.pending.borrow_mut() = [None, None];
+                    for index in 0..alacritty_terminal::term::color::COUNT {
+                        alacritty_terminal::vte::ansi::Handler::reset_color(&mut self.term, index);
+                    }
+                }
                 2 => self.graphics.clear_screen(old_screen),
                 // shortcut: viewport images retire on scroll/reflow; add history anchors before retaining them.
                 3 if self.term.grid().cursor.point.line.0 as usize + 1
@@ -771,6 +829,14 @@ impl Core {
                         term: &mut self.term,
                         events: &self.events,
                         pending: self.keyboard.sync().pending(),
+                    },
+                    std::slice::from_ref(byte),
+                );
+            } else if self.keyboard.grid_operation() {
+                self.parser.advance(
+                    &mut grid_ops::Dispatch {
+                        term: &mut self.term,
+                        edited_previous_row: &mut self.edited_previous_row,
                     },
                     std::slice::from_ref(byte),
                 );

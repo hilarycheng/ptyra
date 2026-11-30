@@ -1,10 +1,18 @@
 //! Bounded TOML configuration; diagnostics contain metadata, never source text or values.
 pub mod bindings;
+#[cfg(target_os = "linux")]
+pub(crate) mod document;
 pub mod load;
+#[cfg(target_os = "linux")]
+pub(crate) use document::update_document;
 pub mod palette;
+#[cfg(target_os = "linux")]
+pub(crate) mod save;
+#[cfg(target_os = "linux")]
+pub(crate) mod settings;
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub bindings: bindings::Bindings,
     pub colors: palette::Palette,

@@ -3,6 +3,7 @@
 
 Usage: python3 tests/native_ime.py target/release/ptyra /tmp/ptyra-ime.png
 Add --tabs for multi-Tab integration and --kitty for raw legacy/enhanced IME probes.
+Add --settings to check composition in a Settings field and subsequent PTY isolation.
 Requires Sway, Fcitx5 with cangjie3, dbus-daemon, grim and xkbcomp.
 No user configuration or running input method is changed.
 """
@@ -18,10 +19,10 @@ import time
 sys.dont_write_bytecode = True
 from native_runtime import Keyboard, nodes, wait_until
 
+
 def cangjie_commit_count(log):
     # wayland-client's Rust and libwayland backends format the same event differently.
     return log.count('commit_string, (Some("日"))') + log.count('commit_string("日")')
-
 
 
 def main():
@@ -75,8 +76,13 @@ def main():
             display = wait_until(lambda: next((p for p in root.glob("wayland-*") if not p.name.endswith(".lock")), None))
             env["WAYLAND_DISPLAY"] = display.name
             # Socket creation precedes compositor readiness on a busy host.
-            subprocess.run(["swaymsg", "-s", str(ipc_path), "-t", "get_version"],
-                           capture_output=True, check=True, timeout=20)
+            def ipc_ready():
+                try:
+                    return subprocess.run(["swaymsg", "-s", str(ipc_path), "-t", "get_version"],
+                                          env=env, capture_output=True, timeout=2).returncode == 0
+                except subprocess.TimeoutExpired:
+                    return False
+            wait_until(ipc_ready, seconds=30)
             keyboard = Keyboard(display, keymap.read_bytes())
             fcitx_args = ["fcitx5", "-D", "--disable", "all", "--enable",
                           "keyboard,table,punctuation,pinyinhelper,wayland,waylandim,classicui,dbus,dbusfrontend"]
@@ -85,7 +91,7 @@ def main():
                 result = subprocess.run(["fcitx5-remote"], env=env, capture_output=True, text=True, timeout=2)
                 return result.stdout.strip()
             wait_until(lambda: all("Loaded addon " + addon in (root / "fcitx.log").read_text()
-                                   for addon in ("dbusfrontend", "classicui", "table")))
+                                   for addon in ("dbusfrontend", "classicui", "table")), seconds=30)
             shell = root / "shell"
             shell.write_text("#!/bin/sh\nexec /bin/bash --noprofile --norc\n")
             shell.chmod(0o700)
@@ -173,7 +179,7 @@ def main():
             wait_until(lambda: proof.read_text() == "english\n")
             fcitx = start(fcitx_args, "fcitx-restarted", env)
             wait_until(lambda: all("Loaded addon " + addon in (root / "fcitx-restarted.log").read_text()
-                                   for addon in ("dbusfrontend", "classicui", "table")))
+                                   for addon in ("dbusfrontend", "classicui", "table")), seconds=30)
             ipc("workspace number 2")
             time.sleep(0.15)
             ipc("workspace number 1")
@@ -194,6 +200,10 @@ def main():
             keyboard.tap(28)
             keyboard.sync()
             wait_until(lambda: proof.read_text() == "日\n")
+            if "--settings" in sys.argv[3:]:
+                from native_ime_settings import check_settings_ime
+                node = next(n for n in nodes(json.loads(ipc("-t", "get_tree"))) if n.get("pid") == app.pid)
+                check_settings_ime(root, env, node, keyboard, app_log, cursor_rect, remote, toggle)
             if "--tabs" in sys.argv[3:]:
                 def english():
                     if remote() == "2":
@@ -263,7 +273,7 @@ def main():
                     fcitx.wait(timeout=5)
                     fcitx = start(fcitx_args, "fcitx-ownership", env)
                     wait_until(lambda: all("Loaded addon " + addon in (root / "fcitx-ownership.log").read_text()
-                                           for addon in ("dbusfrontend", "classicui", "table")))
+                                           for addon in ("dbusfrontend", "classicui", "table")), seconds=30)
                     ipc("workspace number 2")
                     time.sleep(0.15)
                     ipc("workspace number 1")

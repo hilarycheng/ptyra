@@ -351,6 +351,83 @@ mod tests {
     use kbvm::ModifierMask;
 
     #[test]
+    fn terminfo_keys_match_legacy_encoder_modes() {
+        use crate::terminfo::test_sequence;
+        use alacritty_terminal::term::TermMode;
+        let map = Keymap::from_bytes(include_bytes!("../../tests/fixtures/keyboard.xkb")).unwrap();
+        let mut focus = KeyboardFocus::default();
+        focus.enter(WindowId(1), TabId(1));
+        let mut key = map
+            .translate(focus.route_key(30, true).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        let mut terminal = crate::terminal::Terminal::new(TabId(1), 4, 8).unwrap();
+        for mode in ["smkx", "rmkx", "smkx"] {
+            terminal
+                .feed(TabId(1), test_sequence(mode).as_bytes())
+                .unwrap();
+            let modes = terminal.mode().unwrap();
+            let app = mode == "smkx";
+            assert_eq!(modes.contains(TermMode::APP_CURSOR), app);
+            assert_eq!(modes.contains(TermMode::APP_KEYPAD), app);
+            for (name, symbol) in [
+                ("kcuu1", 0xff52),
+                ("kcud1", 0xff54),
+                ("kcub1", 0xff51),
+                ("kcuf1", 0xff53),
+                ("khome", 0xff50),
+                ("kend", 0xff57),
+                ("kich1", 0xff63),
+                ("kdch1", 0xffff),
+                ("kpp", 0xff55),
+                ("knp", 0xff56),
+                ("kbs", 0xff08),
+                ("kcbt", 0xfe20),
+                ("kent", 0xff8d),
+                ("kf1", 0xffbe),
+                ("kf2", 0xffbf),
+                ("kf3", 0xffc0),
+                ("kf4", 0xffc1),
+                ("kf5", 0xffc2),
+                ("kf6", 0xffc3),
+                ("kf7", 0xffc4),
+                ("kf8", 0xffc5),
+                ("kf9", 0xffc6),
+                ("kf10", 0xffc7),
+                ("kf11", 0xffc8),
+                ("kf12", 0xffc9),
+            ] {
+                key.keysyms = vec![symbol];
+                key.unshifted_keysyms = vec![symbol];
+                key.modifiers = Modifiers::default();
+                if name == "kcbt" {
+                    key.modifiers.depressed = ModifierMask::SHIFT.0;
+                }
+                for num_lock in [false, true] {
+                    key.num_lock = num_lock;
+                    let mut expected = test_sequence(name);
+                    if name == "kent" && (!app || num_lock) {
+                        expected = "\r".into();
+                    }
+                    if !app
+                        && matches!(
+                            name,
+                            "kcuu1" | "kcud1" | "kcub1" | "kcuf1" | "khome" | "kend"
+                        )
+                    {
+                        expected = expected.replace("\x1bO", "\x1b[");
+                    }
+                    assert_eq!(
+                        encode_key(&key, KeyboardFlags::empty(), app, app).unwrap(),
+                        expected.as_bytes(),
+                        "{name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn legacy_keypad_aliases_and_modifier_bytes_are_explicit() {
         let map = Keymap::from_bytes(include_bytes!("../../tests/fixtures/keyboard.xkb")).unwrap();
         let mut focus = KeyboardFocus::default();

@@ -16,6 +16,8 @@ def record_input(root):
     tty.setraw(0)
     try:
         modes = [('local', b''), ('reported', b'\x1b[?1000h\x1b[?1006h')]
+        if os.environ.get('PTYRA_TEST_SETTINGS'):
+            modes.append(('settings', b'\x1b[?1000l\x1b[?1006l'))
         for mode, sequence in modes:
             path = root / mode
             os.write(1, sequence + b'\x1b[?25l\x1b[2J\x1b[H\x1b[6n')
@@ -64,6 +66,29 @@ def check_menu(root, env, keyboard, wait_until, u32):
         ppm = subprocess.check_output(['grim', '-g', '380,265 150x70', '-t', 'ppm', '-'], env=env)
         return ppm.split(b'\n', 3)[3]
 
+    def keys(*codes):
+        for code in codes:
+            keyboard.tap(code)
+        keyboard.sync()
+
+    def settings():
+        right_click()
+        keys(28)  # Open Settings.
+
+    def edit(value):
+        keys(28)
+        for i, part in enumerate(value.split('+')):
+            if i:
+                keyboard.modifiers(1)
+                keys(13)  # Plus on the US test keymap.
+                keyboard.modifiers(0)
+            keyboard.text(part)
+        keys(28)
+
+    def apply():
+        # Home + 33 fields reaches Apply independently of any later footer actions.
+        keys(102, *([108] * 33), 28)
+
     try:
         for mode in ['local', 'reported']:
             path = root / mode
@@ -92,6 +117,42 @@ def check_menu(root, env, keyboard, wait_until, u32):
                 assert data == b'b', data
             else:
                 assert re.fullmatch(rb'\x1b\[<2;(\d+);(\d+)M\x1b\[<2;\1;\2mb', data), data
+        if os.environ.get('PTYRA_TEST_SETTINGS'):
+            path = root / 'settings'
+            wait_until(path.with_suffix('.ready').exists)
+            config = (root / 'test.toml').read_bytes()
+            baseline = pixels()
+            settings()
+            wait_until(lambda: pixels() != baseline)
+            keys(108)  # font_size
+            edit('999')
+            apply()    # Validation returns the selection to the invalid field.
+            edit('18.5')
+            keys(102, 108, 108, 108)  # bindings.copy
+            edit('F2')
+            apply()
+            keys(1)
+            keys(60)  # New Copy consumes F2.
+            keyboard.modifiers(5)
+            keys(30)  # Old Ctrl+Shift+A reaches the PTY.
+            keyboard.modifiers(0)
+            settings()
+            keys(102, 108, 108, 108)
+            edit('F3')
+            keys(107, 28)  # Cancel.
+            keys(60, 61)   # F2 still belongs to Copy. F3 belongs to the PTY.
+            settings()
+            keys(108)
+            edit('14')
+            keys(102, 108, 108, 108)
+            edit('Ctrl+Shift+a')
+            apply()
+            keys(1, 48)
+            wait_until(path.with_suffix('.result').exists)
+            data = path.with_suffix('.result').read_bytes()
+            assert data == b'\x01\x1bORb', data
+            assert (root / 'test.toml').read_bytes() == config
+            print('PASS: Settings validates and selects the invalid field, applies shortcuts, cancels edits and preserves config bytes')
     finally:
         keyboard.modifiers(0)
         keyboard.send(pointer, 8)

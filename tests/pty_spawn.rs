@@ -30,6 +30,7 @@ const DEADLINE: Duration = Duration::from_secs(5);
 
 fn request(args: &[OsString]) -> PtySpawnRequest<'_> {
     PtySpawnRequest {
+        palette: Default::default(),
         tab: TabId(42),
         program: OsStr::new("/bin/sh"),
         args,
@@ -51,6 +52,10 @@ fn spawn_script(script: &str) -> PtySession {
 }
 
 fn collect(session: &mut PtySession) -> (Vec<u8>, ExitStatus) {
+    collect_before(session, DEADLINE)
+}
+
+fn collect_before(session: &mut PtySession, timeout: Duration) -> (Vec<u8>, ExitStatus) {
     let start = Instant::now();
     let mut output = Vec::new();
     let mut status = None;
@@ -72,9 +77,9 @@ fn collect(session: &mut PtySession) -> (Vec<u8>, ExitStatus) {
         if eof && let Some(status) = status {
             return (output, status);
         }
-        if start.elapsed() >= DEADLINE {
+        if start.elapsed() >= timeout {
             session.terminate().unwrap();
-            panic!("PTY fixture exceeded five seconds");
+            panic!("PTY fixture exceeded {timeout:?}");
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -167,7 +172,7 @@ fn linux_pty_preserves_spawn_contract() {
         [ -t 0 ] && [ -t 1 ] && [ -t 2 ]
         : </dev/tty
         [ "$TERM" = ptyra ]
-        [ -f "$TERMINFO/p/ptyra" ] && [ "${COLORTERM+x}" != x ]
+        [ -f "$TERMINFO/p/ptyra" ] && [ "$COLORTERM" = truecolor ] && [ "$COLORFGBG" = "15;0" ]
         [ "$PWD" = /tmp ] && [ "$#" = 3 ]
         [ "$(/usr/bin/stty size)" = '31 97' ]
         /usr/bin/stty -onlcr
@@ -645,4 +650,124 @@ fn fish_multiline_prompt_redraw_keeps_one_character() {
         1
     );
     assert_eq!(grid.screen_lines(), 31);
+}
+
+#[test]
+fn reset_utility_uses_embedded_terminfo_and_clears_history() {
+    use alacritty_terminal::grid::{Dimensions, Scroll};
+    let _lock = FIXTURE_LOCK.lock().unwrap();
+    let mut session = spawn_script("reset");
+    let (bytes, status) = collect(&mut session);
+    assert!(status.success());
+    assert!(
+        bytes.windows(2).any(|part| part == b"\x1bc"),
+        "reset must emit RIS"
+    );
+    let mut terminal = ptyra::terminal::Terminal::with_scrollback(TabId(42), 31, 97, 100).unwrap();
+    terminal.feed(TabId(42), &b"old\r\n".repeat(60)).unwrap();
+    terminal.scroll_viewport(Scroll::Top).unwrap();
+    assert!(terminal.grid().unwrap().history_size() > 0);
+    terminal.feed(TabId(42), &bytes).unwrap();
+    let grid = terminal.grid().unwrap();
+    assert_eq!(grid.history_size(), 0);
+    assert_eq!(grid.display_offset(), 0);
+    assert!(grid.display_iter().all(|cell| cell.c == ' '));
+    assert!(!terminal.scroll_viewport(Scroll::Top).unwrap());
+}
+
+#[test]
+fn terminal_color_profile_vim_and_ls() {
+    let _lock = FIXTURE_LOCK.lock().unwrap();
+    for background in [0x181818, 0xffffff] {
+        let args = [
+            OsString::from("-c"),
+            OsString::from(include_str!("fixtures/color_profile.py")),
+        ];
+        let mut req = request(&args);
+        req.program = OsStr::new("/usr/bin/python3");
+        req.palette.background = background;
+        let mut session = PtySession::spawn(req).unwrap();
+        let (output, status) = collect_before(&mut session, Duration::from_secs(16));
+        assert!(status.success(), "{}", String::from_utf8_lossy(&output));
+        assert!(output.windows(18).any(|s| s == b"color profile PASS"));
+    }
+}
+
+#[test]
+fn less_uses_embedded_terminfo_without_warning() {
+    use alacritty_terminal::index::{Column, Line};
+    let _lock = FIXTURE_LOCK.lock().unwrap();
+    let mut session = spawn_script(
+        "test \"$(tput ri)\" = \"$(printf '\\033M')\" && \
+         test \"$(tput il1)\" = \"$(printf '\\033[L')\" || exit 1; \
+         unset LESS LESSOPEN LESSCLOSE; export LESSKEY=/dev/null LESSKEYIN=/dev/null; \
+         seq -f 'row%03g' 1 80 | less -P PTYRA_READY",
+    );
+    let tab = TabId(42);
+    let mut terminal = ptyra::terminal::Terminal::new(tab, 31, 97).unwrap();
+    for (input, expected) in [
+        (b"".as_slice(), "row001"),
+        (b"j", "row002"),
+        (b"k", "row001"),
+    ] {
+        session.enqueue_write(input).unwrap();
+        let start = Instant::now();
+        let mut output = Vec::new();
+        loop {
+            session.flush_write().unwrap();
+            let mut buffer = [0; 4096];
+            match read(session.master_fd().unwrap(), &mut buffer) {
+                Ok(n) if n > 0 => {
+                    output.extend_from_slice(&buffer[..n]);
+                    terminal.feed(tab, &buffer[..n]).unwrap();
+                }
+                Err(Errno::EAGAIN | Errno::EINTR) => {}
+                other => panic!("less exited before prompt: {other:?}"),
+            }
+            assert!(output.len() < 64 * 1024);
+            assert!(!output.windows(7).any(|s| s == b"WARNING"));
+            if output.windows(11).any(|s| s == b"PTYRA_READY") {
+                let grid = terminal.grid().unwrap();
+                let first: String = (0..6).map(|col| grid[Line(0)][Column(col)].c).collect();
+                assert_eq!(first, expected);
+                break;
+            }
+            assert!(start.elapsed() < DEADLINE, "less prompt timeout");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    session.enqueue_write(b"q").unwrap();
+    session.flush_write().unwrap();
+    let (_, status) = collect(&mut session);
+    assert!(status.success());
+}
+
+#[test]
+fn terminfo_ncurses_keypad_decodes_compiled_keys() {
+    let _lock = FIXTURE_LOCK.lock().unwrap();
+    let args = [
+        OsString::from("-c"),
+        OsString::from(include_str!("fixtures/terminfo_keys.py")),
+    ];
+    let mut req = request(&args);
+    req.program = OsStr::new("/usr/bin/python3");
+    let mut session = PtySession::spawn(req).unwrap();
+    let (output, status) = collect(&mut session);
+    assert!(status.success(), "{}", String::from_utf8_lossy(&output));
+    assert!(output.windows(18).any(|s| s == b"terminfo keys PASS"));
+}
+
+#[test]
+fn terminfo_compiled_operations_match_ncurses() {
+    let _lock = FIXTURE_LOCK.lock().unwrap();
+    let args = [
+        OsString::from("-c"),
+        OsString::from(include_str!("fixtures/terminfo_operations.py")),
+    ];
+    let mut req = request(&args);
+    req.program = OsStr::new("/usr/bin/python3");
+    let mut session = PtySession::spawn(req).unwrap();
+    let (output, status) = collect(&mut session);
+    assert!(status.success(), "{}", String::from_utf8_lossy(&output));
+    assert!(output.windows(24).any(|s| s == b"terminfo operations PASS"));
 }

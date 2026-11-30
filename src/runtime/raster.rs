@@ -19,6 +19,160 @@ use {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alacritty_terminal::term::cell::Flags;
+
+    #[test]
+    fn terminfo_background_erase_matches_core_and_raster() {
+        use alacritty_terminal::{
+            index::{Column, Line},
+            vte::ansi::{Color, NamedColor, Rgb},
+        };
+        let font = FontVec::try_from_vec(
+            include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
+        )
+        .unwrap();
+        let mut raster = Raster::new(vec![font], &Config::default()).unwrap();
+        for alternate in [false, true] {
+            for inverse in [false, true] {
+                for (sgr, expected, pixel) in [
+                    ("49", Color::Named(NamedColor::Background), 0xff181818u32),
+                    ("41", Color::Named(NamedColor::Red), 0xffcc0000),
+                    (
+                        "48;2;18;52;86",
+                        Color::Spec(Rgb {
+                            r: 18,
+                            g: 52,
+                            b: 86,
+                        }),
+                        0xff123456,
+                    ),
+                ] {
+                    for operation in [
+                        "\x1b[K",
+                        "\x1b[2J",
+                        "\x1b[2X",
+                        "\x1b[L",
+                        "\x1b[M",
+                        "\x1b[S",
+                        "\x1b[T",
+                        "\x1b[@",
+                        "\x1b[P",
+                        "\x1b[H\x1bM",
+                    ] {
+                        let tab = crate::TabId(1);
+                        let mut terminal = Terminal::new(tab, 3, 6).unwrap();
+                        if alternate {
+                            terminal.feed(tab, b"\x1b[?1049h").unwrap();
+                        }
+                        terminal
+                            .feed(tab, b"XXXXXX\r\nXXXXXX\r\nXXXXXX\x1b[?25l\x1b[2;3H")
+                            .unwrap();
+                        terminal
+                            .feed(tab, format!("\x1b[{sgr}m").as_bytes())
+                            .unwrap();
+                        if inverse {
+                            terminal.feed(tab, b"\x1b[7m").unwrap();
+                        }
+                        terminal.feed(tab, operation.as_bytes()).unwrap();
+                        let size = (6 * raster.cell_width, 3 * raster.cell_height);
+                        let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
+                        raster
+                            .draw(&terminal, size, &mut pixels, true, true)
+                            .unwrap();
+                        let grid = terminal.grid().unwrap();
+                        let mut blanks = 0;
+                        for row in 0..3 {
+                            for col in 0..6 {
+                                let cell = &grid[Line(row)][Column(col)];
+                                if cell.c != ' ' {
+                                    continue;
+                                }
+                                blanks += 1;
+                                assert_eq!(cell.bg, expected, "{operation:?}");
+                                assert!(!cell.flags.contains(Flags::INVERSE));
+                                let offset = ((row as u32 * raster.cell_height * size.0
+                                    + col as u32 * raster.cell_width)
+                                    * 4) as usize;
+                                assert_eq!(
+                                    u32::from_ne_bytes(
+                                        pixels[offset..offset + 4].try_into().unwrap()
+                                    ),
+                                    pixel,
+                                    "{operation:?}"
+                                );
+                            }
+                        }
+                        assert!(blanks > 0);
+                    }
+                }
+            }
+        }
+        assert!(
+            crate::terminfo::SOURCE
+                .split(',')
+                .any(|field| field.trim() == "bce")
+        );
+    }
+
+    #[test]
+    fn terminfo_text_styles_match_raster() {
+        use crate::terminfo::test_sequence;
+        let font = FontVec::try_from_vec(
+            include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
+        )
+        .unwrap();
+        let mut raster = Raster::new(vec![font], &Config::default()).unwrap();
+        let render = |raster: &mut Raster, sequence: &str| {
+            let tab = crate::TabId(1);
+            let mut terminal = Terminal::new(tab, 1, 4).unwrap();
+            terminal
+                .feed(tab, format!("\x1b[?25l{sequence}A").as_bytes())
+                .unwrap();
+            let flags = terminal.grid().unwrap()[alacritty_terminal::index::Line(0)]
+                [alacritty_terminal::index::Column(0)]
+            .flags;
+            let size = (4 * raster.cell_width, raster.cell_height);
+            let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
+            raster
+                .draw(&terminal, size, &mut pixels, true, true)
+                .unwrap();
+            (pixels, flags)
+        };
+        for scale in [1, 2] {
+            raster.set_scale(scale);
+            let regular = render(&mut raster, "");
+            for (name, flag, sgr, exit) in [
+                ("smso", Flags::INVERSE, 7, "rmso"),
+                ("smul", Flags::UNDERLINE, 4, "rmul"),
+                ("sitm", Flags::ITALIC, 3, "ritm"),
+                ("dim", Flags::DIM, 2, "sgr0"),
+                ("invis", Flags::HIDDEN, 8, "sgr0"),
+            ] {
+                let on = test_sequence(name);
+                let off = test_sequence(exit);
+                let styled = render(&mut raster, &on);
+                assert!(styled.1.contains(flag));
+                assert_ne!(styled.0, regular.0, "{name}");
+                assert_eq!(styled, render(&mut raster, &format!("\x1b[{sgr}m")));
+                assert_eq!(render(&mut raster, &format!("{on}{off}")), regular);
+                if exit != "sgr0" {
+                    let combined = format!(
+                        "{}{}{}{}",
+                        test_sequence("bold"),
+                        test_sequence("smso"),
+                        test_sequence("smul"),
+                        test_sequence("sitm")
+                    );
+                    let after = render(&mut raster, &format!("{combined}{off}"));
+                    assert_eq!(
+                        after.1,
+                        (Flags::BOLD | Flags::INVERSE | Flags::UNDERLINE | Flags::ITALIC) - flag
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn runtime_partial_damage_preserves_other_pixels() {
         let font = FontVec::try_from_vec(
@@ -335,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_cursor_blink_preserves_pixels_and_grid() {
+    fn terminfo_cursor_visibility_matches_raster() {
         let font = FontVec::try_from_vec(
             include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
         )
@@ -354,9 +508,25 @@ mod tests {
                     .unwrap();
                 pixels
             };
-            terminal.feed(tab, b"\x1b[?25l").unwrap();
+            terminal
+                .feed(tab, crate::terminfo::test_sequence("civis").as_bytes())
+                .unwrap();
+            assert!(
+                !terminal
+                    .mode()
+                    .unwrap()
+                    .contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
+            );
             let no_cursor = render(&mut raster, &terminal, true, true);
-            terminal.feed(tab, b"\x1b[?25h").unwrap();
+            terminal
+                .feed(tab, crate::terminfo::test_sequence("cnorm").as_bytes())
+                .unwrap();
+            assert!(
+                terminal
+                    .mode()
+                    .unwrap()
+                    .contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
+            );
             for shape in [1, 3, 5] {
                 terminal
                     .feed(tab, format!("\x1b[{shape} q").as_bytes())

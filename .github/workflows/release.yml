@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      ARCHIVE: ptyra-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +30,17 @@ jobs:
           package_version="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "ptyra") | .version')"
           test "$tag_version" = "$package_version"
 
+      - name: Provide desktop entry validator for packaging tests
+        run: |
+          if ! command -v desktop-file-validate >/dev/null; then
+            cd "$RUNNER_TEMP"
+            mkdir -p apt-lists/partial
+            apt-get -o Dir::State::lists="$PWD/apt-lists" update
+            apt-get -o Dir::State::lists="$PWD/apt-lists" download desktop-file-utils
+            dpkg-deb -x desktop-file-utils_*.deb desktop-tools
+            echo "$PWD/desktop-tools/usr/bin" >> "$GITHUB_PATH"
+          fi
+
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -35,12 +48,24 @@ jobs:
 
       - name: Package release artifact
         run: |
-          archive="ptyra-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
           mkdir -p dist
-          tar -C target/release -czf "dist/$archive" ptyra
-          (cd dist && sha256sum "$archive" > "$archive.sha256")
+          tar -C target/release -czf "dist/$ARCHIVE" ptyra
+          (cd dist && sha256sum "$ARCHIVE" > "$ARCHIVE.sha256")
 
       - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes --draft
+        run: gh release create "$GITHUB_REF_NAME" "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes --draft
+
+      - name: Verify the uploaded draft and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json isDraft,assets |
+            jq -e --arg a "$ARCHIVE" '.isDraft and ([.assets[].name] | sort == ([$a, ($a + ".sha256")] | sort))'
+          downloaded="$RUNNER_TEMP/ptyra-release-download"
+          mkdir "$downloaded"
+          gh release download "$GITHUB_REF_NAME" --dir "$downloaded"
+          (cd "$downloaded" && sha256sum --check "$ARCHIVE.sha256")
+          cmp "dist/$ARCHIVE" "$downloaded/$ARCHIVE"
+          cat "$downloaded/$ARCHIVE.sha256" >> "$GITHUB_STEP_SUMMARY"

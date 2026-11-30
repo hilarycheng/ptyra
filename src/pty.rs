@@ -60,6 +60,7 @@ pub struct PtySpawnRequest<'a> {
     pub args: &'a [OsString],
     pub cwd: &'a Path,
     pub size: PtySize,
+    pub palette: crate::config::palette::Palette,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +116,7 @@ fn spawn_with_backend<B: SpawnBackend>(
     let mut command =
         shell_command(request.program, request.args).map_err(|e| error(SpawnStage::Validate, e))?;
     command.current_dir(request.cwd);
-    apply_terminal_environment(&mut command);
+    apply_terminal_environment(&mut command, request.palette);
     let (master, slave) = backend
         .open(request.size)
         .map_err(|e| error(SpawnStage::Open, AppError::from_io(Component::Pty, e)))?;

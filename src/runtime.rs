@@ -193,6 +193,9 @@ struct Runtime {
     seat_name: Option<u32>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wayland_client::protocol::wl_pointer::WlPointer>,
+    config_file: Option<(std::path::PathBuf, Option<String>)>,
+    runtime_config: crate::config::Config,
+    chosen_config: crate::config::Config,
     menu: Option<menu::Menu>,
     pointer_input: pointer::PointerInput,
     selection_input: selection::SelectionInput,
@@ -241,6 +244,9 @@ fn new_runtime(config: crate::config::Config, raster: raster::Raster) -> Result<
         seat_name: None,
         keyboard: None,
         pointer: None,
+        config_file: None,
+        runtime_config: config.clone(),
+        chosen_config: config.clone(),
         menu: None,
         pointer_input: pointer::PointerInput::default(),
         selection_input: selection::SelectionInput::with_limit(config.clipboard_bytes),
@@ -270,12 +276,20 @@ fn new_runtime(config: crate::config::Config, raster: raster::Raster) -> Result<
 }
 
 pub fn run(config: crate::config::Config) -> Result<()> {
+    run_with_config_file(config, None)
+}
+
+pub fn run_with_config_file(
+    config: crate::config::Config,
+    file: Option<(std::path::PathBuf, Option<String>)>,
+) -> Result<()> {
     let connection =
         Connection::connect_to_env().map_err(|_| "cannot connect to Wayland compositor")?;
     let mut queue = connection.new_event_queue();
     let qh = queue.handle();
     let raster = raster::Raster::load(&config)?;
     let mut app = new_runtime(config, raster)?;
+    app.config_file = file;
     connection.display().get_registry(&qh, ());
     queue
         .roundtrip(&mut app)
@@ -325,6 +339,21 @@ pub fn run(config: crate::config::Config) -> Result<()> {
         }
         if !app.running {
             break;
+        }
+        let (origin, size) = app.content_geometry();
+        let selection_changed = app.selection_input.tick(
+            &mut app.tabs,
+            selection::Geometry {
+                origin,
+                size,
+                cell: (app.raster.cell_width, app.raster.cell_height),
+            },
+            &app.clock,
+        );
+        app.paint.dirty |= selection_changed;
+        if selection_changed && let Err(error) = app.capture_selection_frame((false, false)) {
+            app.selection_input.cancel(&mut app.tabs);
+            app.clipboard_error(error);
         }
         let bytes = app.input.tick(
             app.application_cursor(),
@@ -431,6 +460,7 @@ pub fn run(config: crate::config::Config) -> Result<()> {
             .as_ref()
             .and_then(|map| app.input.repeat.deadline(&app.input.focus, map))
             .into_iter()
+            .chain(app.selection_input.deadline())
             .chain(
                 app.menu
                     .as_ref()
@@ -680,6 +710,7 @@ impl Runtime {
         let cwd = std::env::current_dir().map_err(|_| "working directory unavailable")?;
         sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |request| {
             PtySession::spawn(PtySpawnRequest {
+                palette: self.raster.palette,
                 tab: request.tab,
                 program: &program,
                 args: &[],
@@ -755,6 +786,8 @@ impl Runtime {
     }
     fn draw(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
         let started = self.benchmark_frames.start();
+        let settings_editor = self.editing_settings();
+        let settings_preedit = self.settings_preedit().unwrap_or_default();
         let content_size = self.content_geometry().1;
         self.selection_input.validate(&mut self.tabs, content_size);
         let selecting = self
@@ -811,7 +844,7 @@ impl Runtime {
         let tab = self.tabs.get(active).ok_or("terminal unavailable")?;
         let mut overlays =
             selection_overlay::bounds(tab, self.raster.cell_height).map(|b| b.shifted(bar_height));
-        if let Some(ime) = &mut self.ime {
+        if !settings_editor && let Some(ime) = &mut self.ime {
             damage::Band::add(
                 &mut overlays,
                 ime.damage(
@@ -891,6 +924,7 @@ impl Runtime {
                 draw,
             )?;
             if !selecting
+                && !settings_editor
                 && let Some(ime) = &mut self.ime
                 && let Some(preedit) = &mut ime.preedit
             {
@@ -917,7 +951,7 @@ impl Runtime {
             None
         };
         if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
-            menu.draw_gl(layout, &mut self.raster, draw)?;
+            menu.draw_gl(layout, &mut self.raster, &settings_preedit, draw)?;
         }
         draw.flush()?;
         draw.release_image();
@@ -974,8 +1008,18 @@ impl Runtime {
             .as_mut()
             .ok_or("OpenGL window unavailable")?
             .begin(self.paint.buffer_size, self.raster.glyph_generation())?;
-        self.raster
-            .draw_gl(tab.terminal(), size, origin, draw, cursor)?;
+        if self.selection_input.scrolled() {
+            self.raster.draw_gl_history(
+                tab.frozen_selection().ok_or("selection unavailable")?,
+                tab.id(),
+                size,
+                origin,
+                draw,
+            )?;
+        } else {
+            self.raster
+                .draw_gl(tab.terminal(), size, origin, draw, cursor)?;
+        }
         draw.freeze_content(size)?;
         draw.release_image();
         self.selection_input.mark_captured(size);

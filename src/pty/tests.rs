@@ -557,7 +557,7 @@ impl SpawnBackend for FakeBackend {
         assert!(
             command
                 .get_envs()
-                .any(|(k, v)| k == "COLORTERM" && v.is_none())
+                .any(|(k, v)| k == "COLORTERM" && v == Some(OsStr::new("truecolor")))
         );
         if self.fail == Some(SpawnStage::Spawn) {
             return Err(io::Error::new(
@@ -571,6 +571,7 @@ impl SpawnBackend for FakeBackend {
 
 fn request(args: &[OsString]) -> PtySpawnRequest<'_> {
     PtySpawnRequest {
+        palette: Default::default(),
         tab: TabId(7),
         program: OsStr::new("/bin/sh"),
         args,
@@ -667,6 +668,7 @@ fn runtime_bad_stream_does_not_stop_other_tabs_owned_io() {
         for id in [TabId(1), TabId(2)] {
             tabs.insert(id, 2, 40).unwrap();
             let pty = PtySession::spawn(PtySpawnRequest {
+                palette: Default::default(),
                 tab: id,
                 program: OsStr::new("/bin/sleep"),
                 args: &["60".into()],

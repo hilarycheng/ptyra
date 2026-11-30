@@ -25,8 +25,11 @@ pub(super) struct SelectionInput {
     pub(super) error: Option<&'static str>,
     #[cfg(test)]
     frame: Vec<u8>,
+    capture_dirty: bool,
     frame_size: Option<(u32, u32)>,
     pub(super) repaint: bool,
+    auto_scroll: Option<(crate::clock::Deadline, i32, usize)>,
+    scrolled: bool,
 }
 impl Default for SelectionInput {
     fn default() -> Self {
@@ -39,8 +42,11 @@ impl Default for SelectionInput {
             error: None,
             #[cfg(test)]
             frame: Vec::new(),
+            capture_dirty: false,
             frame_size: None,
             repaint: false,
+            auto_scroll: None,
+            scrolled: false,
         }
     }
 }
@@ -74,11 +80,14 @@ impl SelectionInput {
     pub fn cancel<P: TabPty>(&mut self, tabs: &mut TabRegistry<P>) -> bool {
         self.click = None;
         self.publish = false;
+        self.auto_scroll = None;
+        self.scrolled = false;
         if let Some((id, screen, _)) = self.drag.take() {
             #[cfg(test)]
             {
                 self.frame = Vec::new();
             }
+            self.capture_dirty = false;
             self.frame_size = None;
             self.repaint = true;
             if let Some(tab) = tabs.get_mut(id) {
@@ -100,17 +109,72 @@ impl SelectionInput {
             self.cancel(tabs);
         }
     }
+    pub(super) fn deadline(&self) -> Option<crate::clock::Deadline> {
+        self.auto_scroll.map(|(deadline, _, _)| deadline)
+    }
+    pub(super) fn tick<P: TabPty>(
+        &mut self,
+        tabs: &mut TabRegistry<P>,
+        geometry: Geometry,
+        clock: &impl crate::clock::Clock,
+    ) -> bool {
+        self.validate(tabs, geometry.size);
+        let Some((deadline, lines, column)) = self.auto_scroll else {
+            return false;
+        };
+        if !deadline.is_due(clock) {
+            return false;
+        }
+        let Some((id, screen, _)) = self.drag else {
+            self.auto_scroll = None;
+            return false;
+        };
+        let tab = tabs.get_mut(id).unwrap();
+        if !tab.scroll_selection(lines) {
+            self.auto_scroll = None;
+            return false;
+        }
+        let frozen = tab.frozen_selection().unwrap();
+        let row = if lines > 0 {
+            0
+        } else {
+            frozen.grid.screen_lines() - 1
+        };
+        let point = Point::new(Line(row as i32 - frozen.offset as i32), Column(column));
+        let at_end = if lines > 0 {
+            frozen.offset == frozen.grid.history_size()
+        } else {
+            frozen.offset == 0
+        };
+        tab.select(screen, SelectionAction::Motion, point);
+        self.auto_scroll = if at_end {
+            None
+        } else {
+            crate::clock::Deadline::after(clock, std::time::Duration::from_millis(100))
+                .map(|deadline| (deadline, lines, column))
+        };
+        #[cfg(test)]
+        self.frame.clear();
+        self.capture_dirty = true;
+        self.scrolled = true;
+        self.repaint = true;
+        true
+    }
     pub(super) fn needs_capture(&self) -> bool {
-        self.drag.is_some() && self.frame_size.is_none()
+        self.drag.is_some() && (self.frame_size.is_none() || self.capture_dirty)
+    }
+    pub(super) fn scrolled(&self) -> bool {
+        self.scrolled
     }
     pub(super) fn mark_captured(&mut self, size: (u32, u32)) {
         self.frame_size = Some(size);
+        self.capture_dirty = false;
         self.repaint = true;
     }
     #[cfg(test)]
-    pub(super) fn capture_frame(
+    pub(super) fn capture_frame<P>(
         &mut self,
-        terminal: &crate::terminal::Terminal,
+        tab: &crate::tabs::Tab<P>,
         raster: &mut super::raster::Raster,
         size: (u32, u32),
         focused: bool,
@@ -118,7 +182,16 @@ impl SelectionInput {
     ) -> super::Result<()> {
         if self.drag.is_some() && self.frame.is_empty() {
             super::resize_frame_pixels(&mut self.frame, size.0 as usize * size.1 as usize * 4)?;
-            raster.draw(terminal, size, &mut self.frame, focused, cursor)?;
+            if self.scrolled {
+                raster.draw_selection(
+                    tab.frozen_selection().ok_or("selection unavailable")?,
+                    tab.id(),
+                    size,
+                    &mut self.frame,
+                )?;
+            } else {
+                raster.draw(tab.terminal(), size, &mut self.frame, focused, cursor)?;
+            }
             self.frame_size = Some(size);
             self.repaint = true;
         }
@@ -221,7 +294,42 @@ impl SelectionInput {
             Line(row.min(grid.screen_lines() - 1) as i32 - offset as i32),
             Column(column.min(grid.columns() - 1)),
         );
+        if matches!(action, SelectionAction::Motion) && self.drag.is_some() {
+            let distance = if y < 0. {
+                -y
+            } else {
+                (y - f64::from(geometry.size.1)).max(0.)
+            };
+            if distance > 0. {
+                let speed = 1 + (distance / f64::from(geometry.cell.1)).min(9.) as i32;
+                let lines = if y < 0. { speed } else { -speed };
+                let frozen = tab.frozen_selection();
+                let can_scroll = frozen.is_some_and(|frozen| {
+                    if lines > 0 {
+                        frozen.offset < frozen.grid.history_size()
+                    } else {
+                        frozen.offset > 0
+                    }
+                });
+                self.auto_scroll = if can_scroll {
+                    self.deadline()
+                        .or_else(|| {
+                            crate::clock::Deadline::after(
+                                clock,
+                                std::time::Duration::from_millis(100),
+                            )
+                        })
+                        .map(|deadline| (deadline, lines, point.column.0))
+                } else {
+                    None
+                };
+            } else {
+                self.auto_scroll = None;
+            }
+        }
         if start {
+            self.auto_scroll = None;
+            self.scrolled = false;
             let at = clock.now();
             let count = self
                 .click
@@ -258,11 +366,14 @@ impl SelectionInput {
             }
         }
         if matches!(action, SelectionAction::Release) {
+            self.auto_scroll = None;
+            self.scrolled = false;
             self.drag = None;
             #[cfg(test)]
             {
                 self.frame = Vec::new();
             }
+            self.capture_dirty = false;
             self.frame_size = None;
             self.repaint = true;
         }
@@ -334,6 +445,297 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn runtime_selection_autoscroll_is_bounded_and_variable_speed() {
+        let mut tabs = TabRegistry::<Fake>::with_scrollback(40).unwrap();
+        tabs.insert(TabId(1), 3, 8).unwrap();
+        tabs.insert(TabId(2), 3, 8).unwrap();
+        for n in 0..30 {
+            tabs.get_mut(TabId(1))
+                .unwrap()
+                .terminal_mut()
+                .feed(TabId(1), format!("{n:02}中\r\n").as_bytes())
+                .unwrap();
+        }
+        let clock = crate::clock::FakeClock::default();
+        let geometry = Geometry {
+            origin: 20,
+            size: (80, 30),
+            cell: (10, 10),
+        };
+        let mut input = SelectionInput::default();
+        input.route(&mut tabs, &press(1, 35., 45.), geometry, &clock);
+        input.route(
+            &mut tabs,
+            &event(1, 5., 19., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        assert!(input.deadline().is_some());
+        assert!(!input.tick(&mut tabs, geometry, &clock));
+        clock
+            .advance(std::time::Duration::from_millis(100))
+            .unwrap();
+        assert!(input.tick(&mut tabs, geometry, &clock));
+        let offset = |tabs: &TabRegistry<Fake>| {
+            tabs.get(TabId(1))
+                .unwrap()
+                .frozen_selection()
+                .unwrap()
+                .offset
+        };
+        assert_eq!(offset(&tabs), 1);
+        input.route(
+            &mut tabs,
+            &event(1, 5., -80., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        clock
+            .advance(std::time::Duration::from_millis(100))
+            .unwrap();
+        assert!(input.tick(&mut tabs, geometry, &clock));
+        assert!(offset(&tabs) > 2);
+        // Incoming output cannot replace the selected history or its anchors.
+        tabs.get_mut(TabId(1))
+            .unwrap()
+            .terminal_mut()
+            .feed(TabId(1), b"new\r\n")
+            .unwrap();
+        for _ in 0..40 {
+            clock
+                .advance(std::time::Duration::from_millis(100))
+                .unwrap();
+            input.tick(&mut tabs, geometry, &clock);
+        }
+        assert_eq!(offset(&tabs), 28);
+        assert!(input.deadline().is_none());
+        assert_eq!(
+            tabs.get(TabId(2))
+                .unwrap()
+                .terminal()
+                .grid()
+                .unwrap()
+                .display_offset(),
+            0
+        );
+        let text = tabs
+            .get_mut(TabId(1))
+            .unwrap()
+            .copy_selection_text(4096)
+            .unwrap();
+        assert!(text.starts_with("00中"));
+        assert!(text.contains("29中"));
+        assert!(!text.contains("new"));
+        input.route(
+            &mut tabs,
+            &event(1, 5., 51., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        clock
+            .advance(std::time::Duration::from_millis(100))
+            .unwrap();
+        assert!(input.tick(&mut tabs, geometry, &clock));
+        assert_eq!(offset(&tabs), 27);
+        input.route(
+            &mut tabs,
+            &event(1, 5., 35., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        assert!(input.deadline().is_none());
+        input.route(
+            &mut tabs,
+            &event(1, 5., 19., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        input.route(&mut tabs, &release(1, 5., 19.), geometry, &clock);
+        assert!(input.deadline().is_none());
+        assert!(input.take_publication());
+        clock.advance(std::time::Duration::from_secs(1)).unwrap();
+        input.route(&mut tabs, &press(1, 5., 35.), geometry, &clock);
+        input.route(
+            &mut tabs,
+            &event(1, 5., 19., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        tabs.activate(TabId(2));
+        clock
+            .advance(std::time::Duration::from_millis(100))
+            .unwrap();
+        input.tick(&mut tabs, geometry, &clock);
+        assert!(input.deadline().is_none());
+        assert!(tabs.get(TabId(1)).unwrap().frozen_selection().is_none());
+    }
+    #[test]
+    fn runtime_autoscroll_renders_frozen_history_and_preserves_soft_wrap() {
+        let id = TabId(1);
+        let mut tabs = TabRegistry::<Fake>::with_scrollback(20).unwrap();
+        tabs.insert(id, 3, 8).unwrap();
+        tabs.get_mut(id)
+            .unwrap()
+            .terminal_mut()
+            .feed(
+                id,
+                "\x1b[41ma中e\u{301} zXYmore\r\nhard\r\nlast\r\nend".as_bytes(),
+            )
+            .unwrap();
+        let clock = crate::clock::FakeClock::default();
+        let font = ab_glyph::FontVec::try_from_vec(
+            include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
+        )
+        .unwrap();
+        let mut raster =
+            super::super::raster::Raster::new(vec![font], &crate::config::Config::default())
+                .unwrap();
+        let geometry = Geometry {
+            origin: 20,
+            size: (raster.cell_width * 8, raster.cell_height * 3),
+            cell: (raster.cell_width, raster.cell_height),
+        };
+        let mut input = SelectionInput::default();
+        input.route(&mut tabs, &press(1, 2., 21.), geometry, &clock);
+        input
+            .capture_frame(
+                tabs.get(id).unwrap(),
+                &mut raster,
+                geometry.size,
+                false,
+                false,
+            )
+            .unwrap();
+        let original = input.frame.clone();
+        input.route(
+            &mut tabs,
+            &event(1, 0., -100., Kind::Motion),
+            geometry,
+            &clock,
+        );
+        // The live screen changes before the timer fires, but scrolling must use the original rows.
+        tabs.get_mut(id)
+            .unwrap()
+            .terminal_mut()
+            .feed(id, b"\x1b[42m\x1b[2J\x1b[HNEW")
+            .unwrap();
+        clock
+            .advance(std::time::Duration::from_millis(100))
+            .unwrap();
+        assert!(input.tick(&mut tabs, geometry, &clock));
+        input
+            .capture_frame(
+                tabs.get(id).unwrap(),
+                &mut raster,
+                geometry.size,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_ne!(input.frame, original);
+        let before = input.frame.clone();
+        tabs.get_mut(id)
+            .unwrap()
+            .terminal_mut()
+            .feed(id, b"\x1b[44m\x1b[2J")
+            .unwrap();
+        input.frame.clear();
+        input
+            .capture_frame(
+                tabs.get(id).unwrap(),
+                &mut raster,
+                geometry.size,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            input.frame, before,
+            "frozen colors and cells survive live updates"
+        );
+        let tab = tabs.get_mut(id).unwrap();
+        let text = tab.copy_selection_text(1024).unwrap();
+        assert!(text.starts_with("a中e\u{301} zXYmore    \nh"), "{text:?}");
+        assert_eq!(
+            tab.selection_overlay_snapshot()
+                .unwrap()
+                .content
+                .display_offset,
+            2
+        );
+        input.route(&mut tabs, &event(1, 0., 19., Kind::Leave), geometry, &clock);
+        assert!(input.deadline().is_none());
+        assert!(tabs.get(id).unwrap().frozen_selection().is_none());
+    }
+
+    #[test]
+    fn runtime_autoscroll_stops_on_reset_resize_and_empty_history() {
+        for change in [b"\x1bc".as_slice(), b"\x1b[?1049h", b"resize"] {
+            let mut tabs = TabRegistry::<Fake>::with_scrollback(10).unwrap();
+            let id = TabId(1);
+            tabs.insert(id, 3, 8).unwrap();
+            tabs.get_mut(id)
+                .unwrap()
+                .terminal_mut()
+                .feed(id, b"0\r\n1\r\n2\r\n3")
+                .unwrap();
+            let clock = crate::clock::FakeClock::default();
+            let geometry = Geometry {
+                origin: 20,
+                size: (80, 30),
+                cell: (10, 10),
+            };
+            let mut input = SelectionInput::default();
+            input.route(&mut tabs, &press(1, 5., 35.), geometry, &clock);
+            input.route(
+                &mut tabs,
+                &event(1, 5., 19., Kind::Motion),
+                geometry,
+                &clock,
+            );
+            assert!(input.deadline().is_some());
+            if change == b"resize" {
+                tabs.resize_all(4, 8).unwrap();
+            } else {
+                tabs.get_mut(id)
+                    .unwrap()
+                    .terminal_mut()
+                    .feed(id, change)
+                    .unwrap();
+            }
+            clock
+                .advance(std::time::Duration::from_millis(100))
+                .unwrap();
+            input.tick(&mut tabs, geometry, &clock);
+            assert!(input.deadline().is_none());
+            assert!(tabs.get(id).unwrap().frozen_selection().is_none());
+        }
+        for alternate in [false, true] {
+            let mut tabs = TabRegistry::<Fake>::with_scrollback(0).unwrap();
+            tabs.insert(TabId(1), 3, 8).unwrap();
+            if alternate {
+                tabs.get_mut(TabId(1))
+                    .unwrap()
+                    .terminal_mut()
+                    .feed(TabId(1), b"\x1b[?1049h")
+                    .unwrap();
+            }
+            let mut input = SelectionInput::default();
+            let clock = crate::clock::FakeClock::default();
+            let geometry = Geometry {
+                origin: 20,
+                size: (80, 30),
+                cell: (10, 10),
+            };
+            input.route(&mut tabs, &press(1, 5., 35.), geometry, &clock);
+            for y in [f64::from(i32::MIN), f64::from(i32::MAX)] {
+                input.route(&mut tabs, &event(1, 5., y, Kind::Motion), geometry, &clock);
+                assert!(input.deadline().is_none());
+            }
+        }
+    }
+
     #[test]
     fn runtime_scaled_clicks_keep_logical_tolerance() {
         for scale in [1, 2, 1] {
@@ -412,13 +814,7 @@ mod tests {
                 .unwrap();
         let size = (raster.cell_width * 8, raster.cell_height * 3);
         input
-            .capture_frame(
-                tabs.get(TabId(1)).unwrap().terminal(),
-                &mut raster,
-                size,
-                true,
-                true,
-            )
+            .capture_frame(tabs.get(TabId(1)).unwrap(), &mut raster, size, true, true)
             .unwrap();
         let original_pixels = input.frame.clone();
         tabs.get_mut(TabId(1))
@@ -441,13 +837,7 @@ mod tests {
             expected
         );
         input
-            .capture_frame(
-                tabs.get(TabId(1)).unwrap().terminal(),
-                &mut raster,
-                size,
-                true,
-                true,
-            )
+            .capture_frame(tabs.get(TabId(1)).unwrap(), &mut raster, size, true, true)
             .unwrap();
         let mut pixels = vec![0; original_pixels.len()];
         assert!(input.draw_frozen_rows(&mut pixels, size.0, 0..size.1));
@@ -549,7 +939,7 @@ mod tests {
                 .unwrap()
                 .grid
                 .history_size(),
-            0
+            2
         );
         input.route(&mut tabs, &release(1, 15., 25.), geometry, &clock);
         assert_eq!(input.error, Some("selection exceeds clipboard limit"));

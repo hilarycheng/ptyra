@@ -17,6 +17,16 @@ pub(crate) enum SelectionAction {
     Line,
 }
 impl<P> Tab<P> {
+    pub(super) fn sync_reset(&mut self) {
+        if self.terminal.take_reset() {
+            self.frozen_selection = None;
+            self.saved_selection = None;
+            self.selections = crate::selection::TabSelections::new(self.id);
+            self.selection_epoch = self.terminal.content_epoch();
+            self.dirty = true;
+        }
+    }
+
     #[cfg_attr(
         target_os = "windows",
         allow(
@@ -41,6 +51,19 @@ impl<P> Tab<P> {
             && grid.columns() == frozen.grid.columns()
             && Screen::from_mode(self.terminal.mode()?) == frozen.screen)
             .then_some(frozen)
+    }
+
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
+    pub(crate) fn scroll_selection(&mut self, lines: i32) -> bool {
+        if self.frozen_selection().is_none() {
+            return false;
+        }
+        let changed = self.frozen_selection.as_mut().unwrap().scroll(lines);
+        self.dirty |= changed;
+        changed
     }
 
     #[cfg_attr(
@@ -70,6 +93,7 @@ impl<P> Tab<P> {
         )
     )]
     pub(crate) fn copy_selection_text(&mut self, limit: usize) -> Result<String, &'static str> {
+        self.sync_reset();
         if let Some(saved) = &self.saved_selection {
             let text = saved.as_ref().map_err(|error| *error)?;
             if text.len() > limit {
@@ -92,20 +116,16 @@ impl<P> Tab<P> {
     pub(crate) fn selection_overlay_snapshot(
         &self,
     ) -> Option<crate::terminal::TerminalSnapshot<'_>> {
-        let mut snapshot = self.terminal.snapshot()?;
+        let mut snapshot = match self.frozen_selection() {
+            Some(frozen) => frozen.snapshot(self.id),
+            None => self.terminal.snapshot()?,
+        };
         snapshot.content.selection = self.selection_range();
-        if let Some(frozen) = self.frozen_selection() {
-            snapshot.content.display_iter = frozen.grid.display_iter();
-            snapshot.content.display_offset = 0;
-            snapshot.content.selection = snapshot
-                .content
-                .selection
-                .and_then(|range| frozen.range(range));
-        }
         Some(snapshot)
     }
 
     pub(super) fn sync_selection_epoch(&mut self) {
+        self.sync_reset();
         if self.frozen_selection().is_some() {
             return;
         }
@@ -118,10 +138,7 @@ impl<P> Tab<P> {
     pub fn selection_range(&self) -> Option<SelectionRange> {
         if let Some(frozen) = self.frozen_selection() {
             let range = self.selections.range(self.id, frozen.screen)?;
-            let mut range = frozen.range(range)?;
-            range.start.line.0 -= frozen.offset as i32;
-            range.end.line.0 -= frozen.offset as i32;
-            return Some(range);
+            return frozen.range(range);
         }
         if self.selection_epoch.is_none() || self.selection_epoch != self.terminal.content_epoch() {
             return None;
@@ -228,6 +245,87 @@ mod tests {
         tabs::{TabRegistry, tests::FakePty},
     };
     use alacritty_terminal::index::{Column, Line};
+
+    #[test]
+    fn terminal_reset_clears_history_modes_and_saved_selection() {
+        use alacritty_terminal::{
+            grid::Scroll,
+            index::{Column, Line},
+            term::TermMode,
+        };
+        for alternate in [false, true] {
+            let mut tabs = TabRegistry::<FakePty>::with_scrollback(20).unwrap();
+            let id = TabId(1);
+            for target in [id, TabId(2)] {
+                tabs.insert(target, 3, 8).unwrap();
+                let tab = tabs.get_mut(target).unwrap();
+                tab.terminal_mut()
+                    .feed(target, b"old\r\nold\r\nold\r\nold")
+                    .unwrap();
+                tab.select(
+                    Screen::Main,
+                    SelectionAction::Press,
+                    Point::new(Line(0), Column(0)),
+                );
+                tab.select(
+                    Screen::Main,
+                    SelectionAction::Release,
+                    Point::new(Line(0), Column(2)),
+                );
+                tabs.save_selection(target, 1024).unwrap();
+            }
+            let tab = tabs.get_mut(id).unwrap();
+            if alternate {
+                tab.terminal_mut().feed(id, b"\x1b[?1049hALT").unwrap();
+            }
+            tab.terminal_mut()
+                .feed(
+                    id,
+                    b"\x1b[31;44m\x1b[?1000h\x1b[?2004h\x1b[?1h\x1b=\x1b[?25l\x1b[>1u",
+                )
+                .unwrap();
+            tab.terminal_mut().scroll_viewport(Scroll::Top).unwrap();
+            // Split RIS must not clear state until the command is complete.
+            tab.terminal_mut().feed(id, b"\x1b").unwrap();
+            assert_eq!(tab.copy_selection_text(1024).unwrap(), "old");
+            tab.terminal_mut().feed(id, b"c").unwrap();
+            assert_eq!(tab.copy_selection_text(1024), Err("no valid selection"));
+            assert!(tab.saved_selection.is_none());
+            assert!(tab.selection_range().is_none());
+            let grid = tab.terminal().grid().unwrap();
+            assert_eq!(grid.history_size(), 0);
+            assert_eq!(grid.display_offset(), 0);
+            assert_eq!(grid.cursor.point, Point::new(Line(0), Column(0)));
+            assert!(grid.display_iter().all(|cell| cell.c == ' '));
+            assert_eq!(*tab.terminal().mode().unwrap(), TermMode::default());
+            assert!(!tab.terminal_mut().scroll_viewport(Scroll::Top).unwrap());
+            tab.terminal_mut().feed(id, b"\x1b[?1049h").unwrap();
+            assert!(
+                tab.terminal()
+                    .grid()
+                    .unwrap()
+                    .display_iter()
+                    .all(|cell| cell.c == ' ')
+            );
+            assert_eq!(
+                tabs.get_mut(TabId(2))
+                    .unwrap()
+                    .copy_selection_text(1024)
+                    .unwrap(),
+                "old"
+            );
+            assert!(
+                tabs.get(TabId(2))
+                    .unwrap()
+                    .terminal()
+                    .grid()
+                    .unwrap()
+                    .history_size()
+                    > 0
+            );
+        }
+        assert!(crate::terminfo::SOURCE.contains("rs2=\\Ec,"));
+    }
 
     #[test]
     fn selection_snapshots_share_a_bounded_text_budget() {

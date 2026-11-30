@@ -54,6 +54,10 @@
 - Native unsafe code is limited to the Wayland/EGL adapter and GL wrapper. The adapter pins its connection and surface, owns its context on the event-loop thread, releases GL objects while current and then releases EGL state before Wayland teardown. Fixed shaders contain no PTY text. Only bounded glyph masks and draw instances cross FFI; unpack layout is set explicitly and slice lengths are validated. No production readback, extra thread, configuration write, network access or terminal/input payload logging.
 - The GL atlas is one 2048 × 2048 R8 texture (4 MiB), max 4,096 entries and 4,096 batched instances; atlas reuse flushes queued draws before recycling coordinates. Font/scale changes invalidate the atlas. Window buffers retain the existing viewport limits, and driver allocation overhead is separate. A transient RGBA image texture is released after the frame and a bounded GPU-only selection snapshot is released on selection completion. GL errors stop presentation rather than falling back to CPU. CPU composition remains a reference for tests and the legacy benchmark probe.
 
+## Settings TOML editing — 2026-11-27
+
+`toml_edit` 0.25.18 加入 parse 同 display features。Settings Save 用佢保留非編輯欄位同 comments。沿用現有 `toml-rs` 維護嘅 TOML parser、indexmap 同 writer。授權係 MIT 或 Apache-2.0。指定版本嘅 OSV crates.io 查詢於 2026-11-27 回傳空結果。原檔同輸出沿用 64 KiB 限額，更新後再經 Ptyra loader 驗證。[Upstream](https://github.com/toml-rs/toml/tree/main/crates/toml_edit)
+
 ## Optional EGL/GLES comparison probe — TASK-197（2026-11-13）
 
 - 只喺 `gles-probe` feature 使用 system `libEGL` / `libGLESv2`；冇新增 Cargo package，Cargo.lock 不變。

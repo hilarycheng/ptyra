@@ -29,6 +29,98 @@ fn row_text(term: &Terminal, line: i32) -> String {
 }
 
 #[test]
+fn character_edits_preserve_wide_glyphs_and_selection() {
+    use alacritty_terminal::selection::SelectionRange;
+    for alternate in [false, true] {
+        for (text, column, operation, expected) in [
+            ("ABC中", 1, "@", " ABC "),
+            ("甲乙A", 2, "2P", "  A  "),
+            ("A中BC", 2, "X", "A  BC"),
+            ("A中BC", 3, "0X", "A  BC"),
+            ("ABCDE", 4, "65535P", "ABC  "),
+            ("ABCDE", 4, "65535@", "ABC  "),
+            ("ABCDE", 4, "65535X", "ABC  "),
+            ("e\u{301}中AB", 2, "@", "e\u{301} 中A"),
+            ("A中\u{301}BC", 1, "P", "中\u{301}BC "),
+        ] {
+            let mut term = Terminal::new(TabId(1), 2, 5).unwrap();
+            if alternate {
+                feed(&mut term, b"\x1b[?1049h");
+            }
+            feed(&mut term, text.as_bytes());
+            feed(
+                &mut term,
+                format!("\x1b[1;{column}H\x1b[41m\x1b[").as_bytes(),
+            );
+            for byte in operation.bytes() {
+                feed(&mut term, &[byte]);
+            }
+            let range = SelectionRange::new(
+                Point::new(Line(0), Column(0)),
+                Point::new(Line(0), Column(4)),
+                false,
+            );
+            assert_eq!(
+                term.copy_range_text(range).as_deref(),
+                Some(expected),
+                "{text} {column} {operation}"
+            );
+            let row = &term.grid().unwrap()[Line(0)];
+            for col in 0..5 {
+                let cell = &row[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR) {
+                    assert!(
+                        col < 4 && row[Column(col + 1)].flags.contains(Flags::WIDE_CHAR_SPACER)
+                    );
+                }
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    assert!(col > 0 && row[Column(col - 1)].flags.contains(Flags::WIDE_CHAR));
+                } else if cell.c == ' ' {
+                    assert_eq!(cell.bg, Color::Named(NamedColor::Red));
+                    assert!(cell.zerowidth().is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn character_edits_keep_wrap_metadata_at_the_margin() {
+    use alacritty_terminal::selection::SelectionRange;
+    let mut term = Terminal::new(TabId(1), 3, 5).unwrap();
+    feed(&mut term, "ABCD中\u{301}Z".as_bytes());
+    let last = Point::new(Line(0), Column(4));
+    assert!(
+        term.grid().unwrap()[last]
+            .flags
+            .contains(Flags::LEADING_WIDE_CHAR_SPACER)
+    );
+    feed(&mut term, b"\x1b[1;1H\x1b[P");
+    assert!(term.grid().unwrap()[last].flags.contains(Flags::WRAPLINE));
+    assert!(
+        !term.grid().unwrap()[Line(0)][Column(3)]
+            .flags
+            .intersects(Flags::WRAPLINE | Flags::LEADING_WIDE_CHAR_SPACER)
+    );
+    let mut term = Terminal::new(TabId(1), 3, 5).unwrap();
+    feed(&mut term, "ABCD中\u{301}Z".as_bytes());
+    feed(&mut term, b"\x1b[2;2H");
+    term.damage_presented();
+    feed(&mut term, b"\x1b[X");
+    assert!(
+        !term.grid().unwrap()[last]
+            .flags
+            .contains(Flags::LEADING_WIDE_CHAR_SPACER)
+    );
+    assert!(
+        term.damage_rows()
+            .is_some_and(|(start, end)| start == 0 && end >= 2)
+    );
+    let range = SelectionRange::new(last, Point::new(Line(1), Column(2)), false);
+    assert_eq!(term.copy_range_text(range).as_deref(), Some("   Z"));
+}
+
+#[test]
 fn scrollback_discards_oldest_lines() {
     for limit in [0, 1, 3] {
         let mut term = Terminal::with_scrollback(TabId(1), 2, 4, limit).unwrap();

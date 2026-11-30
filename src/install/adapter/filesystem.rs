@@ -57,7 +57,7 @@ fn directory_flags() -> OFlag {
     OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW
 }
 
-fn open_parent(path: &Path, create: bool) -> io::Result<File> {
+pub(crate) fn open_parent(path: &Path, create_mode: Option<Mode>) -> io::Result<File> {
     let mut directory = File::from(open(Path::new("/"), directory_flags(), Mode::empty())?);
     for part in path
         .parent()
@@ -68,15 +68,18 @@ fn open_parent(path: &Path, create: bool) -> io::Result<File> {
         let Component::Normal(name) = part else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
-        let next = match openat(&directory, name, directory_flags(), Mode::empty()) {
-            Err(Errno::ENOENT) if create => {
-                match mkdirat(&directory, name, Mode::from_bits_truncate(0o755)) {
+        let next = match (
+            openat(&directory, name, directory_flags(), Mode::empty()),
+            create_mode,
+        ) {
+            (Err(Errno::ENOENT), Some(mode)) => {
+                match mkdirat(&directory, name, mode) {
                     Ok(()) | Err(Errno::EEXIST) => (),
                     Err(error) => return Err(error.into()),
                 }
                 openat(&directory, name, directory_flags(), Mode::empty())?
             }
-            result => result?,
+            (result, _) => result?,
         };
         directory = File::from(next);
         let metadata = directory.metadata()?;
@@ -97,7 +100,7 @@ impl InstallFs for Filesystem {
     type Created = CreatedFile;
 
     fn create(&mut self, path: &Path) -> io::Result<CreatedFile> {
-        let parent = open_parent(path, true)?;
+        let parent = open_parent(path, Some(Mode::from_bits_truncate(0o755)))?;
         let file = File::from(openat(
             &parent,
             path.file_name().ok_or(io::ErrorKind::InvalidInput)?,
@@ -112,7 +115,7 @@ impl InstallFs for Filesystem {
     }
 
     fn finish(&mut self, created: &mut CreatedFile, mode: u32) -> io::Result<InstalledFile> {
-        let parent = open_parent(&created.path, false)?.metadata()?;
+        let parent = open_parent(&created.path, None)?.metadata()?;
         let pinned = created.parent.metadata()?;
         if (parent.dev(), parent.ino()) != (pinned.dev(), pinned.ino()) {
             return Err(io::ErrorKind::AlreadyExists.into());
@@ -143,7 +146,7 @@ impl InstallFs for Filesystem {
 }
 
 pub(super) fn remove(owned: &InstalledFile) -> Result<(), RollbackFailure> {
-    match open_parent(&owned.path, false) {
+    match open_parent(&owned.path, None) {
         Ok(parent) => remove_from_parent(&parent, owned),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(RollbackFailure {

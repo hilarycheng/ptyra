@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（212 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 244 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -894,7 +894,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
 ## Selection snapshot（2026-11-13 使用者 APPROVE 實作，hint 使用英文）
 
-- [ ] **TASK-201 — 持續刷新期間保留 selection 同 Copy 內容**
+- [x] **TASK-201 — 持續刷新期間保留 selection 同 Copy 內容**
   - **Dependencies:** `TASK-141`, `TASK-142`, `TASK-143`, `TASK-144`, `TASK-146`, `TASK-153`, `TASK-155`, `TASK-159` | **Unit Test:** `runtime_selection_snapshot_survives_output`
   - **Done:** 拖曳使用有界可見畫面 snapshot；PTY 繼續處理 output；放手恢復即時畫面並保留原選取文字供 Copy／Primary 使用；英文 hint 顯示 selecting、saved、copied 同錯誤；失敗可重試，唔記錄文字；中文、soft/hard wrap、Tab／focus／resize lifecycle 有 regression coverage。真 byobu／Sway 操作另作驗收。
   - **Source / tests:** `src/terminal.rs`, `src/tabs/selection.rs`, `src/runtime/selection.rs`, `src/runtime/selection_overlay.rs`, `src/runtime/clipboard.rs`, `src/runtime/notice.rs` 及其 runtime callers；native selection probe、README 同 VERIFICATION。
@@ -904,18 +904,19 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 - [ ] **TASK-202 — GitHub Actions build 同上載 Linux release artifact**
   - **Dependencies:** `TASK-193`, `TASK-194` | **Unit Test:** `release_workflow_config_is_valid`
   - **Done:** Push `v*` tag 後，Ubuntu 24.04 workflow 確認 tag 同 Cargo package version 一致，執行 fmt、Clippy、workspace tests 同 locked release build；全部通過先建立 draft Release，上載 Linux x86_64 tarball 同 SHA-256；Actions 使用 pinned commit，token 權限只限 `contents: write`，不加 Cargo dependency。
-  - **Source:** `.github/workflows/release.yml`, `Cargo.toml`, `Cargo.lock`
+  - **Source / tests:** `.github/workflows/release.yml`, `tests/release_workflow.rs`
+  - **2026-11-27:** 本機 workflow、locked release build、tarball 同 checksum 驗證通過。GitHub 未有呢個 workflow 嘅 run，實際 tag → draft upload 待驗證。
 
-## Right-click menu / Settings / SSH Session / Help（2026-11-15 規劃）
+## Right-click menu / Settings / SSH Session / Help（2026-11-15 規劃，2026-11-27 批准實作）
 
-使用者只批准寫入以下 7 個 TASK，**尚未 APPROVE 實作**。全部保持 `[ ]`，每次實作仍需指定一個 TASK。UI 使用英文，沿用 Native Wayland renderer，唔加入 GTK、Qt 或 WebView。SSH 操作由 user 主動決定；唔自動 query、選擇 TERM、fallback、重連、安裝 software 或儲存 host 設定。
+使用者於 2026-11-27 批准逐項完成餘下工作，由 agent 按 dependencies 決定次序。UI 使用英文，沿用 Native Wayland renderer，唔加入 GTK、Qt 或 WebView。SSH 操作由 user 主動決定；唔自動 query、選擇 TERM、fallback、重連、安裝 software 或儲存 host 設定。
 
 - [x] **TASK-203 — Right-click context menu 同 input ownership**
   - **Dependencies:** `TASK-130`, `TASK-133`, `TASK-134`, `TASK-140`, `TASK-158`, `TASK-162`, `TASK-175` | **Unit Test:** `runtime_context_menu_preserves_input_ownership`
   - **Done:** Native UI 提供 Settings、SSH Session、Help、About 入口；未完成入口標示 unavailable，唔執行 placeholder action。冇 mouse reporting 時普通右鍵開選單；有 mouse reporting 時普通右鍵交畀程式；Shift + right-click 開本機選單。支援 mouse、keyboard navigation、Enter 同 Escape；選單限制喺可見範圍，切 Tab／失焦／關 Tab 時關閉。開選單唔發送 shell command；選單消耗嘅 press/release/repeat／IME input 唔漏入 PTY，唔重複觸發 selection、Paste 或 mouse report。
   - **Verification:** Fake pointer/key/focus sequences 驗證上述 ownership 同 lifecycle；加跑 Selection、Clipboard、IME、Tabs 同 mouse reporting regression。真 Sway 驗證選單位置、操作同 TUI mouse reporting。
 
-- [ ] **TASK-204 — Settings UI 編輯現有設定**
+- [x] **TASK-204 — Settings UI 編輯現有設定**
   - **Dependencies:** `TASK-095`, `TASK-096`, `TASK-097`, `TASK-098`, `TASK-130`, `TASK-172`, `TASK-173`, `TASK-203` | **Unit Test:** `settings_draft_validates_before_apply`
   - **Done:** 顯示目前有效設定；初版只編輯現有 schema 嘅 font family/size、shortcuts、scrollback limit 同 basic palette，唔新增設定種類。Draft 同有效設定分開；Apply 前沿用現有 validators，錯誤保留 draft 並標示欄位，Cancel 放棄未套用變更。每個欄位清楚標示即時生效、新 Tab 生效或 Save 後重開生效；只即時套用已有安全 runtime 路徑嘅欄位，唔假裝未支援熱更新已成功。呢個 TASK 唔寫 config file。
   - **Verification:** Pure draft tests 覆蓋有效／無效輸入、shortcut conflict、Apply／Cancel 同生效範圍；fake runtime 驗證只套用已確認設定。真 UI 驗證 keyboard／IME 編輯同錯誤顯示。
@@ -925,7 +926,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 只喺 user 按 Save 後寫入既有 config loader 使用嘅 user config 路徑；UI 顯示目的地。只更新已編輯欄位，保留其他設定同 comments；原檔無法安全解析、被外部修改或路徑係不安全 symlink 時報錯，唔靜默覆寫。使用同目錄暫存檔同 atomic replacement；失敗保留原檔，成功後 loader 可重新解析；唔寫 system-wide config。冇 config 時可建立 user config；清楚區分已套用、已儲存同待重開狀態。
   - **Verification:** Fake filesystem 注入 write／replace failure；臨時目錄測首次儲存、保留未編輯內容、外部修改、symlink 同 load round-trip。唔用真 user config 作測試。
 
-- [x] **TASK-206 — User 主動查詢目前 SSH session 嘅 TERM entries**
+- [ ] **TASK-206 — User 主動查詢目前 SSH session 嘅 TERM entries**
   - **Dependencies:** `TASK-006`, `TASK-132`, `TASK-133`, `TASK-134`, `TASK-135`, `TASK-160`, `TASK-193`, `TASK-203` | **Unit Test:** `ssh_term_query_is_explicit_bounded_and_tab_bound`
   - **Done:** SSH Session → Check TERM 顯示將執行嘅固定查詢同限制；user 確認目前係 remote POSIX-compatible shell prompt 後先發送。利用 remote 已有 `infocmp` 檢查固定候選 `ptyra`、`xterm-256color`、`xterm`、`vt100`，唔聲稱列出全部 TERM；唔安裝 software、寫 remote 檔案或修改 `.profile`。用每次查詢獨立 marker 同有界 parser 識別結果；區分 entry 存在、不存在、工具缺席、無法判定同 timeout。結果只代表 database entries，唔係 SSH 身份或 terminal compatibility 證明；唔自動選取或 Apply。
   - **Verification:** Fake PTY stream／clock 覆蓋 split chunks、echo／混合 output、舊 marker、malformed／超量結果、timeout 同重複操作；pending query 綁定原 Tab 同 lifecycle，切 Tab／失焦／關 Tab／child exit 取消待處理結果，唔向其他 session 發送內容或自動發送取消鍵。唔記錄 PTY 內容；真 SSH 另驗證有／無 infocmp、舊 Unix 同不支援 shell 嘅明確失敗行為。
@@ -944,6 +945,98 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-165`, `TASK-194`, `TASK-203` | **Unit Test:** `about_uses_package_metadata_without_network_side_effects`
   - **Done:** About 顯示 Ptyra 名稱、由 build/package metadata 取得嘅實際版本、repo 現有授權資料同已核實 project link；唔虛構 license、build revision 或兼容聲明。內容隨 release metadata 更新，唔另寫死版本；開啟 About 唔連網。只有 user 明確按 project link 先沿用現有安全 opener；支援 keyboard 同 Escape，關閉後正確恢復 focus。
   - **Verification:** Metadata fixtures 同 fake opener 驗證版本／授權來源、開啟視窗零網絡副作用，同連結只喺明確操作後開啟；真 UI 驗證文字完整可讀。
+
+## Selection auto-scroll / Reset（2026-11-15 使用者批准修正）
+
+- [x] **TASK-210 — Selection edge auto-scroll 支援可變速度**
+  - **Dependencies:** `TASK-006`, `TASK-141`, `TASK-143`, `TASK-144`, `TASK-156`, `TASK-158`, `TASK-159` | **Unit Test:** `runtime_selection_autoscroll_is_bounded_and_variable_speed`
+  - **Done:** 左鍵拖出內容區上下邊緣時按距離加速；靜止 pointer 仍捲動；邊界、放手、失焦、切 Tab、resize/reset 停止；有界 snapshot 保留跨頁文字同持續 output 隔離；Copy 保留 Unicode/soft wrap；只喺有工作時安排 timer。兼容 TASK-201 現有實作，該 TASK 真機驗收仍獨立保留。
+  - **Source / tests:** `src/runtime/selection.rs`, `src/runtime.rs`, `src/runtime/pointer.rs`, `src/runtime/raster.rs`, `src/terminal.rs`, `src/tabs/selection.rs`；fake clock 同 snapshot/render regression，2026-11-27 headless Sway 已量度捲速，實體滑鼠手感未評估。
+
+- [x] **TASK-211 — Reset 清除目前 Tab 畫面同 scrollback**
+  - **Dependencies:** `TASK-141`, `TASK-144`, `TASK-159`, `TASK-189`, `TASK-193` | **Unit Test:** `terminal_reset_clears_history_modes_and_saved_selection`
+  - **Done:** terminfo reset sequence 接通完整 reset；清除 main/alt grid、history、graphics、selection snapshot/saved text；恢復 cursor/styles/modes，保留 shell process、其他 Tabs、config 同系統 Clipboard；重畫後不可捲回舊 history。測試 compiled terminfo 同真正 reset utility，唔修改全域 terminfo。
+
+## Color profile urgent fix（2026-11-15 使用者 APPROVE）
+
+- [x] **TASK-212 — Child applications 使用一致嘅 color profile**
+  - **Dependencies:** `TASK-020`, `TASK-172`, `TASK-173`, `TASK-193` | **Unit Test:** `terminal_color_profile_matches_palette`
+  - **Done:** TERM 保留 ptyra；terminfo 宣告已支援嘅 256 colors；COLORTERM 宣告 truecolor；COLORFGBG 按設定 palette 提供 light/dark startup hint。Vim defaults 唔誤判深色背景；dircolors/ls 輸出顏色；保留 ANSI black、explicit app colors 同 user config。驗證 compiled entry、core/raster colors、真 PTY Vim/ls；真 Sway 畫面另驗收。
+  - **Source / tests:** `src/shell.rs`, `src/pty.rs`, spawn callers/fixtures, `assets/ptyra.terminfo*`, `src/terminfo.rs`, palette tests, PTY/native color tests。
+
+## Terminfo 缺漏（2026-11-16 批准 TASK-213；2026-11-17 批准實作 TASK-214–220）
+
+以下係 11 月 17 日嘅初步 audit。當時 確認 source 經 `tic` 編譯後同 bundled `.bin` 一致；問題係能力未宣告，唔係 compiled asset 過期。Core／encoder／renderer 有相關 source 路徑，唔代表所有 capability 已完成 Ptyra 整合驗證。除 TASK-213 嘅 warning 已重現外，下列項目仍需逐項驗證；失敗項目記錄為未支援，另提實作 TASK，唔直接虛報支援。
+
+共同要求：改動限 `assets/ptyra.terminfo*`、`src/terminfo.rs` 同對應既有 tests；每項先做 deterministic core／encoder／raster test，再驗證 compiled capability bytes。沿用 TASK-193 嘅 source／compiled／runtime／install 一致性檢查。TERM 保留 `ptyra`，唔繼承整份 xterm entry，唔修改全域 terminfo。每次只實作一個指定 TASK。既有 TASK-123／193 嘅 `[x]` 唔代表呢批缺漏已完成；TASK-211 reset 同 TASK-212 colors 狀態獨立保留。
+
+- [x] **TASK-213 — 宣告 less 所需嘅反向捲動能力**
+  - **Dependencies:** `TASK-027`, `TASK-193` | **Unit Test:** `terminfo_reverse_scroll_matches_core`
+  - **Original gap:** `ri`、`il1` 未宣告。本機 `less 590` 配修正前 compiled entry 會顯示 fully functional warning；暫存 entry 單獨補其中一項後 warning 消失。
+  - **Done:** 驗證 `ri` reverse index 同 `il1` insert line 喺頂行、scroll region 邊界同一般位置嘅 core 行為，再宣告通過項目；最少提供一項已驗證能力。真 PTY 執行 `less`，確認無 warning、向前／向後捲動正常。唔用隱藏 warning 選項代替修正；真 Sway 畫面另驗收。
+  - **Implementation evidence（2026-11-16）:** 已補 `ri=\EM` 同 `il1=\E[L`，重新生成 compiled entry；core fixtures 同真 PTY `less` 前後捲動 PASS，workspace／fmt／Clippy PASS。Checkbox 保持 `[ ]`；詳見 `VERIFICATION.md` TASK-213 記錄。2026-11-17 使用者確認 TASK-213「係 work」，記錄為使用者真機驗收通過；2026-11-27 使用者批准完成餘下工作，目標測試同 workspace 檢查再次通過，更新為 `[x]`。
+
+- [x] **TASK-214 — Terminfo key definitions 同 keyboard modes 一致**
+  - **Dependencies:** `TASK-164`, `TASK-193` | **Unit Test:** `terminfo_keys_match_legacy_encoder_modes`
+  - **Original gap:** `kcuu1`、`kcud1`、`kcub1`、`kcuf1`、`khome`、`kend`、`kich1`、`kdch1`、`kpp`、`knp`、`kf1`–`kf12`、`kbs`、`kcbt`、`kent`，以及 `smkx`／`rmkx`。
+  - **Done:** 用 fake translated keys 對照 legacy encoder bytes；驗證 keypad 開／關、application cursor、NumLock 同 Shift/Ctrl 情況。只宣告對應 mode 下確實輸出嘅 sequences，模式切換同 key definitions 一齊驗證；Kitty negotiation 唔改壞 legacy contract。真 PTY ncurses keypad probe 確認 key codes，另跑 keyboard／IME ownership regression。
+  - **Implementation evidence（2026-11-17）:** 已宣告 key definitions 同 smkx／rmkx；fake encoder modes／NumLock、既有 Shift/Ctrl／IME regression、真 PTY ncurses key decoding PASS。未新增 Kitty flags。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
+- [x] **TASK-215 — 宣告 cursor 顯示同隱藏能力**
+  - **Dependencies:** `TASK-170`, `TASK-193` | **Unit Test:** `terminfo_cursor_visibility_matches_raster`
+  - **Original gap:** `civis`／`cnorm`；core 同 raster 有 cursor visibility 路徑。
+  - **Done:** Capability sequences 對應 core mode 同 deterministic raster pixels；顯示／隱藏唔改 grid，切 focus 同 blink 後仍一致。唔將 normal visibility 當成未驗證嘅 cursor shape／高亮模式；真 Sway TUI 退出後驗證 cursor 恢復。
+  - **Implementation evidence（2026-11-17）:** 已宣告 civis／cnorm；core visibility、scale 1／2、focus／blink 同 deterministic raster pixels PASS。真 desktop TUI 退出後 cursor 驗收待完成。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
+- [x] **TASK-216 — 宣告已支援嘅文字樣式**
+  - **Dependencies:** `TASK-169`, `TASK-193` | **Unit Test:** `terminfo_text_styles_match_raster`
+  - **Original gap:** `smso`／`rmso`、`smul`／`rmul`、`dim`、`sitm`／`ritm`、`invis`。現有 `rev` 唔代替 standout mode 定義。
+  - **Done:** 每項 entry 驗證 core flags、固定 raster 結果同退出樣式後嘅狀態；組合 bold／inverse／underline／italic 時唔錯誤清除其他 attributes。未驗證嘅 blink、extended underline 或其他樣式唔順手宣告；真 TUI highlight／underline 另驗收。
+  - **Implementation evidence（2026-11-17）:** 已宣告 smso／rmso、smul／rmul、dim、sitm／ritm、invis；core flags、raster 同組合樣式退出 PASS。未新增 blink 或 extended underline 宣告。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
+- [x] **TASK-217 — 宣告 scrolling region 同刪行能力**
+  - **Dependencies:** `TASK-213`, `TASK-193` | **Unit Test:** `terminfo_line_operations_respect_scroll_region`
+  - **Original gap:** `csr`、`dl1`、`il`、`dl`、`indn`、`rin`；`ri`／`il1` 由 TASK-213 處理。
+  - **Done:** 驗證上下邊界、參數展開、region 外內容、main／alt screen 同 cursor 結果；只宣告通過嘅行操作。固定 grid fixtures 覆蓋超出 region 嘅計數；真 PTY TUI redraw／scroll 另驗證。
+  - **Implementation evidence（2026-11-17）:** 按使用者批准嘅 TASK-213 dependency 例外執行；其後使用者亦確認 TASK-213 運作正常。已宣告 csr、dl1、il、dl、indn、rin；main／alt、region 邊界保留、超量計數、cursor 同 ncurses tparm PASS。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
+- [x] **TASK-218 — 宣告增刪同清除字元能力**
+  - **Dependencies:** `TASK-193` | **Unit Test:** `terminfo_character_operations_preserve_cell_boundaries`
+  - **Original gap:** `ich1`、`dch1`、`ich`、`dch`、`ech`。
+  - **Done:** 用固定 grid 驗證插入、刪除、erase 嘅參數化結果、行尾截斷、CJK wide cells 同 combining 內容；只宣告符合 core 行為嘅 sequences。加跑 CJK／selection regression，唔喺本 TASK 擴大 parser 實作。
+  - **Implementation evidence（2026-11-17）:** BLOCKED：ich1／ich 插入後行尾可以剩下孤立 wide-cell leading half；dch1／dch／ech 操作 wide-cell leading half 後可以剩下孤立 spacer。五項保持未宣告；新增 deterministic reproducer 同防止誤宣告嘅 assertion。保護測試 PASS 唔代表字元操作已修復。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+  - **2026-11-27:** 已修正 core，涵蓋 wide cells、combining、過量 count、soft wrap 同 Copy，五項能力已宣告。見 `VERIFICATION.md`。
+  - **原有跟進方案（已實作）:** 獨立修正 core adapter 嘅 ICH／DCH／ECH wide-cell 邊界、行尾截斷及 combining 保留；加跑 selection／Copy／raster tests，通過後先回到本 TASK 宣告能力。唔以 parser rewrite 或未驗證 dependency upgrade 解決。
+
+- [x] **TASK-219 — 宣告 cursor 定位、保存同 tab navigation 能力**
+  - **Dependencies:** `TASK-193` | **Unit Test:** `terminfo_cursor_operations_match_core_state`
+  - **Original gap:** `home`、`hpa`／`vpa`、`sc`／`rc`、`el1`、`ht`／`cbt`；部分操作目前可由 `cup` 等替代。
+  - **Done:** 固定 event sequences 驗證 absolute position、save／restore 嘅 cursor／attributes 語義、清除行左側、default／自訂 tab stops 同畫面邊界；只補有明確行為證據嘅項目。唔假設 tab 永遠係八格，compiled 參數展開須同 core fixtures 一致。
+  - **Implementation evidence（2026-11-17）:** PARTIAL：home、hpa／vpa、sc／rc、el1、ht 已宣告並通過 core／compiled tests。cbt 保持未宣告：清除 tab stops，只設 columns 5、11（zero-based），由 column 5 執行 CBT 後仍停喺 5，預期應退到左邊界 0。保留 reproducer 同未宣告 assertion。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+  - **2026-11-27:** 已完成 core 同 compiled entry 修正，見最新驗證紀錄。
+  - **原有跟進方案（已實作）:** 獨立修正 CBT 喺冇較早 tab stop 時退到 column 0；覆蓋 default／自訂／全清 tab stops 同左右邊界，通過後先宣告 cbt。
+
+- [x] **TASK-220 — 驗證 background-color erase 宣告**
+  - **Dependencies:** `TASK-173`, `TASK-193` | **Unit Test:** `terminfo_background_erase_matches_core_and_raster`
+  - **Original gap:** `bce`。已見 core 清除行時使用目前背景色；其他 erase／scroll paths 尚未逐項驗證。
+  - **Done:** 驗證 clear line／screen、erase chars、insert／delete line 同 scroll 新空白格嘅 default／indexed／RGB 背景；包含 inverse、main／alt screen 同固定 raster 結果。全部符合 bce 語義先宣告；否則保持未宣告並記錄差異，另提修正 TASK。真 ncurses colored-background redraw 另驗收。
+  - **Implementation evidence（2026-11-17）:** 已宣告 bce；120 組 core／raster cases 覆蓋 default／indexed／RGB、inverse、main／alt 同 erase／insert／delete／scroll 空白格。Compiled bce flag 同 headless Sway ncurses colors regression PASS。 Workspace／fmt／Clippy PASS；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
+## 整體驗收重現嘅問題（2026-11-27）
+
+本輪使用者指定只用 headless 測試。桌面手感同實體顯示器驗收另外記錄。
+
+- [ ] **TASK-221 — Ptyra Copy 跨硬換行時排除未寫入嘅行尾空格**
+  - **Dependencies:** `TASK-043`, `TASK-044`, `TASK-146` | **Unit Test:** `linear_copy_preserves_written_spaces_without_grid_padding`
+  - **Done:** 普通跨行 selection 只喺中間硬行尾略過未寫入嘅空格。保留實際輸出嘅尾部空格、Tab、combining、CJK 同 soft wrap，支援 snapshot、history 同重畫。真 Firefox／Kitty 客戶端核對 UTF-8 bytes。
+
+- [ ] **TASK-222 — PTY window size 提供實際 terminal 像素尺寸**
+  - **Dependencies:** `TASK-021`, `TASK-024`, `TASK-167` | **Unit Test:** `pty_window_pixels_match_terminal_content`
+  - **Done:** 建立／resize PTY 時更新 TIOCGWINSZ 嘅 grid 同 pixel 數值，沿用 terminal query 所報嘅完整 cell 範圍。測新舊 Tab、resize 同 Kitty 官方 direct image probe。
+
+- [ ] **TASK-223 — Direct Kitty Graphics 接收無 padding 嘅最後一個 base64 chunk**
+  - **Dependencies:** `TASK-185`, `TASK-187` | **Unit Test:** `graphics_final_chunk_accepts_canonical_unpadded_base64`
+  - **Done:** 現有 byte/pixel 限額同輸入檢查繼續有效；最後 chunk 接受正確嘅有 padding／無 padding base64。驗證實際官方 `kitten icat` direct PNG 像素，另外記錄未支援嘅 RGB24 probe 同 file/SHM transport。
 
 ## OpenGL Renderer（2026-11-30 批准實作）
 
@@ -1093,19 +1186,19 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 呢啲係真機 Gate，需人工或系統整合測試。對應 TASK 完成及 unit test 通過只係前提，唔代表 Gate 已通過。只按該 Gate 要求嘅平台同場景 evidence 更新；headless PASS 唔代替實際 App、compositor 或硬件驗收。每次記錄實際 OS/compositor/IME/GPU 版本、commit、步驟同 PASS / FAIL / NOT RUN。
 
 - [x] Ubuntu 24.04 + Sway 1.10.1 原生 Wayland 可啟動；無 GTK / Qt UI runtime。
-- [ ] 喺 Firefox 複製繁體中文 → Ptyra Paste，內容及換行完整。
+- [x] 喺 Firefox 複製繁體中文 → Ptyra Paste，內容及換行完整。
 - [ ] Ptyra Copy → Firefox、Kitty、其他 Wayland App，內容一致。
 - [ ] 拖曳、Double-click、Triple-click、Soft Wrap Copy 正常。
 - [ ] Large Paste、empty offer、Clipboard owner 消失、Paste 時切 Tab，無資料混 Tab。
 - [ ] Primary Selection / Middle-click（當 compositor 支援時）正常。
 - [ ] Fcitx5 繁體中文切換、Preedit、Candidate Position、Commit、Tab/Focus 切換正常。
 - [ ] 開 5–10 Tabs 並同時輸出，PTY、Clipboard、IME 互不混淆。
-- [ ] `htop`、`vim`、`tmux`、`Codex` 依其已實作能力正常操作。
-- [ ] 同機量度一個 Tab 及多個 Tabs 嘅 PSS、Idle CPU、frame rate；記錄結果。
+- [x] `htop`、`vim`、`tmux`、`Codex` 依其已實作能力正常操作。
+- [x] 同機量度一個 Tab 及多個 Tabs 嘅 PSS、Idle CPU、frame rate；記錄結果。
 - [ ] 長時間 Soak Test 冇未解釋嘅視窗退出；如有 failure 保留可重現資料。
 - [ ] Kitty Keyboard / Graphics 各自使用官方 protocol probes；未實作功能明確標示。
 
-最新 gate evidence 見 [VERIFICATION.md](VERIFICATION.md)「Integration Gate Run 2026-11-13」。今次只有 Gate 1 完成真 desktop 驗收；其餘 gates 保持未勾選。
+最新 gate evidence 見 [VERIFICATION.md](VERIFICATION.md)「Integration Gate Run 2026-11-13」。2026-11-13 嗰次只有 Gate 1 完成真 desktop 驗收。2026-11-27 嘅 headless 實際程式驗收見同一份文件最新記錄。
 
 ### Gate Evidence / 尚欠驗收範圍（保留原有 gates，唔係額外已完成 TASK）
 

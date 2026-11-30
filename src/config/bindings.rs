@@ -16,7 +16,7 @@ pub enum BindingAction {
     ScrollTop,
     ScrollBottom,
 }
-const NAMES: [&str; 11] = [
+pub(super) const NAMES: [&str; 11] = [
     "copy",
     "paste",
     "ime_toggle",
@@ -37,7 +37,7 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    fn parse(text: &str) -> Result<Self, ConfigError> {
+    pub(super) fn parse(text: &str) -> Result<Self, ConfigError> {
         let invalid = || error("bindings", "invalid shortcut");
         if text.len() > 128 {
             return Err(invalid());
@@ -78,8 +78,24 @@ impl Shortcut {
     }
 }
 
-#[derive(Debug, PartialEq)]
-pub struct Bindings([Shortcut; 11]);
+impl std::fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (modifier, label) in [
+            (ModifierMask::CONTROL, "Ctrl+"),
+            (ModifierMask::SHIFT, "Shift+"),
+            (ModifierMask::ALT, "Alt+"),
+            (ModifierMask::SUPER, "Super+"),
+        ] {
+            if self.modifiers & modifier.0 != 0 {
+                f.write_str(label)?;
+            }
+        }
+        write!(f, "{}", Keysym(self.keysym))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bindings(pub(super) [Shortcut; 11]);
 
 impl Default for Bindings {
     fn default() -> Self {
@@ -128,15 +144,22 @@ impl Bindings {
     }
 
     pub(super) fn validate(&self) -> Result<(), ConfigError> {
-        for (index, shortcut) in self.0.iter().enumerate() {
-            if self.0[..index].contains(shortcut) {
-                return Err(error(
-                    "bindings",
-                    "duplicate shortcut including reserved IME toggle",
-                ));
-            }
+        if self.conflict().is_some() {
+            return Err(error(
+                "bindings",
+                "duplicate shortcut including reserved IME toggle",
+            ));
         }
         Ok(())
+    }
+
+    pub(super) fn conflict(&self) -> Option<(usize, usize)> {
+        self.0.iter().enumerate().find_map(|(index, shortcut)| {
+            self.0[..index]
+                .iter()
+                .position(|other| other == shortcut)
+                .map(|other| (other, index))
+        })
     }
 }
 
