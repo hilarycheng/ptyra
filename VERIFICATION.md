@@ -1,5 +1,45 @@
 # Runtime task verification
 
+## TASK-225：Linux／Windows 平台編譯邊界（2026-11-30）
+
+使用者批准本 TASK 實作，並限制一個 CPU。Windows shell／child 使用單一 CPU affinity mask `1`；Linux shell／cargo／rustc 使用 `taskset` CPU `0`，已唯讀核實。全部 Cargo checks 用 `CARGO_BUILD_JOBS=1`／`-j 1`，測試使用 `RUST_TEST_THREADS=1`／`--test-threads=1`，兩平台順序執行。
+
+驗證環境：Windows build `26100`、`x86_64-pc-windows-msvc`；現有 WSL Ubuntu `24.04.1 LTS`、`x86_64-unknown-linux-gnu`；兩邊 Rust `1.97.1`。Base commit `47d9380` 加工作目錄改動。WSL 只用作 Linux native 驗證，Windows tests 喺 Windows 原生執行；未安裝或修改任何系統設定。
+
+```text
+TASK: TASK-225
+Status: DONE — 實作及本 TASK 驗證完成，使用者已批准更新 checkbox
+Dependencies: satisfied (TASK-001, TASK-004, TASK-005)
+Changed files: src/main.rs, src/lib.rs, src/tabs.rs, src/tabs/tests.rs,
+  examples/renderer_probe.rs, tests/config_startup.rs, tests/benchmark.rs,
+  SCOPE.md, AGENTS.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 platform_boundaries_preserve_shared_core -- --test-threads=1
+Result: PASS — Windows／Linux 各 1；test-first Windows workspace 因 main 引用 Linux-only runtime／install 而編譯失敗，隔離後通過
+Workspace tests: PASS — Windows 200 unit、1 integration、2 doc；Linux 348 unit、18 integration、2 doc，另有 3 項既有 ignored
+Format / Clippy: PASS — Windows／Linux 均通過 fmt 同 all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows unsupported entry／renderer probe 明確失敗；Linux PTY／Clipboard FD／packaging PASS；真 desktop／GPU／IME NOT RUN
+Security / Privacy impact: 無新 Cargo／runtime dependency、unsafe、payload log 或背景連線；不執行 Windows install／config／runtime
+Known limitations: Windows GUI／ConPTY／原生 Clipboard／IME 未實作；Windows-only dead_code lint 暫時豁免，TASK-233 移除
+Ready for [x]: YES — 使用者已明確批准標記 [x]、git commit 同 push
+```
+
+平台盤點同最小改動：
+
+| 範圍 | 實際處理 |
+|---|---|
+| Cargo dependencies | 保留既有 Linux target dependencies，`Cargo.toml`／`Cargo.lock` 無改動；Windows dependency tree 無 Wayland、glutin、nix 或 Fontconfig。兩邊首次 cache 缺少既有依賴，下載 locked versions 後其餘 checks 用 offline。 |
+| Module exports | `runtime`、`pty`、`shell`、`install`、`tabs::output` 保留既有 Linux gate；core／Tabs／renderer 仍喺兩邊編譯。`SelectionAction` 只喺 Linux callers 或共用 tests 匯出。 |
+| Entry／example | Linux main／install 路徑不變；非 Linux 入口在讀取 config／install 前以錯誤退出。`renderer_probe` 只喺 Linux 呼叫 Wayland/EGL runtime，Windows build 後執行回報 unsupported（exit 1）。唔宣稱 Windows app 可用。 |
+| Native fixtures | 保留既有 Linux PTY／FD／packaging／EGL gates；Wayland config startup 同匯入 Unix tty／procfs 嘅 Python benchmark harness 明確限 Linux。Windows 新增入口錯誤檢查；共用 Rust tests 沒有整批跳過。 |
+| Shared reducer fixture | 沿用 FakePty／TabRegistry，驗繁體中文 hidden-tab output、錯誤 TabId 拒絕、child-exit effect、重複／已關 Tab 事件同其他 Tab 隔離；相同 fixture 喺兩個 native targets 執行。 |
+| Lint 邊界 | Windows 尚無 runtime callers，暫容許 library `dead_code`；Linux 仍保留原有 strict lint，其餘 warnings 兩邊均作錯誤。唔將共用 helper 刪除、改成 public 或加假呼叫去湊過檢查。 |
+
+Windows 額外 checks：`cargo clippy --workspace --all-targets --all-features --locked --offline -j 1 -- -D warnings`；`cargo build --example renderer_probe --features gles-probe --locked --offline -j 1`；Windows native dependency tree 檢查。測試／診斷 executable 唔係已交付 Windows GUI。
+
+Linux 使用 `CARGO_TARGET_DIR=target/task225-linux`。第一次完整回歸喺 `tests/packaging.rs` 因缺少 `desktop-file-validate` 失敗；從 Ubuntu 套件來源下載 `desktop-file-utils=0.27-2build1`，只解壓至 `target/task225-tools/unpacked`，再以該 `usr/bin` 加入測試程序 PATH，重跑全部 workspace 通過。冇安裝系統套件或放寬測試 assertion。最後以 fail-fast shell 明確核對 workspace／fmt／Clippy 各自成功，外層 exit 0；workspace log：`target/task225-linux-workspace.log`。
+
+Linux 3 項既有 ignored 保持未執行：owned OpenSSH session、Mesa EGL pixel comparison、fish prompt regression。呢啲同真 Sway／Fcitx5／Windows GUI 驗收唔屬 TASK-225 編譯邊界交付，冇冒充 PASS 或更新其 gates。Clippy 包括 renderer-probe／gles-probe features，Linux runtime 同例子均編譯檢查。
+
 ## TASK-224: OpenGL-only Linux runtime (2026-11-30)
 
 The Linux app presents via Wayland/EGL unconditionally. It no longer allocates a CPU-composited SHM frame or switches to CPU rendering for menus, paste confirmation, selection, preedit, notices, or Kitty graphics. Selection freeze is a bounded GPU-local copy with no readback; decoded image data uses a transient texture. CPU raster remains the fixture and legacy comparison reference. EGL initialization failure exits with an explicit error before spawning a shell.

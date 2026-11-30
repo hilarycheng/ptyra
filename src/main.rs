@@ -1,5 +1,16 @@
-use std::{path::PathBuf, process::ExitCode};
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::process::ExitCode;
 
+#[cfg(not(target_os = "linux"))]
+fn main() -> ExitCode {
+    eprintln!(
+        "Ptyra: native runtime is currently available only on Linux; Windows support is not implemented."
+    );
+    ExitCode::FAILURE
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let path = match args.next() {
@@ -42,6 +53,7 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn install() -> ExitCode {
     let result = (|| {
         let home = std::env::var_os("HOME")

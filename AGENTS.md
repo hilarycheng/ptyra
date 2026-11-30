@@ -1,12 +1,12 @@
 # Ptyra — AGENTS.md
 
-> **Draft v0.2 · 2026-10-27 · 未 APPROVE。** 呢份文件約束將來所有 Coding Agents。現階段未開始寫應用程式。
+> **平台邊界更新 · TASK-225 · 2026-11-30。** 各 TASK 嘅實作授權、完成狀態同驗收以使用者批准及 `TASKS.md` 為準。
 
 ## 1. Mission
 
-Ptyra 係一個 **Rust + Native Wayland Terminal Emulator**。目標係低 RAM、低 Idle CPU、長時間穩定、正常 GUI Tabs、可靠 Copy & Paste、Fcitx5 中文輸入。Kitty Keyboard 同 Kitty Graphics 係後續 TASK，唔可以阻止基本 Terminal 交付。
+Ptyra 係一個 **Rust + 原生 Linux／Wayland 同 Windows Terminal Emulator**。兩平台共用 Terminal core、Tabs、安全策略同 OpenGL draw code；Linux 保留 Sway／Fcitx5，Windows 原生視窗、ConPTY、Clipboard 同 IME 依 TASK-226–244 另行交付。共用 library 通過 Windows 編譯唔代表 Windows GUI 已實作。目標係低 RAM、低 Idle CPU、長時間穩定、正常 GUI Tabs、可靠 Copy & Paste 同中文輸入。Kitty Keyboard 同 Kitty Graphics 唔可以阻止基本 Terminal 交付。
 
-禁止加入 GTK、Qt、Electron、WebView、XWayland 作為 UI runtime。Rust 程式可以使用必要嘅 Linux/Wayland、Font、OpenGL/EGL 等系統 libraries。不得聲稱「完全零 native dependencies」。
+禁止加入 GTK、Qt、Electron、WebView、XWayland 作為 UI runtime；Windows app 不依賴 WSL。Rust 程式可以使用必要嘅 Linux／Wayland、Windows、Font、OpenGL／EGL 等系統 libraries。不得聲稱「完全零 native dependencies」。
 
 ## 2. Read Before Work
 
@@ -59,10 +59,13 @@ Wayland compositor / Sway
                   PTY adapter / Shell
 ```
 
+Windows 原生視窗／輸入／Clipboard／IME adapter 會接入同一共用邏輯，ConPTY 取代該平台嘅 Unix PTY。Windows adapters 未交付前，保留明確 unavailable 結果，唔提供假成功或以 Linux／WSL 代替 Windows runtime。
+
 - Platform-specific APIs 必須留喺 adapters。Pure reducers 禁止直接做 Wayland、PTY、FD I/O。
+- Cargo target dependencies、module exports、entry point、examples 同 native fixtures 要有平台邊界；共用 reducers 同 fake tests 必須喺兩邊 native target 執行，唔靠整批 skip 冒充兼容。沿用現有 TabPty 同共用 API，唔預先重寫未指定 TASK 嘅 runtime。
 - Unit Test 可以注入 mock Wayland events、PTY streams、fake clock、clipboard offers。
 - Core 優先評估 `alacritty_terminal`。唔自行重寫完整 ANSI parser。
-- Renderer backend 暫未鎖定。先用 interface 與同機 benchmark 評估 Software / EGL/GLES。
+- Renderer 共用 OpenGL 3.3／GLES 3.0 draw code；Linux 用 Wayland/EGL，Windows context 由 TASK-227 提供。CPU raster 留作比較基準；不得靜默 fallback 或未經真機測試宣稱效能。
 - 一個 Window 可以有多個 Tabs。每 Tab 必須有獨立 `TabId`、PTY、Terminal state、Scrollback 同 Selection。
 - 隱藏 Tab 要繼續接收 PTY output，但不需要繪製 UI。
 - 唔為單一 TASK 引入大型框架或額外 event-loop thread，除非先證明必要性。
@@ -72,8 +75,8 @@ Wayland compositor / Sway
 Clipboard 係核心功能。每次修改 Clipboard、Selection、Focus、IME 或 Tabs，都要重新跑相關回歸測試。
 
 - `Ctrl+Shift+C` 執行 Copy，`Ctrl+Shift+V` 執行 Paste。Shortcut 要可設定。
-- 正確處理 Wayland `wl_data_device`、`wl_data_source`、`wl_data_offer`、MIME types 同 seat serial。
-- FD 讀寫必須處理 partial read/write、EINTR、EOF、cancellation 同 owner 消失。
+- Linux 正確處理 Wayland `wl_data_device`、`wl_data_source`、`wl_data_offer`、MIME types 同 seat serial；Windows 正確處理 Unicode Clipboard、UTF-16 邊界、鎖定同 memory ownership。
+- Linux FD 讀寫必須處理 partial read/write、EINTR、EOF、cancellation 同 owner 消失；Windows 原生 I/O 同樣要處理 partial progress、取消、失敗同有界 payload。
 - Copy/Paste 要保留 Unicode、繁體中文、空格及真實換行。
 - Soft-wrapped line Copy 不可意外加入 newline。
 - Clipboard 與 Primary Selection 分開；Middle-click 只喺能力可用時使用 Primary。
@@ -96,6 +99,8 @@ Clipboard 係核心功能。每次修改 Clipboard、Selection、Focus、IME 或
 - Key Release、Repeat、IME consumption 同 Kitty encoder 必須有明確 ownership。
 - 每個 IME TASK 都要有 mock event sequence Unit Test。
 - 最後仍要喺 **真 Sway + Fcitx5** 測試中文切換及候選字定位。
+
+本節 Wayland transaction 規則只適用 Linux。Windows IME 依 TASK-238／239 映射原生事件，沿用 preedit 不入 PTY、commit 一次、focus／Tab ownership 同候選位置要求；唔套用 Wayland done serial，亦唔用 Fcitx5 PASS 代替 Windows 輸入法真機驗收。
 
 ## 8. Security / Privacy Rules
 
@@ -131,6 +136,8 @@ Clipboard 係核心功能。每次修改 Clipboard、Selection、Focus、IME 或
 | Benchmark | 固定 Window、font、tabs、workload；記錄 CPU/PSS/RSS |
 
 **Unit Test 通過唔代表 Fcitx5 真機驗收通過。** 兩者必須分開報告。
+
+Windows 首個驗收基線暫定 Windows 11 x64；真原生視窗、GPU、ConPTY、Clipboard 同中文 IME 要獨立記錄結果。共用邏輯改動須同時跑 Linux／Windows 適用嘅 workspace regression；Linux-only fixtures 明確標示。Windows 資源指標不可冒充 Linux PSS。
 
 ### Regression Matrix
 

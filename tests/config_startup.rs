@@ -1,5 +1,29 @@
-use std::{fs, process::Command};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::process::Command;
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn unsupported_runtime_rejects_startup_before_config_or_install() {
+    for args in [
+        vec![],
+        vec!["--install"],
+        vec!["--config", "missing-config.toml"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_ptyra"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap().trim(),
+            "Ptyra: native runtime is currently available only on Linux; Windows support is not implemented."
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn startup_reports_bad_config_without_rewriting() {
     let folder = std::env::temp_dir().join(format!("ptyra-config-test-{}", std::process::id()));

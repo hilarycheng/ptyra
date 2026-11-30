@@ -1,3 +1,6 @@
+// These Python harnesses import Unix tty/procfs APIs; Windows tooling is TASK-244.
+#![cfg(target_os = "linux")]
+
 #[test]
 fn benchmark_samples_report_single_core_cpu_and_pss() {
     let result = std::process::Command::new("python3")

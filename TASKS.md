@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 209 atomic TASKS（200 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（203 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -951,6 +951,132 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-030`, `TASK-126`, `TASK-167`, `TASK-196`, `TASK-197`
   - **Done:** Wayland/EGL 用有界 atlas 同 batch 畫 terminal、tabs、選取、IME、menu、notice、paste prompt 同 Kitty 圖像；凍結選取留喺 GPU；冇 CPU frame upload／readback。EGL 不可用時清楚報錯退出，唔靜默切返 CPU。共用 OpenGL 3.3/GLES 3.0 draw code 唔依賴 Wayland；唔包含 Windows runtime。
   - **Verification:** `opengl_profiles_match_cpu_terminal_pixels`、atlas bounds、Linux EGL unavailable、真 AMD headless Sway/Screenshots、Fcitx5、workspace 同 Windows library target。
+
+## Linux / Windows 同時兼容（2026-11-30 規劃；實作逐項批准）
+
+以下原先只批准寫入 TASK 規劃；實作仍需逐項指定同 APPROVE。2026-11-30 使用者另行批准 TASK-225 實作，build job／test thread 及驗證程序 CPU affinity 限為 1；其他 TASK 未因此獲授權。目標係同一套 Rust core 同時支援 Linux 原生 Wayland 同 Windows 原生視窗，共用 OpenGL 繪圖；Windows 唔依賴 WSL、XWayland、GTK、Qt、Electron 或 WebView。Linux 保留 Sway/Fcitx5、Wayland Clipboard 同 Primary Selection。首個 Windows 驗收基線暫定 Windows 11 x64；其他版本／架構未驗收前唔宣稱支援。
+
+`TASK-224` 保留原有 Linux 交付邊界同未完成狀態；Windows context 另由 `TASK-227` 負責。既有 `[x]` 唔代表 Windows 已完成，亦唔代表 Linux 真機 gates 已全部通過。`SCOPE.md`／`AGENTS.md` 嘅平台定位由 `TASK-225` 同步。
+
+| 類別 | 工作邊界 |
+|---|---|
+| 雙平台共用 | Terminal core、TabId／Tabs、selection、Paste policy、IME target ownership、OpenGL draw code、config schema、資源上限 |
+| Windows Only | 原生視窗／事件／DPI、OpenGL context、ConPTY、Windows 鍵鼠／Clipboard／IME、字型來源、系統路徑／URL opener、Windows artifact |
+| Linux 保留 | Wayland/EGL、Unix PTY、Fontconfig、Fcitx5 text-input-v3、Wayland Clipboard／Primary、現有安裝路徑 |
+
+只抽離兩邊實際需要共用嘅邏輯，沿用 `TabPty`、現有 reducers、renderer 同測試 fixtures；唔複製成兩套 Terminal／Tabs／安全策略，唔為移植建立通用插件框架。新 dependency／FFI 依既有授權、安全邊界同資源規則處理。以下測試名稱係驗收要求，實際執行結果見 `VERIFICATION.md`，唔因列出名稱就當成 PASS。
+
+- [x] **TASK-225 — 雙平台共用：隔離平台編譯邊界**
+  - **Dependencies:** `TASK-001`, `TASK-004`, `TASK-005` | **Unit Test:** `platform_boundaries_preserve_shared_core`
+  - **Done:** 同步 SCOPE／AGENTS 嘅雙平台定位；盤點 Cargo dependencies、module exports、entry point、examples 同 Unix-only fixtures。共用 library 可喺 Linux／Windows native target 編譯及測試，Windows 共用部分唔要求 Wayland、Unix FD 或 fc-match；保留 Linux runtime。沿用現有 API，新增平台入口只提供所需邊界；Windows GUI 接線留畀 TASK-233，唔用空殼 executable 冒充支援。
+  - **Source / verification:** `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/main.rs`, `src/tabs.rs` 同實際受影響 callers／fixtures；fake 平台事件比較共用 reducer 結果，另做雙 native target library checks。
+  - **Execution 2026-11-30:** 已批准實作；Windows／Linux native 目標測試、workspace、fmt 同 all-targets／all-features Clippy 通過，全程單一 CPU／job／test thread。SCOPE／AGENTS 已同步；無新 Cargo dependency，Windows 原生 runtime 仍未提供。完整結果及既有 ignored 見 `VERIFICATION.md` TASK-225；使用者已明確批准標記 [x]、git commit 同 push。
+
+- [ ] **TASK-226 — Windows Only：原生視窗事件及 DPI lifecycle**
+  - **Dependencies:** `TASK-225`, `TASK-010`, `TASK-015` | **Unit Test:** `windows_window_events_preserve_focus_and_geometry`
+  - **Done:** 建立及銷毀原生視窗，將 close、focus、resize、minimize／restore、DPI 變更轉成有界 app events；正確區分 client logical／physical coordinates，零尺寸唔配置 framebuffer，失焦清理 pending input。事件迴圈可阻塞等待並被工作喚醒，唔固定高頻 polling；不自行修改系統 DPI 設定。
+  - **Verification:** Fake message sequence 驗證事件次序、重複 close、超額尺寸同跨螢幕 DPI；真 Windows 視窗移動／最小化另驗收。
+
+- [ ] **TASK-227 — Windows Only：接通共用 OpenGL renderer**
+  - **Dependencies:** `TASK-224`, `TASK-226` | **Unit Test:** `windows_gl_context_preserves_renderer_lifecycle`
+  - **Done:** Windows 建立符合共用 desktop OpenGL 3.3 路徑嘅 context，處理 current thread、resize、swap 同釋放；沿用共用 glyph atlas／batch／overlay／graphics，唔重寫 draw code。無 dirty state 或視窗最小化時唔持續繪圖；context／driver 不可用時清楚報錯，唔靜默換 CPU backend。失敗途中釋放已建立資源。
+  - **Source / verification:** `src/renderer/opengl.rs` 同 Windows context adapter；fake lifecycle／failure injection 加真 Windows GPU 畫面驗收。Linux GLES 3.0 同 Windows GL 3.3 使用相同 scene fixtures；唔以 context 建立成功代替像素正確性。
+
+- [ ] **TASK-228 — Windows Only：載入系統字型及 CJK fallback**
+  - **Dependencies:** `TASK-225`, `TASK-032`, `TASK-033`, `TASK-034`, `TASK-168` | **Unit Test:** `windows_font_discovery_preserves_coverage_and_limits`
+  - **Done:** 按現有 font family／size 設定從 Windows 字型來源取得可用 faces，支援 collection index、Unicode 路徑同繁體中文 fallback；共用可用 rasterizer、metrics 同 glyph cache，唔要求 Fontconfig 或寫死 Linux 字型路徑。候選數、字型 bytes 同總 cache 有界，缺字／壞檔有明確結果。
+  - **Source / verification:** `src/runtime/fonts.rs`, `src/font/`, `src/renderer/raster.rs` 同 Windows 字型 adapter；fake font inventory 驗 coverage、缺檔、collection、限額；真 CJK／combining 畫面另驗。
+
+- [ ] **TASK-229 — Windows Only：ConPTY 啟動獨立 Shell**
+  - **Dependencies:** `TASK-225`, `TASK-020`, `TASK-021`, `TASK-131` | **Unit Test:** `windows_conpty_spawn_is_tab_owned`
+  - **Done:** 每個 Tab 建立獨立 ConPTY 同 child；明確 Windows 預設 Shell、工作目錄、環境及參數傳遞規則，唔依賴 Unix SHELL／terminfo 安裝路徑，唔虛報能力。保留含空格／中文路徑，唔將不可信文字拼成 Shell 指令；child 只繼承所需 handles。API 不可用或啟動失敗時回報錯誤並回收部分資源。
+  - **Verification:** Fake process／handle adapter 驗 TabId、argv、environment、cwd、啟動各步失敗；真 PowerShell 同 cmd 啟動另驗，WSL 唔係必要 runtime。
+
+- [ ] **TASK-230 — Windows Only：ConPTY 有界雙向資料流**
+  - **Dependencies:** `TASK-229`, `TASK-022`, `TASK-023`, `TASK-026`, `TASK-178` | **Unit Test:** `windows_conpty_io_handles_partial_progress_and_backpressure`
+  - **Done:** ConPTY bytes 接入現有 terminal parser 同 input queue；處理 partial read／write、UTF-8 跨 chunk、EOF、broken pipe、取消同 queue backpressure。阻塞 pipe I/O 唔卡住 GUI；若需要 worker，先記錄必要性、數量上限、wake 同 shutdown 設計。唔為每個 Tab 加無界 threads／queues；每輪處理有 budget，唔記錄 payload。
+  - **Verification:** Fake pipe 注入分段、零進度、錯誤、取消同超量 stream；驗 bytes 次序、GUI 可繼續處理事件同原 Tab 路由。
+
+- [ ] **TASK-231 — Windows Only：同步 ConPTY 尺寸**
+  - **Dependencies:** `TASK-229`, `TASK-024`, `TASK-136` | **Unit Test:** `windows_conpty_resize_tracks_tab_grid`
+  - **Done:** 依已驗證 rows／columns 同步各 Tab grid 同 ConPTY；DPI／font／視窗 resize 只用實際 terminal 區域。拒絕無效／超額尺寸，處理 API 失敗同已退出 session，唔將失敗當成功或改錯 Tab。
+  - **Verification:** Fake resize 驗最小／最大尺寸、重複 resize、失敗同多 Tab 對應；真 Shell size query 另驗。
+
+- [ ] **TASK-232 — Windows Only：ConPTY 退出及關閉回收**
+  - **Dependencies:** `TASK-230`, `TASK-025`, `TASK-134`, `TASK-135` | **Unit Test:** `windows_conpty_shutdown_is_bounded_and_tab_isolated`
+  - **Done:** 區分 child exit、EOF、user 關 Tab 同 app shutdown；關閉順序容許輸出 drain／取消，同時避免 ConPTY close、pipe worker 同 GUI 互相等待。回收所屬 handles／workers／child，唔清理其他 Tab 或無關 process；重複 close 安全，無法完成清理明確報錯。
+  - **Verification:** Fake exit／EOF 次序、持續輸出時關閉、啟動部分失敗同 pending write；真 repeated open／close、退出碼同 handle／child 洩漏另驗。
+
+- [ ] **TASK-233 — 雙平台共用：接通 Windows runtime 同現有 Tabs**
+  - **Dependencies:** `TASK-226`, `TASK-227`, `TASK-228`, `TASK-230`, `TASK-231`, `TASK-232`, `TASK-137`, `TASK-139` | **Unit Test:** `shared_runtime_routes_windows_and_linux_tabs_identically`
+  - **Done:** Windows executable 接通視窗、ConPTY output、共用 Terminal／Tabs 同 renderer，顯示真 Shell output、Tab bar、title 同既有 overlays。只抽離 Linux runtime 內實際共用部分，沿用 TabPty／TabId；active-only render、hidden output、core replies、資源上限同失敗隔離一致。新增／切換／關閉 actions 可由 fake input 驅動；真鍵鼠分別依 TASK-234／235 接入。保留 Linux entry point 同完整原有行為。
+  - **Source / verification:** `src/main.rs`, `src/runtime.rs`, `src/runtime/sessions.rs`, `src/tabs.rs`, `src/tabs/output.rs` 同必要 callers；同一 fake event sequence 跑兩種 adapters，驗 5–10 Tabs 隔離同 redraw suppression；雙平台 executable build 另驗。
+
+- [ ] **TASK-234 — Windows Only：鍵盤事件接入共用輸入路由**
+  - **Dependencies:** `TASK-233`, `TASK-130`, `TASK-164`, `TASK-183` | **Unit Test:** `windows_keyboard_preserves_shortcuts_and_text_ownership`
+  - **Done:** Windows key／text events 映射現有 modifiers、shortcuts、legacy／Kitty encoder，區分 press／repeat／release、實體鍵同文字。支援 keyboard layout、AltGr、dead keys 同 UTF-16 supplementary characters，唔重複發送 key 同 text；失焦釋放 ownership，menu／paste prompt 消耗嘅輸入唔漏入 PTY。為 TASK-238 保留 IME consumption 路徑，唔虛報未驗證 Kitty flags。
+  - **Verification:** Fake key／text sequences 驗 Ctrl／Alt／Shift、repeat、layout、surrogate、shortcut 同 focus；真 PowerShell／cmd 編輯、Ctrl+C、navigation 同中文 IME 回歸另驗。
+
+- [ ] **TASK-235 — Windows Only：滑鼠事件接入選取及 Tabs**
+  - **Dependencies:** `TASK-233`, `TASK-138`, `TASK-141`, `TASK-142`, `TASK-157`, `TASK-162`, `TASK-203` | **Unit Test:** `windows_pointer_routes_selection_tabs_and_mouse_reports`
+  - **Done:** 將 Windows pointer／wheel／capture 事件接入共用選取、scroll、Tab bar、context menu 同 terminal mouse reporting；DPI 後命中位置一致，拖出視窗／capture lost／失焦唔留下 stuck drag。沿用右鍵／Shift+右鍵 ownership；Windows 無 Primary Selection 能力時明確停用該路徑，唔將 middle-click 偷換成普通 Clipboard Paste。
+  - **Verification:** Fake pointer 驗拖曳、double／triple click、wheel、Tab switching、capture lost 同 TUI mouse mode；真 Windows selection／HiDPI 另驗。
+
+- [ ] **TASK-236 — Windows Only：Copy 發佈 Unicode Clipboard**
+  - **Dependencies:** `TASK-234`, `TASK-235`, `TASK-146`, `TASK-154`, `TASK-155`, `TASK-159` | **Unit Test:** `windows_clipboard_copy_preserves_text_and_ownership`
+  - **Done:** Copy 使用共用 selection text，透過 Windows Unicode Clipboard 發佈；保留繁體中文、spaces／tabs、hard／soft wrap 同原本換行，唔 trim／normalize。UTF-8／UTF-16 轉換同 payload 有界；嵌入 NUL 等無法無損表示嘅內容明確報錯，唔靜默截斷。無 selection 唔清空外部 Clipboard；驗證／配置先於發佈，鎖定或 ownership 失敗可恢復；OSC 52 write 沿用 opt-in policy。
+  - **Verification:** Fake Clipboard 驗 memory ownership transfer、失敗釋放、busy、empty selection 同 Unicode；真 Ptyra → Firefox／記事本逐方向核對文字，系統發佈失敗限制如實記錄。
+
+- [ ] **TASK-237 — Windows Only：Paste 綁定原 Tab 同安全策略**
+  - **Dependencies:** `TASK-236`, `TASK-150`, `TASK-151`, `TASK-152` | **Unit Test:** `windows_clipboard_paste_preserves_payload_and_original_tab`
+  - **Done:** 有界讀取 Windows Unicode Clipboard，驗證格式、大小、UTF-16 同終止邊界，唔靜默替換壞字元／截斷／改換行。讀取及多行確認綁定原 TabId 同 lifecycle；切／關 Tab 後唔送到其他 Shell。沿用 bracketed framing、非 bracketed 多行確認、queue backpressure 同 cancellation；busy／格式不可用有 metadata 錯誤，唔讀取或記錄無關 Clipboard 格式。
+  - **Verification:** Fake Clipboard／PTY 驗 malformed UTF-16、超量、busy、owner 變更、pending paste 切／關 Tab 同 partial write；真 Firefox／記事本 → Ptyra 同雙平台 Clipboard 回歸另驗。
+
+- [ ] **TASK-238 — Windows Only：中文 IME 組字及提交隔離**
+  - **Dependencies:** `TASK-234`, `TASK-175`, `TASK-183` | **Unit Test:** `windows_ime_commits_once_to_matching_focus_epoch`
+  - **Done:** 選定並記錄適合原生視窗嘅 Windows IME 接口及已驗證輸入法；composition 只更新共用 preedit overlay，結果文字只提交一次 UTF-8 到原 Tab。Windows callbacks 轉成共用 ownership 事件，唔套用 Wayland done serial 假設；處理 UTF-16、取消、focus／Tab epoch、key／text／IME 重複事件，唔盲目注入 Backspace 或改 grid。
+  - **Verification:** Mock composition／result／key event sequence 驗重複、取消、stale event、快速切 Tab／focus／關閉；真 Windows 繁體中文輸入法驗收獨立於 Fcitx5。
+
+- [ ] **TASK-239 — Windows Only：IME 候選位置跟隨游標及 DPI**
+  - **Dependencies:** `TASK-238`, `TASK-226`, `TASK-176` | **Unit Test:** `windows_ime_candidate_anchor_tracks_cursor_and_dpi`
+  - **Done:** 使用共用 cursor／preedit geometry 更新 Windows IME 所需座標；處理 client／screen、跨螢幕 DPI、resize、scroll、Tab 切換及視窗邊界。只向目前 focus epoch 更新位置，唔以移動 app 自畫 overlay 冒充系統候選視窗定位。
+  - **Verification:** Fake geometry 驗負螢幕座標、scale 同 stale focus；真中文候選視窗喺單／多螢幕逐項驗收。
+
+- [ ] **TASK-240 — Windows Only：解析使用者設定路徑**
+  - **Dependencies:** `TASK-225`, `TASK-098` | **Unit Test:** `windows_config_path_preserves_explicit_override`
+  - **Done:** 保留 `--config` 明確路徑優先；Windows 預設讀取使用者 application-data 下嘅 Ptyra config，唔依賴 Unix HOME／XDG 路徑或 cwd。共用現有 TOML schema、defaults、驗證及診斷；Unicode／空格路徑可用，缺檔使用 defaults，其他錯誤明確顯示。唔新增 Settings UI 或寫檔流程，唔改全域環境／使用者既有設定。
+  - **Source / verification:** `src/main.rs`, `src/config/load.rs` 同平台路徑 adapter；fake environment／known-folder 結果驗 override、缺路徑、權限錯誤同 Linux XDG 路徑不變。
+
+- [ ] **TASK-241 — Windows Only：明確操作先開啟超連結**
+  - **Dependencies:** `TASK-235`, `TASK-165` | **Unit Test:** `windows_hyperlink_opener_requires_validated_user_action`
+  - **Done:** Windows opener 沿用現有 URL policy 同 user action gate；只將已驗證 URL 交畀系統 opener，唔經 shell command string，唔因 OSC output 自動開啟。阻止控制字元／不支援 scheme；開啟失敗只報必要 metadata，保留 Linux opener。
+  - **Verification:** Fake opener 驗零自動呼叫、一次明確 click、惡意 URL 同失敗；真預設 browser 另驗。
+
+- [ ] **TASK-242 — Windows Only：提供可攜式執行包**
+  - **Dependencies:** `TASK-233`, `TASK-234`, `TASK-235`, `TASK-236`, `TASK-237`, `TASK-238`, `TASK-239`, `TASK-240`, `TASK-241` | **Unit Test:** `windows_package_manifest_matches_runtime_requirements`
+  - **Done:** 建立最小 Windows x64 portable artifact，包含 executable、必要 assets／native runtime 說明、授權及 checksum；由任意 cwd／中文路徑啟動，唔要求 Rust、WSL、fc-match 或 repo。Windows GUI 啟動唔附帶多餘 console，啟動錯誤仍可見；Linux `--install` 唔誤入 Windows。初版唔新增 MSI、自動更新、PATH／registry／全域安裝修改；列明 OS、OpenGL 同已驗證能力。
+  - **Verification:** Manifest fixtures 核對 metadata／檔案／依賴；乾淨 Windows 使用者環境解壓啟動，確認 config 同既有資料唔被覆寫；保留 Linux packaging checks。
+
+- [ ] **TASK-243 — 雙平台共用：建立 native CI 回歸及 artifact checks**
+  - **Dependencies:** `TASK-202`, `TASK-225`, `TASK-242` | **Unit Test:** `ci_matrix_requires_linux_and_windows_native_checks`
+  - **Done:** 沿用 release workflow，Linux 同 Windows native runners 各自執行適用 workspace tests、fmt／Clippy 同 locked executable build；平台 fixtures 唔可靜默全部 skip。兩邊必要 checks 通過先產出對應 artifact／checksum；保留 pinned Actions、最小 token 權限同 draft release 規則。library-only／cross-compile PASS 唔代替 Windows executable；GPU／桌面 IME 未跑明確 NOT RUN。
+  - **Source / verification:** `.github/workflows/release.yml` 同必要 fixtures；驗 matrix／失敗阻擋／artifact 名稱，實際 runner 結果另記；今次規劃唔觸發 workflow 或發布。
+
+- [ ] **TASK-244 — Windows Only：量測資源及長時間穩定性**
+  - **Dependencies:** `TASK-242`, `TASK-195`, `TASK-198` | **Unit Test:** `windows_resource_samples_keep_platform_metrics_distinct`
+  - **Done:** 沿用 workload／soak scenarios，加入 Windows process resource collector；CPU 用單核基準，分開記錄 Ptyra／child、working set、private bytes、handles／threads 同可用 GPU memory，唔將 Windows 指標冒充 Linux PSS。固定 window／font／tabs／輸出／時長，idle 無忙等；缺值標 NOT AVAILABLE，唔以短測宣稱長期穩定或跨機更快。
+  - **Source / verification:** `tools/benchmark.py`, `tools/soak.py`, `tools/soak_session.py` 同平台 collector；fake clock／counter 驗採樣、退出、缺值；真 1／5／10 Tabs 同 repeated close、IME／Clipboard soak 分別記錄結果，Linux harness 保持可用。
+
+### 雙平台交付 Gate（真機驗收，唔當作 Unit TASK）
+
+兩邊獨立記錄 OS／compositor／IME／GPU driver／commit、步驟同 PASS／FAIL／NOT RUN。保留下面原有 Linux gates，唔重設現有 checkbox；新增 Windows 工作唔令未完成嘅 Linux 功能變成已完成。Windows 無 Primary Selection 屬平台能力差異，必須明示；未完成 Settings／SSH／Help 等既有 TASK 唔順手實作，介面只顯示實際可用能力。
+
+- [ ] **Windows 原生啟動／OpenGL：** TASK-225–233、TASK-240、TASK-242 完成後，無 WSL 啟動真 GUI／Shell；驗最小化、restore、resize、DPI、CJK、所有已支援 overlays／graphics；GL 不可用明確報錯。
+- [ ] **Windows Shell／Tabs：** TASK-234／235 後，PowerShell 同 cmd 真互動；5–10 Tabs 獨立輸出、切換／關閉／resize／child exit，無跨 Tab 串流、卡死或殘留所屬 child／handle；唔因 ConPTY 可用就宣稱全部 Unix TUI 可用。
+- [ ] **Windows Clipboard／Selection：** TASK-236／237 後，Firefox／記事本 ↔ Ptyra 雙向測繁體中文、supplementary characters、spaces／tabs、soft／hard wrap、原有換行、empty／large／busy；多行確認及切／關 Tab 隔離逐項記錄。
+- [ ] **Windows 中文 IME：** TASK-238／239 後，記錄已測 Windows 繁體中文輸入法，驗切換、長組字、commit 只一次、candidate position、快速 focus／Tab 變更、DPI／多螢幕；mock PASS 唔代表真 IME PASS。
+- [ ] **Linux 保持兼容：** Windows 共用改動後，重跑原生 Sway／Fcitx5、EGL/GLES、Clipboard／Primary、Tabs／selection、鍵鼠、已支援 Kitty、安裝及資源回歸；唔以 Windows 結果代替 Linux 原有 gates。
+- [ ] **雙平台交付及穩定性：** TASK-243／244 後，各 native CI 同乾淨環境 artifact 啟動有證據；固定 workload／soak 分開報告效能同資源趨勢。未執行場景仍標 NOT RUN，唔宣稱 full compatibility。
 
 ## Integration / Acceptance Matrix（唔當作 Unit TASK）
 

@@ -1,3 +1,6 @@
+// shortcut: Windows has no runtime callers yet; remove this exemption in TASK-233.
+#![cfg_attr(target_os = "windows", allow(dead_code))]
+
 pub mod clipboard;
 pub mod clock;
 pub mod config;

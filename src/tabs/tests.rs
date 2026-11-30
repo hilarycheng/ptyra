@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn platform_boundaries_preserve_shared_core() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let mut tabs = TabRegistry::<FakePty>::default();
+    for id in [TabId(1), TabId(2)] {
+        tabs.insert(id, 2, 8).unwrap();
+        tabs.attach_pty(FakePty(id)).unwrap();
+    }
+    let hidden = tabs.get_mut(TabId(2)).unwrap().terminal_mut();
+    hidden.feed(TabId(2), "中".as_bytes()).unwrap();
+    assert!(hidden.feed(TabId(1), b"wrong target").is_err());
+    assert_eq!(hidden.grid().unwrap().cursor.point.column.0, 2);
+    assert_eq!(
+        tabs.get(TabId(1))
+            .unwrap()
+            .terminal()
+            .grid()
+            .unwrap()
+            .cursor
+            .point
+            .column
+            .0,
+        0
+    );
+    let status = std::process::ExitStatus::from_raw(0);
+    let effect = crate::reduce(&crate::AppEvent::PtyExited {
+        tab: TabId(2),
+        status,
+    });
+    assert!(tabs.apply_effect(&effect));
+    assert_eq!(tabs.get(TabId(2)).unwrap().exit_status(), Some(status));
+    assert!(tabs.get(TabId(1)).unwrap().exit_status().is_none());
+    assert_eq!(tabs.active(), Some(TabId(1)));
+    assert!(!tabs.apply_effect(&effect));
+    tabs.close(TabId(2)).unwrap();
+    assert!(!tabs.apply_effect(&effect));
+    assert_eq!(tabs.get(TabId(1)).unwrap().pty().unwrap().tab(), TabId(1));
+}
+
+#[test]
 fn tab_budget_rejects_overallocation() {
     let mut tabs = TabRegistry::<FakePty>::default();
     let per_tab = (2 * 2 + 5_000 + 1_000) * 300;

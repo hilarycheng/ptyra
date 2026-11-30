@@ -1,17 +1,19 @@
 # Ptyra — Project Scope
 
-> **Draft v0.2 · 2026-10-27 · 未 APPROVE**  
-> 本文件只定義軟件 Scope。未開始 Code、Build、Install 或修改任何 System Settings。  
-> 目標平台：Ubuntu 24.04、Sway 1.10.1、Fcitx5、AMD GPU + Mesa。
+> **平台邊界更新 · TASK-225 · 2026-11-30**
+>
+> 本文件定義產品邊界；實作授權及完成狀態以使用者批准同 `TASKS.md` 為準，唔代表全部功能已交付。
+>
+> Linux 驗收平台：Ubuntu 24.04、Sway 1.10.1、Fcitx5、AMD GPU + Mesa。Windows 首個驗收基線暫定 Windows 11 x64，原生 runtime 尚待交付。
 
 ## 1. Product Definition
 
-**Ptyra** 係一個以 Rust 撰寫嘅原生 Wayland Terminal Emulator。
+**Ptyra** 係一個以 Rust 撰寫、目標同時支援原生 Linux／Wayland 同 Windows 嘅 Terminal Emulator。共用 Terminal core、Tabs、安全策略同 OpenGL 繪圖；目前 GUI runtime 只提供 Linux，Windows library 編譯／測試唔代表 Windows app 已可用。
 
 Ptyra 要解決四個實際問題：
 
 1. **可靠 Copy & Paste**：Firefox、Terminal、Editor 之間複製繁體中文、多行文字唔出錯。
-2. **Fcitx5 中文輸入**：正確切換、Preedit、Candidate Position、Commit，唔重複輸入。
+2. **原生中文輸入**：Linux Fcitx5 同 Windows IME 分別處理切換、Preedit、Candidate Position、Commit，唔重複輸入。
 3. **真正 Native GUI Tabs**：一個 Window，有 Tab Bar；每個 Tab 有自己嘅 PTY、Shell 同 Scrollback。
 4. **低資源、長時間穩定**：Idle 唔忙等；唔依賴 GTK、Qt 或 XWayland GUI runtime。
 
@@ -30,13 +32,13 @@ Ptyra 要解決四個實際問題：
 - 每個 TASK 只實作一個可測試行為，列出明確 Dependencies。
 - 每個 TASK 可獨立透過 fake adapter / pure logic 做 Unit Test。
 - Unit Test **唔代替** 真 Sway、Fcitx5、Wayland Clipboard Integration Tests。
-- 本 Draft 係未批准規格。Coding Agent 未獲使用者 `APPROVE`，唔可以開始實作。
+- Coding Agent 未獲使用者對指定 TASK 嘅 `APPROVE`，唔可以開始實作；批准規劃唔等於批准全部平台工作。
 
 ## 3. Scope Boundary
 
 ### Included: Foundation + Daily Terminal
 
-- Rust application，Native Wayland connection、xdg-toplevel、seat、keyboard、mouse、frame callbacks。
+- Rust application；Linux 使用 Native Wayland connection、xdg-toplevel、seat、keyboard、mouse、frame callbacks；Windows 原生 adapters 依下方 TASK 邊界交付。
 - PTY、default Shell、terminal parser/core adapter、UTF-8、ANSI/VT、colors、alternate screen。
 - Unicode cell width、繁體中文字型 fallback、cursor、selection overlay、bounded scrollback。
 - GUI Tab Bar，新增、關閉、切換 Tabs；每 Tab PTY / Grid / Scrollback / Selection 獨立。
@@ -46,7 +48,16 @@ Ptyra 要解決四個實際問題：
 - Fcitx5 Native Wayland text-input-v3：enter/leave、Preedit、Commit、cursor rectangle、focus/tab ownership。
 - TOML config：fonts、shortcuts、scrollback、resource caps、basic colors。
 - Runtime：bounded memory、idle redraw suppression、telemetry-free process、diagnostics。
-- User-local 安裝及可回滾 `/usr/local` 安裝路徑，不覆寫系統程式。
+- Linux user-local 安裝及可回滾 `/usr/local` 安裝路徑，不覆寫系統程式。
+
+### Included: Windows Native Support（TASK-225–244）
+
+- TASK-225 只隔離平台編譯邊界、驗證共用 library 同同步規格；保留 Linux runtime，Windows 未實作入口明確失敗。唔藉此交付空殼 Windows GUI。
+- Windows Only：原生視窗／事件／DPI、OpenGL context、ConPTY、鍵鼠、Unicode Clipboard、中文 IME／候選位置、系統字型及設定路徑、明確操作嘅 URL opener、portable artifact。
+- 共用現有 Terminal／Tabs／selection／Paste policy／IME target ownership／OpenGL draw code／config schema／資源上限。只抽離實際共用部分，唔建立兩套 core 或通用插件框架。
+- Windows 不依賴 WSL、Wayland 或 Fontconfig；Linux 保留 Sway/Fcitx5、Unix PTY、Fontconfig、Wayland Clipboard／Primary 同原有安裝路徑。
+- Windows 初版 portable package 唔修改 PATH／registry／全域設定，唔新增 MSI 或自動更新；每個平台嘅 native dependency 如實列明。
+- Windows 無 Primary Selection 能力時停用該路徑，唔偷換成普通 Clipboard。已完成 Linux TASK 唔自動代表 Windows 完成；雙平台各自驗收。
 
 ### Included: Later TASK Groups
 
@@ -89,7 +100,9 @@ Sway / Wayland compositor
           Active Tab PTY / Shell
 ```
 
-平台 I/O 與 pure reducer 分開。平台 API 必須有 fake adapters。呢個設計令每項行為可以獨立 Unit Test。
+上圖係 Linux 路徑。Windows 原生視窗／輸入／Clipboard／IME adapters 接入相同 pure logic，Shell 連接使用 ConPTY；Windows context 接入共用 OpenGL renderer。平台 I/O 與 pure reducer 分開，沿用 TabPty 同既有 API；平台 API 必須有 fake adapters。
+
+Cargo native dependencies、module exports、entry points、examples 同 native fixtures 依平台隔離；共用程式唔做 Unix FD／Windows handle I/O。Windows native runtime 接線屬 TASK-233，唔係 TASK-225 嘅完成條件。
 
 ### Candidate Libraries（待驗證）
 
@@ -99,13 +112,15 @@ Sway / Wayland compositor
 | Wayland IME | `wayland-protocols` `text_input::zv3` | 必須測試 Sway/Fcitx5 event ordering |
 | Event loop | `calloop` 或功能相同方案 | Event-driven，無固定忙等 |
 | Terminal Core | `alacritty_terminal` | 不承諾現成 Kitty Graphics support |
-| Fonts | Fontconfig + 候選 glyph rasterizer | 需要 CJK fallback、monospace metrics |
+| Fonts | Linux Fontconfig；Windows 系統字型來源待 TASK-228 | 共用可用 rasterizer／cache，維持 CJK fallback、monospace metrics |
 | Renderer | Linux Wayland / EGL / OpenGL ES 3.0 | 共用 grid/glyph 繪圖支援 desktop GL 3.3；未提供 Windows runtime |
 | Config | TOML | 不依賴 GUI framework |
 
-Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾零 C dependencies。
+Ptyra 主要用 Rust，但可依賴合理嘅 Linux／Windows native libraries。唔承諾零 C dependencies。
 
 ## 5. Clipboard Contract — Core Function
+
+本節文字完整性、Tab routing、多行確認、限額同 OSC 52 policy 兩平台共用。Wayland MIME／serial／FD 條款只適用 Linux；Windows 由 TASK-236／237 處理 Unicode Clipboard、UTF-16、鎖定及 memory ownership，唔套用 Wayland serial。無法無損表示嘅內容明確報錯，唔偷偷改文字。
 
 ### 5.1 Copy
 
@@ -155,6 +170,8 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾�
 
 **Release Gate:** 真 Sway + Fcitx5 必須通過中文切換、Preedit、Commit、候選字定位、focus/tab switching。只有 mock Unit Test 不足以宣稱成功。
 
+Windows IME 由 TASK-238／239 獨立處理原生組字／提交／候選位置；共用 preedit 唔入 PTY、commit 一次及 focus epoch／TabId 隔離要求。Windows 唔沿用 Wayland done transaction；必須用已記錄版本嘅 Windows 繁體中文輸入法另作真機驗收。
+
 ## 7. Tabs Contract
 
 - GUI 顯示可點擊 Tab Bar；唔用 Sway tabbed layout、tmux 或 Zellij 代替。
@@ -170,6 +187,7 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾�
 - 可共享 glyph cache；Scrollback、Clipboard、Graphics 都要有上限。
 - 字型測試包括繁體中文、double-width、combining marks、cursor alignment。
 - Linux runtime 唯一繪圖路徑係 OpenGL；CPU raster 留作比較基準。EGL 不可用時明確報錯，唔靜默切換 renderer。
+- Windows 由 TASK-227 建立 desktop OpenGL 3.3 context，共用 draw code；無 context／driver 支援時明確報錯。Windows working set／private bytes 同 Linux PSS／RSS 分開量度，唔直接當成同一指標。
 
 ### Provisional Targets（未實測）
 
@@ -215,6 +233,7 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾�
 ### Integration / Acceptance
 
 - Ubuntu 24.04 + Sway 1.10.1 + Fcitx5 real sessions。
+- Windows 原生 GUI／ConPTY／GPU／Clipboard／繁體中文 IME 各自驗收，唔以 WSL、library-only build 或 Linux PASS 代替。
 - Firefox / Kitty ↔ Ptyra Copy & Paste，含繁體中文及多行內容。
 - 中文 IME 切換、Candidate placement、Fast key events、Tab switching。
 - 多 Tabs + `vim`/`htop`/`tmux`/`Codex` 實際使用。
@@ -240,6 +259,7 @@ Kitty 未完成唔應令基本 Terminal 使用受阻。不可喺未完成 Kitty 
 ## 12. Architecture Decisions Still Open
 
 - Renderer：已按 TASK-224 選用 EGL/GLES；仍需真桌面長時間測試同資源量度。
+- Windows adapters：native window／OpenGL context／IME／字型來源實作依 TASK-226–244；未驗證嘅 OS、架構、GPU 同輸入法唔宣稱兼容。
 - Font backend：Rust rasterizer / Fontconfig-compatible 方案；由 CJK correctness、RAM 決定。
 - `alacritty_terminal` 版本、公共 API 同 Kitty 擴展點，需 PoC 驗證。
 - Clipboard text size default limit 同多行 Paste confirmation UX，需實測後確定。
@@ -259,4 +279,4 @@ Kitty 未完成唔應令基本 Terminal 使用受阻。不可喺未完成 Kitty 
 
 ---
 
-**Current status:** Planning Draft only。等明確 `APPROVE` 後，先執行指定 Coding TASK。
+**Current status:** Linux runtime 同共用 core 已有實作；Windows 原生 runtime 尚未交付。完成範圍同未驗收項目見 `TASKS.md`／`VERIFICATION.md`，每次只實作已明確 `APPROVE` 嘅指定 TASK。
