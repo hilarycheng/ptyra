@@ -3,12 +3,16 @@ use std::{
     fs,
     sync::atomic::{AtomicUsize, Ordering as AtomicOrdering},
 };
+use std::{
+    io::{Read, Write},
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Security::SECURITY_ATTRIBUTES,
     System::{
         Console::{GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE},
-        Pipes::PeekNamedPipe,
+        Pipes::{CreatePipe, PeekNamedPipe},
         Threading::{GetExitCodeProcess, WaitForSingleObject},
     },
 };
@@ -33,6 +37,201 @@ impl Fixture {
         fs::create_dir(&root).unwrap();
         Self(root)
     }
+}
+
+#[test]
+fn windows_conpty_overlapped_headless() {
+    let (read, write) = pipe::pair(true).unwrap();
+    let mut reader = Reader::new(pipe::Operation::new(read).unwrap());
+    let mut producer = fs::File::from(write);
+    reader.prime().unwrap();
+    // SAFETY: live manual-reset completion event; bounded waits only in the test.
+    assert_eq!(
+        unsafe { WaitForSingleObject(reader.pipe.event().as_raw_handle(), 0) },
+        WAIT_TIMEOUT
+    );
+    let message = "繁體 UTF-8".as_bytes();
+    producer.write_all(message).unwrap();
+    assert_eq!(
+        unsafe { WaitForSingleObject(reader.pipe.event().as_raw_handle(), 2000) },
+        WAIT_OBJECT_0
+    );
+    let mut result = vec![];
+    let mut part = [0; 2];
+    while result.len() < message.len() {
+        let n = reader.read(&mut part).unwrap();
+        result.extend_from_slice(&part[..n]);
+    }
+    assert_eq!(result, message);
+    assert_eq!(
+        reader.read(&mut part).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    drop(producer);
+    assert_eq!(
+        unsafe { WaitForSingleObject(reader.pipe.event().as_raw_handle(), 2000) },
+        WAIT_OBJECT_0
+    );
+    assert_eq!(reader.read(&mut part).unwrap(), 0);
+
+    let (consumer, write) = pipe::pair(false).unwrap();
+    let mut consumer = fs::File::from(consumer);
+    let mut writer = Writer::new(pipe::Operation::new(write).unwrap());
+    let mut queue = WriteQueue::default();
+    let payload: Vec<_> = (0..MAX_PTY_PENDING_BYTES)
+        .map(|n| (n % 251) as u8)
+        .collect();
+    queue.enqueue(TabId(230), true, &payload).unwrap();
+    let mut received = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while queue.pending() != 0 || received.len() != payload.len() {
+        assert!(Instant::now() < deadline);
+        queue.flush(TabId(230), Some(&mut writer)).unwrap();
+        let mut available = 0;
+        // SAFETY: one test reader; only read bytes already reported available, so
+        // the synchronous ConPTY-side fixture never blocks this test thread.
+        assert_ne!(
+            unsafe {
+                PeekNamedPipe(
+                    consumer.as_raw_handle(),
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    &mut available,
+                    null_mut(),
+                )
+            },
+            0
+        );
+        if available != 0 {
+            let mut buffer = [0; 1024];
+            let length = buffer.len().min(available as usize);
+            let n = consumer.read(&mut buffer[..length]).unwrap();
+            assert_ne!(n, 0);
+            received.extend_from_slice(&buffer[..n]);
+        } else if writer.pending() {
+            assert_eq!(
+                unsafe { WaitForSingleObject(writer.pipe.event().as_raw_handle(), 2000) },
+                WAIT_OBJECT_0
+            );
+        }
+    }
+    assert_eq!(received, payload);
+    queue
+        .enqueue(TabId(230), true, &vec![b'x'; MAX_PTY_PENDING_BYTES])
+        .unwrap();
+    let started = Instant::now();
+    for _ in 0..8 {
+        if queue.flush(TabId(230), Some(&mut writer)).unwrap().status == PtyWriteStatus::WouldBlock
+        {
+            break;
+        }
+    }
+    assert!(writer.pending());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    writer.cancel().unwrap();
+    assert_eq!(
+        unsafe { WaitForSingleObject(writer.pipe.event().as_raw_handle(), 2000) },
+        WAIT_OBJECT_0
+    );
+    assert!(queue.flush(TabId(230), Some(&mut writer)).is_err());
+    drop(writer); // cancellation is acknowledged before freeing either buffer
+    assert!(started.elapsed() < Duration::from_secs(4));
+    drop(consumer);
+}
+
+#[test]
+fn windows_conpty_roundtrip_headless() {
+    use crate::tabs::TabRegistry;
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    let (cmd, _) = default_shell().unwrap();
+    let powershell = cmd
+        .parent()
+        .unwrap()
+        .join("WindowsPowerShell/v1.0/powershell.exe");
+    let script = root.join("transport.ps1");
+    fs::write(&script, b"[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $line=[Console]::ReadLine(); [Console]::Write('PTYRA230='+$line); exit 0\r\n").unwrap();
+    let env: Vec<_> = std::env::vars_os().collect();
+    let child = spawn(
+        230,
+        &powershell,
+        &[
+            "-NoLogo".into(),
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-File".into(),
+            script.into_os_string(),
+        ],
+        root,
+        &env,
+    );
+    let mut tabs = TabRegistry::with_scrollback(0).unwrap();
+    tabs.insert(TabId(1), 24, 80).unwrap();
+    tabs.insert(TabId(230), 24, 80).unwrap();
+    tabs.attach_pty(child).ok().unwrap();
+    tabs.get_mut(TabId(230))
+        .unwrap()
+        .pty_mut()
+        .unwrap()
+        .enqueue_write("繁體中文\r".as_bytes())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut received = Vec::new();
+    let mut buffer = [0; 3];
+    while !received
+        .windows("PTYRA230=繁體中文".len())
+        .any(|part| part == "PTYRA230=繁體中文".as_bytes())
+    {
+        assert!(Instant::now() < deadline, "ConPTY roundtrip timeout");
+        assert!(received.len() < 64 * 1024);
+        let child = tabs.get_mut(TabId(230)).unwrap().pty_mut().unwrap();
+        child.flush_write().unwrap();
+        let events: Vec<_> = [child.read_event(), child.write_event()]
+            .into_iter()
+            .flatten()
+            .map(|event| event.as_raw_handle())
+            .collect();
+        assert!(!events.is_empty());
+        // SAFETY: session stays borrowed/live throughout the finite test wait.
+        let status = unsafe {
+            windows_sys::Win32::System::Threading::WaitForMultipleObjects(
+                events.len() as u32,
+                events.as_ptr(),
+                0,
+                2000,
+            )
+        };
+        assert_ne!(status, windows_sys::Win32::Foundation::WAIT_FAILED);
+        tabs.drain_ready_observed(&[TabId(230)], &mut buffer, |id, result, bytes| {
+            assert_eq!(id, TabId(230));
+            result.unwrap();
+            received.extend_from_slice(bytes);
+        })
+        .unwrap();
+        tabs.activate(TabId(1));
+    }
+    assert_eq!(tabs.active(), Some(TabId(1)));
+    assert!(
+        tabs.get(TabId(1))
+            .unwrap()
+            .terminal()
+            .snapshot()
+            .unwrap()
+            .content
+            .display_iter
+            .all(|cell| cell.c == ' ')
+    );
+    let child = tabs.get_mut(TabId(230)).unwrap().pty_mut().unwrap();
+    assert_eq!(child.pending_write_bytes(), 0);
+    wait(child, 0);
+    child.cancel_io().unwrap();
+    assert!(child.read_event().is_none());
+    assert!(child.write_event().is_none());
+    assert_eq!(
+        child.enqueue_write(b"x").unwrap_err().reason,
+        PtyWriteFailure::Closed
+    );
 }
 impl Drop for Fixture {
     fn drop(&mut self) {

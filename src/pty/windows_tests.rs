@@ -64,7 +64,8 @@ impl Backend for Fake {
     type Console = Handle;
     type Attributes = Handle;
     type Child = Handle;
-    fn pipe(&mut self) -> std::io::Result<(Handle, Handle)> {
+    fn pipe(&mut self, read_async: bool) -> std::io::Result<(Handle, Handle)> {
+        assert_eq!(read_async, self.step == 2);
         let read = self.handle("read")?;
         Ok((read, self.handle("write")?))
     }

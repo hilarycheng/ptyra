@@ -1,5 +1,39 @@
 # Runtime task verification
 
+## TASK-230：Windows ConPTY 有界雙向資料流（2026-11-30）
+
+```text
+TASK: TASK-230
+Status: DONE
+Dependencies: satisfied (TASK-229, TASK-022, TASK-023, TASK-026, TASK-178)
+Changed files: Cargo.toml, src/policy_tests.rs, src/pty.rs, src/tabs.rs,
+  src/pty/{read,write,windows,windows_io,windows_io_tests,windows_pipe,
+  windows_native,windows_native_tests,windows_tests}.rs,
+  DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_conpty_io_handles_partial_progress_and_backpressure -- --test-threads=1
+Result: PASS — Windows／Linux（最後以 windows_conpty filter 一併重跑）
+Workspace tests: PASS — Windows 232 unit、1 integration、2 doc；Linux 354 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows overlapped pipes／PowerShell Unicode roundtrip headless PASS
+Security / Privacy impact: 有界 buffers／queue、原 Tab routing、完成後回收 FFI 資源；無 worker、payload log 或全域設定修改
+Known limitations: Drop 依賴 kernel 取消 acknowledgement；resize／完整退出／GUI runtime 仍屬 TASK-231–233
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `28ece93`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行；Windows process affinity 單 CPU、Linux `taskset` CPU `0`，全部 Cargo 使用 `CARGO_BUILD_JOBS=1`／`-j 1` 同 `RUST_TEST_THREADS=1`／`--test-threads=1`。
+
+ConPTY 端用同步 byte pipes，host 端用 overlapped read／write。每 session 各一個 16 KiB operation buffer／completion event，無新增 worker；input 沿用 64 KiB `WriteQueue`，完成後先推進 queue，pending 時只准追加，唔重送。超量 enqueue 整筆拒絕；正常 I/O 永不等待 child，等待交畀現有 Windows event handles。`ReadState` 移至共用檔案，保留每次 16 KiB／四次 EINTR budget 同 Linux EIO→EOF；Windows broken pipe 轉 EOF。既有 `tabs::output` 解除 Linux-only 限制，`PtySession` 直接接入相同 parser／TabId routing／terminal reply queue，每輪最多四個 sessions。唔提前接通 TASK-233 GUI runtime。
+
+Deterministic fake pipe 驗 pending／partial completion、UTF-8 跨 chunk、零進度／broken pipe／錯誤／取消、invalid byte count、64 KiB backpressure、16 KiB submit cap、pending 期間追加輸入同不重送。六個 Tab 每次一 byte 餵入中文，四 sessions budget 中間仍可處理切 Tab；所有 output 留喺原 Tab。既有 shared write／parser／reply tests 亦開始喺 Windows 執行。Test-first log `target/task230-red.log` 記錄尚未提供 transport 時編譯失敗。
+
+原生 `windows_conpty_overlapped_headless` 驗 manual-reset event、分段 UTF-8、真正 broken-pipe EOF、64 KiB pattern 次序、無 reader 時 pending backpressure、取消 completion 同 Drop。`windows_conpty_roundtrip_headless` 經真正 PowerShell／ConPTY 輸入繁中，三-byte output chunks 接共用 parser；確認結果只到原 hidden Tab，active Tab 維持空白，child exit 0、取消後拒絕新 input。既有 cmd／PowerShell spawn、handle inheritance 同多 session cleanup regression 同時執行；無可見視窗。
+
+初次 sandbox 原生測試因 named pipe `AccessDenied` 失敗；sandbox 外通過，無放寬 pipe 權限或 skip。開發中修正 fixture 對空白 grid／重複 activate 嘅錯誤假設；Linux Clippy 發現 Windows-only `Io` stage 未使用，補平台邊界後重跑。FFI buffer 同 OVERLAPPED 以固定 heap／`UnsafeCell` 保存，pending 期間不讀取或重用；安全理由、資源上限及 API 依據見 `DEPENDENCIES.md` TASK-230。
+
+取消只停止後續 I/O，唔撤回已交付 bytes；Drop 會等 kernel 取消 acknowledgement 才釋放記憶體，壞 driver 仍可能拖延清理，唔聲稱硬 deadline。完整 process exit／drain、resize、GUI runtime 分別保留 TASK-232／231／233。Windows 可見 window、Linux EGL／owned SSH／fish 維持既有 ignored 狀態；本次冇另跑 Sway／Fcitx5、實體桌面、舊 Windows 或長時間 soak，headless 唔代替呢啲驗收。
+
+Logs：`target/task230-windows-{native,workspace,clippy}.log`、`target/task230-linux-{target,workspace,clippy}.log`。Cargo tests／Clippy 用 `--locked --offline`；兩平台 Format 用 `cargo fmt --all -- --check`，Clippy 用 `--workspace --all-targets --all-features -- -D warnings`。
+
 ## TASK-229：Windows ConPTY 獨立 Shell 啟動（2026-11-30）
 
 使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `adfefbb`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行；Windows process affinity 單 CPU，Linux `taskset` CPU `0`；全部 Cargo 使用 `CARGO_BUILD_JOBS=1`／`-j 1` 同 `RUST_TEST_THREADS=1`／`--test-threads=1`。

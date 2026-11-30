@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（208 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（209 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -998,10 +998,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Fake process／handle adapter 驗 TabId、argv、environment、cwd、啟動各步失敗；真 PowerShell 同 cmd 啟動另驗，WSL 唔係必要 runtime。
   - **Execution 2026-11-30:** 已批准實作及標記；共用 fake spawn／失敗回收測試喺 Windows／Linux 通過。Windows 原生 headless 驗 cmd、PowerShell、Unicode executable／cwd／argv／environment、獨立 ConPTY／child、handle 不外洩同直接 child 清理；兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。資料流同 runtime 接線保留後續 TASK；完整結果見 `VERIFICATION.md` TASK-229。使用者已批准 git commit／push。
 
-- [ ] **TASK-230 — Windows Only：ConPTY 有界雙向資料流**
+- [x] **TASK-230 — Windows Only：ConPTY 有界雙向資料流**
   - **Dependencies:** `TASK-229`, `TASK-022`, `TASK-023`, `TASK-026`, `TASK-178` | **Unit Test:** `windows_conpty_io_handles_partial_progress_and_backpressure`
   - **Done:** ConPTY bytes 接入現有 terminal parser 同 input queue；處理 partial read／write、UTF-8 跨 chunk、EOF、broken pipe、取消同 queue backpressure。阻塞 pipe I/O 唔卡住 GUI；若需要 worker，先記錄必要性、數量上限、wake 同 shutdown 設計。唔為每個 Tab 加無界 threads／queues；每輪處理有 budget，唔記錄 payload。
   - **Verification:** Fake pipe 注入分段、零進度、錯誤、取消同超量 stream；驗 bytes 次序、GUI 可繼續處理事件同原 Tab 路由。
+  - **Execution 2026-11-30:** 已批准實作及標記；overlapped pipes 接共用 parser／input queue，無新增 worker。兩平台 fake partial／backpressure／UTF-8／Tab routing 通過；Windows 原生 headless 驗 completion events、64 KiB 次序、取消及 PowerShell 繁中 roundtrip。兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。完整退出及 GUI runtime 仍屬後續 TASK；完整結果見 `VERIFICATION.md` TASK-230。使用者已批准 git commit／push。
 
 - [ ] **TASK-231 — Windows Only：同步 ConPTY 尺寸**
   - **Dependencies:** `TASK-229`, `TASK-024`, `TASK-136` | **Unit Test:** `windows_conpty_resize_tracks_tab_grid`

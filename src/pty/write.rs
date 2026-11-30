@@ -292,4 +292,5 @@ impl WriteQueue {
 }
 
 #[cfg(test)]
+#[path = "write/tests.rs"]
 mod tests;

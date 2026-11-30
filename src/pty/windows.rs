@@ -1,7 +1,26 @@
-//! Windows ConPTY creation; byte transport and runtime wiring are separate tasks.
+//! Windows ConPTY ownership and bounded asynchronous byte transport.
+#[cfg(target_os = "windows")]
+#[path = "read.rs"]
+mod read;
+#[cfg(target_os = "windows")]
+#[path = "write.rs"]
+mod write;
+#[cfg(target_os = "linux")]
+use super::{read, write};
+#[cfg(target_os = "windows")]
+pub use read::{
+    MAX_PTY_READ_ATTEMPTS, MAX_PTY_READ_BYTES, PtyReadError, PtyReadResult, PtyReadStatus,
+};
+#[cfg(target_os = "windows")]
+pub use write::{
+    MAX_PTY_PENDING_BYTES, MAX_PTY_WRITE_ATTEMPTS, MAX_PTY_WRITE_BYTES, PtyEnqueueResult,
+    PtyWriteError, PtyWriteFailure, PtyWriteResult, PtyWriteStatus,
+};
 #[cfg(target_os = "windows")]
 #[path = "windows_native.rs"]
 mod native;
+#[path = "windows_io.rs"]
+mod transport;
 #[cfg(target_os = "windows")]
 pub use native::{PtySession, PtySpawnRequest, default_shell};
 
@@ -27,6 +46,8 @@ pub enum SpawnStage {
     Console,
     Attributes,
     Spawn,
+    #[cfg(target_os = "windows")]
+    Io,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PtySpawnError {
@@ -203,7 +224,7 @@ trait Backend {
     type Console;
     type Attributes;
     type Child;
-    fn pipe(&mut self) -> io::Result<(Self::Handle, Self::Handle)>;
+    fn pipe(&mut self, read_async: bool) -> io::Result<(Self::Handle, Self::Handle)>;
     fn console(
         &mut self,
         size: PtySize,
@@ -238,12 +259,12 @@ fn spawn_with_backend<B: Backend>(
         tab: plan.tab,
     };
     let (read, write) = backend
-        .pipe()
+        .pipe(false)
         .map_err(|e| failure(plan.tab, SpawnStage::Pipe, e))?;
     owned.console_input = Some(read);
     owned.input = Some(write);
     let (read, write) = backend
-        .pipe()
+        .pipe(true)
         .map_err(|e| failure(plan.tab, SpawnStage::Pipe, e))?;
     owned.output = Some(read);
     owned.console_output = Some(write);

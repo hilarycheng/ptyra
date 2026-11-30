@@ -1,7 +1,6 @@
 //! Ordered, bounded ownership of independent Tab state. No platform I/O in registry operations.
 pub mod bar;
 mod failure;
-#[cfg(target_os = "linux")]
 pub mod output;
 pub use failure::SessionFailure;
 mod render;

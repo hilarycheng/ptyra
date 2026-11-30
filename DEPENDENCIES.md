@@ -1,5 +1,13 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows ConPTY transport — TASK-230（2026-11-30）
+
+- 既有 `windows-sys =0.61.2` 只增加 `Win32_System_IO`，用於 overlapped completion／取消；無新 crate、版本或 lockfile 變更。沿用 Microsoft windows-rs、MIT OR Apache-2.0 同 TASK-228 當日完整 RustSec snapshot 查核；本次冇重跑完整漏洞審計。
+- `windows_pipe.rs` 使用本機 byte-mode named pipes：ConPTY 端保持同步，host 端用 overlapped I/O，符合 [CreatePseudoConsole](https://learn.microsoft.com/en-us/windows/console/createpseudoconsole) 嘅同步 handle 要求。首個 instance、單一連線、拒絕 remote clients、核對 client PID，client 用 anonymous security QoS；handles 不繼承，失敗關閉。Pipe 名含本程序 PID／遞增 ID，唔接受外部名稱或 payload；本機搶佔只會令連線失敗，唔會接受其他程序輸入。
+- 每 session 最多一個 pending read／write、各 16 KiB 固定 buffer 同一個 completion event；沿用 64 KiB input queue。每次 read／flush 最多 16 KiB、四次 interrupted attempts；共用 output router 每輪最多四個 sessions。Kernel pipe buffers 請求 16 KiB，實際系統配額由 Windows 管理；以上唔係 process RSS／GPU benchmark。無新增 worker thread 或 event-loop thread。
+- FFI 留喺 Windows adapter。Kernel 使用嘅 buffer／OVERLAPPED 放入固定 heap allocation 同 `UnsafeCell`，pending 期間不讀取或重用；完成後先交畀 parser 或推進 queue。Manual-reset event 提供 wake；write 只喺 pending 時加入 wait set。`cancel_io` 永久停止兩個方向，唔重送可能已交付嘅 bytes；取消不代表撤回已交付 input。
+- [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex) 不等待完成；Drop 取消後用 [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult) 等待 kernel acknowledgement，先釋放記憶體同 handles，避免 use-after-free。正常 read／write／cancel 不等待 child；Drop 仍受 Windows driver 取消完成影響，唔聲稱硬 deadline。完整 process exit／drain 屬 TASK-232。無 payload logging、背景網絡或全域設定改動。
+
 ## Windows ConPTY spawn — TASK-229（2026-11-30）
 
 - 只為既有 `windows-sys =0.61.2` 增加 Console／Pipes／Globalization features；無新 crate 或 lockfile version。沿用 Microsoft 維護嘅 [windows-rs](https://github.com/microsoft/windows-rs)、MIT OR Apache-2.0 授權，同 TASK-228 當日完整 RustSec snapshot `05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc` 嘅 windows-sys／windows-link 查核結果；唔代表完整系統漏洞審計。

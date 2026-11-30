@@ -1,9 +1,16 @@
 use super::*;
+use super::{
+    read::ReadState,
+    transport::{Reader, Writer},
+    write::WriteQueue,
+};
+#[path = "windows_pipe.rs"]
+mod pipe;
 use std::{
     ffi::{OsStr, OsString, c_void},
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
     ptr::{null, null_mut},
@@ -14,7 +21,6 @@ use windows_sys::Win32::{
     System::{
         Console::{COORD, HPCON},
         LibraryLoader::{GetModuleHandleW, GetProcAddress},
-        Pipes::CreatePipe,
         SystemInformation::GetSystemDirectoryW,
         Threading::{
             CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
@@ -58,6 +64,10 @@ pub fn default_shell() -> io::Result<(PathBuf, Vec<OsString>)> {
 }
 
 pub struct PtySession {
+    reader: Reader<pipe::Operation>,
+    writer: Writer<pipe::Operation>,
+    write_queue: WriteQueue,
+    read_state: ReadState,
     owned: Spawned<Native>,
     size: PtySize,
 }
@@ -128,8 +138,19 @@ impl PtySession {
         )?;
         let mut backend =
             Native::load().map_err(|e| failure(request.tab, SpawnStage::Console, e))?;
+        let mut owned = spawn_with_backend(plan, &mut backend)?;
+        let io_error = |error| failure(request.tab, SpawnStage::Io, error);
+        let mut reader =
+            Reader::new(pipe::Operation::new(owned.output.take().unwrap()).map_err(io_error)?);
+        let writer =
+            Writer::new(pipe::Operation::new(owned.input.take().unwrap()).map_err(io_error)?);
+        reader.prime().map_err(io_error)?;
         Ok(Self {
-            owned: spawn_with_backend(plan, &mut backend)?,
+            reader,
+            writer,
+            write_queue: WriteQueue::default(),
+            read_state: ReadState::default(),
+            owned,
             size: request.size,
         })
     }
@@ -141,6 +162,40 @@ impl PtySession {
     }
     pub fn current_size(&self) -> PtySize {
         self.size
+    }
+    /// Register this manual-reset completion event while Some; drain through read_chunk.
+    /// Buffered bytes keep it ready. EOF/errors remove the stream from the wait set.
+    pub fn read_event(&self) -> Option<BorrowedHandle<'_>> {
+        self.reader.open().then(|| self.reader.pipe.event())
+    }
+    /// Only wait while an asynchronous write is pending; enqueue/initial flush is explicit.
+    pub fn write_event(&self) -> Option<BorrowedHandle<'_>> {
+        self.writer.pending().then(|| self.writer.pipe.event())
+    }
+    pub fn read_chunk(&mut self, buffer: &mut [u8]) -> Result<PtyReadResult, PtyReadError> {
+        self.read_state
+            .read(self.owned.tab, Some(&mut self.reader), buffer)
+    }
+    pub fn enqueue_write(&mut self, bytes: &[u8]) -> Result<PtyEnqueueResult, PtyWriteError> {
+        self.write_queue
+            .enqueue(self.owned.tab, self.writer.open(), bytes)
+    }
+    pub fn flush_write(&mut self) -> Result<PtyWriteResult, PtyWriteError> {
+        self.write_queue.flush(
+            self.owned.tab,
+            self.writer.open().then_some(&mut self.writer),
+        )
+    }
+    pub fn pending_write_bytes(&self) -> usize {
+        self.write_queue.pending()
+    }
+    /// Irreversible, nonblocking I/O cancellation; never retries potentially delivered bytes.
+    /// Pending input remains accounted until session drop; both directions stop accepting work.
+    pub fn cancel_io(&mut self) -> Result<(), AppError> {
+        let read = self.reader.cancel();
+        let write = self.writer.cancel();
+        read.and(write)
+            .map_err(|error| AppError::from_io(Component::Pty, error))
     }
 }
 impl crate::tabs::TabPty for PtySession {
@@ -225,20 +280,8 @@ impl Backend for Native {
     type Console = Console;
     type Attributes = Attributes;
     type Child = Child;
-    fn pipe(&mut self) -> io::Result<(OwnedHandle, OwnedHandle)> {
-        let mut read = null_mut();
-        let mut write = null_mut();
-        // SAFETY: writable handle slots; null security makes both ends non-inheritable.
-        // On success each handle transfers exactly once to an RAII owner.
-        unsafe {
-            if CreatePipe(&mut read, &mut write, null(), 0) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok((
-                OwnedHandle::from_raw_handle(read),
-                OwnedHandle::from_raw_handle(write),
-            ))
-        }
+    fn pipe(&mut self, read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
+        pipe::pair(read_async)
     }
     fn console(
         &mut self,
