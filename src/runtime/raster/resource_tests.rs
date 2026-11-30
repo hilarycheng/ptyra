@@ -13,7 +13,7 @@ fn runtime_resource_caps_apply_to_actual_owners() {
     let font =
         FontVec::try_from_vec(include_bytes!("../../../tests/fixtures/demo.ttf").to_vec()).unwrap();
     let mut raster = Raster::new(vec![font], &config).unwrap();
-    let fonts = raster.fonts.as_ptr();
+    let fonts = raster.font_storage();
     let mut tabs = config.tab_registry::<Fake>().unwrap();
     let mut pixels = vec![0; 128 * 64 * 4];
     for id in 1..=8 {
@@ -35,7 +35,7 @@ fn runtime_resource_caps_apply_to_actual_owners() {
             .unwrap();
         assert!(raster.cache.bytes_used() <= config.glyph_cache_bytes);
         assert!(!raster.cache.is_empty());
-        assert_eq!(raster.fonts.as_ptr(), fonts);
+        assert_eq!(raster.font_storage(), fonts);
     }
     let cached = raster.cache.bytes_used();
     tabs.close(TabId(8));
@@ -46,5 +46,5 @@ fn runtime_resource_caps_apply_to_actual_owners() {
     );
     raster.set_scale(2);
     assert_eq!(raster.cache.bytes_used(), 0);
-    assert_eq!(raster.fonts.as_ptr(), fonts);
+    assert_eq!(raster.font_storage(), fonts);
 }

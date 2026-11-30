@@ -18,6 +18,11 @@ import time
 sys.dont_write_bytecode = True
 from native_runtime import Keyboard, nodes, wait_until
 
+def cangjie_commit_count(log):
+    # wayland-client's Rust and libwayland backends format the same event differently.
+    return log.count('commit_string, (Some("日"))') + log.count('commit_string("日")')
+
+
 
 def main():
     binary = str(Path(sys.argv[1]).resolve())
@@ -131,7 +136,7 @@ def main():
                 subprocess.run(["grim", str(screenshot)], env=env, check=True)
             keyboard.tap(57)
             keyboard.sync()
-            wait_until(lambda: 'commit_string, (Some("日"))' in app_log())
+            wait_until(lambda: cangjie_commit_count(app_log()) > 0)
             toggle()
             wait_until(lambda: remote() == "1")
             keyboard.text("' > " + str(proof))
@@ -177,12 +182,12 @@ def main():
             if remote() != "2":
                 toggle()
             wait_until(lambda: remote() == "2")
-            before = app_log().count('commit_string, (Some("日"))')
+            before = cangjie_commit_count(app_log())
             keyboard.text("a")
             time.sleep(0.15)
             keyboard.tap(57)
             keyboard.sync()
-            wait_until(lambda: app_log().count('commit_string, (Some("日"))') > before)
+            wait_until(lambda: cangjie_commit_count(app_log()) > before)
             toggle()
             wait_until(lambda: remote() == "1")
             keyboard.text("' > " + str(proof))
@@ -223,10 +228,10 @@ def main():
                     english()
                     keyboard.text("echo '")
                     compose()
-                    before = app_log().count('commit_string, (Some("日"))')
+                    before = cangjie_commit_count(app_log())
                     keyboard.tap(57)
                     keyboard.sync()
-                    wait_until(lambda: app_log().count('commit_string, (Some("日"))') > before)
+                    wait_until(lambda: cangjie_commit_count(app_log()) > before)
                     finish_quote(path, "日\n")
 
                 # Create a Tab while Chinese composition is active, without toggling English.
@@ -270,6 +275,7 @@ def main():
             keyboard.tap(28)
             keyboard.sync()
             assert app.wait(timeout=5) == 0
+            assert "Ptyra renderer: OpenGL active" in app_log()
             print("PASS: real Fcitx5 Ctrl+Space, Cangjie preedit/commit, exact UTF-8 PTY bytes, focus reset and IME restart with refocus")
         except Exception:
             for name in ["sway", "fcitx", "fcitx-restarted", "fcitx-ownership", "app"]:

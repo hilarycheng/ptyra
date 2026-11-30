@@ -91,6 +91,7 @@ pub(super) fn prompt_height(size: (u32, u32), cell: (u32, u32)) -> u32 {
     prompt_geometry(size, cell).map_or(0, |(_, _, height)| height)
 }
 
+#[cfg(test)]
 pub(super) fn draw_prompt(
     raster: &mut super::raster::Raster,
     size: (u32, u32),
@@ -101,6 +102,40 @@ pub(super) fn draw_prompt(
     else {
         return Ok(false);
     };
+    let terminal = surface(rows, columns)?;
+    let offset = (size.1 - height) as usize * size.0 as usize * 4;
+    raster.draw(
+        &terminal,
+        (size.0, height),
+        pixels
+            .get_mut(offset..)
+            .ok_or("invalid paste prompt buffer")?,
+        false,
+        true,
+    )?;
+    Ok(true)
+}
+
+pub(super) fn draw_gl(
+    raster: &mut super::raster::Raster,
+    size: (u32, u32),
+    draw: &mut crate::renderer::opengl::Renderer,
+) -> super::Result<bool> {
+    let Some((rows, columns, height)) =
+        prompt_geometry(size, (raster.cell_width, raster.cell_height))
+    else {
+        return Ok(false);
+    };
+    raster.draw_gl_patch(
+        &surface(rows, columns)?,
+        (size.0, height),
+        (0, size.1 - height),
+        draw,
+    )?;
+    Ok(true)
+}
+
+fn surface(rows: u16, columns: u16) -> super::Result<Terminal> {
     let mut terminal = Terminal::with_scrollback(crate::TabId(0), rows, columns, 0)
         .map_err(|_| "paste prompt allocation failed")?;
     let mut text = String::from("\x1b[37;41m\x1b[2J\x1b[H\x1b[?25l");
@@ -113,17 +148,7 @@ pub(super) fn draw_prompt(
     terminal
         .feed(crate::TabId(0), text.as_bytes())
         .map_err(|_| "paste prompt text rejected")?;
-    let offset = (size.1 - height) as usize * size.0 as usize * 4;
-    raster.draw(
-        &terminal,
-        (size.0, height),
-        pixels
-            .get_mut(offset..)
-            .ok_or("invalid paste prompt buffer")?,
-        false,
-        true,
-    )?;
-    Ok(true)
+    Ok(terminal)
 }
 
 impl super::Runtime {

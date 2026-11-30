@@ -42,11 +42,13 @@ impl Band {
             end: self.end + offset,
         }
     }
+    #[cfg(any(test, feature = "renderer-probe"))]
     pub fn range(self) -> std::ops::Range<u32> {
         self.start..self.end
     }
 }
 
+#[derive(Clone)]
 pub(super) struct View {
     pub tab: TabId,
     pub size: (u32, u32),
@@ -56,7 +58,9 @@ pub(super) struct View {
     pub titles: Vec<(TabId, String)>,
 }
 pub(super) struct Plan {
+    #[cfg(test)]
     pub bar: bool,
+    #[cfg(test)]
     pub content: Option<Band>, // Content-local physical pixels, aligned to complete cell rows.
     pub surface: [Option<Band>; 2],
 }
@@ -119,17 +123,22 @@ impl State {
         self.view = Some(view);
         self.overlays = overlays;
         Plan {
+            #[cfg(test)]
             bar,
+            #[cfg(test)]
             content,
             surface,
         }
     }
+    #[cfg(test)]
     pub fn invalidate_slot(&mut self, index: usize, height: u32) {
         self.stale[index] = Band::new(0, height);
     }
+    #[cfg(test)]
     pub fn stale(&self, index: usize) -> Option<Band> {
         self.stale[index]
     }
+    #[cfg(test)]
     pub fn submitted(&mut self, index: usize) {
         self.stale[index] = None;
     }

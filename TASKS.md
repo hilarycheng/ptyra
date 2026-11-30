@@ -945,6 +945,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** About 顯示 Ptyra 名稱、由 build/package metadata 取得嘅實際版本、repo 現有授權資料同已核實 project link；唔虛構 license、build revision 或兼容聲明。內容隨 release metadata 更新，唔另寫死版本；開啟 About 唔連網。只有 user 明確按 project link 先沿用現有安全 opener；支援 keyboard 同 Escape，關閉後正確恢復 focus。
   - **Verification:** Metadata fixtures 同 fake opener 驗證版本／授權來源、開啟視窗零網絡副作用，同連結只喺明確操作後開啟；真 UI 驗證文字完整可讀。
 
+## OpenGL Renderer（2026-11-30 批准實作）
+
+- [ ] **TASK-224 — Linux 只用 OpenGL terminal renderer，保留跨平台繪圖**
+  - **Dependencies:** `TASK-030`, `TASK-126`, `TASK-167`, `TASK-196`, `TASK-197`
+  - **Done:** Wayland/EGL 用有界 atlas 同 batch 畫 terminal、tabs、選取、IME、menu、notice、paste prompt 同 Kitty 圖像；凍結選取留喺 GPU；冇 CPU frame upload／readback。EGL 不可用時清楚報錯退出，唔靜默切返 CPU。共用 OpenGL 3.3/GLES 3.0 draw code 唔依賴 Wayland；唔包含 Windows runtime。
+  - **Verification:** `opengl_profiles_match_cpu_terminal_pixels`、atlas bounds、Linux EGL unavailable、真 AMD headless Sway/Screenshots、Fcitx5、workspace 同 Windows library target。
+
 ## Integration / Acceptance Matrix（唔當作 Unit TASK）
 
 呢啲係真機 Gate，需人工或系統整合測試。對應 TASK 完成及 unit test 通過只係前提，唔代表 Gate 已通過。只按該 Gate 要求嘅平台同場景 evidence 更新；headless PASS 唔代替實際 App、compositor 或硬件驗收。每次記錄實際 OS/compositor/IME/GPU 版本、commit、步驟同 PASS / FAIL / NOT RUN。

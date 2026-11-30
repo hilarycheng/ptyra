@@ -158,11 +158,22 @@ def workload_child():
     if not re.fullmatch(rb"\x1b\[\d+;\d+R", reply):
         raise RuntimeError("unexpected workload acknowledgement")
     Path(os.environ["PTYRA_BENCHMARK_READY"], str(os.getpid())).touch()
-    while True:
-        signal.pause()
+    if os.environ.get("PTYRA_BENCHMARK_SCROLL"):
+        # Fixed scrolling work at 60 batches/s. Keep output the same for both renderers.
+        row = ("\x1b[32mA中e\u0301 " * 21 + "\x1b[0m\r\n").encode()
+        deadline = time.monotonic()
+        while True:
+            output = row * 8
+            while output:
+                output = output[os.write(1, output):]
+            deadline = max(deadline + 1 / 60, time.monotonic())
+            time.sleep(max(0, deadline - time.monotonic()))
+    else:
+        while True:
+            signal.pause()
 
 
-def run_case(binary, tabs, seconds, warmup):
+def run_case(binary, tabs, seconds, warmup, renderer=None, size=(1920, 1080)):
     sys.path.insert(0, str(REPO / "tests"))
     from native_runtime import Keyboard, nodes, wait_until
     from native_fonts import configure_fonts
@@ -176,13 +187,15 @@ def run_case(binary, tabs, seconds, warmup):
         ready = root / "ready"
         ready.mkdir()
         env = dict(os.environ, XDG_RUNTIME_DIR=folder, XDG_CONFIG_HOME=str(root / "config"),
-                   XDG_CACHE_HOME=str(root / "cache"), WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                   XDG_CACHE_HOME=str(root / "cache"), WLR_BACKENDS="headless", WLR_RENDERER=os.environ.get("PTYRA_BENCHMARK_COMPOSITOR_RENDERER", "pixman"),
                    WLR_LIBINPUT_NO_DEVICES="1", WLR_HEADLESS_OUTPUTS="1",
                    PTYRA_BENCHMARK_FRAMES="1", PTYRA_BENCHMARK_READY=str(ready), PYTHONDONTWRITEBYTECODE="1")
         for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK", "WAYLAND_DEBUG", "DISPLAY",
                      "PTYRA_TRACE_INPUT", "PTYRA_TRACE_POINTER", "PTYRA_TRACE_CLIPBOARD"):
             env.pop(name, None)
-        (root / "sway.conf").write_text("output * mode 1920x1080 scale 1\nseat seat0 fallback true\ndefault_border none\n")
+        if renderer is not None:
+            env.update(PTYRA_RENDERER=renderer, PTYRA_BENCHMARK_SCROLL="1")
+        (root / "sway.conf").write_text(f"output * mode {size[0]}x{size[1]} scale 1\nseat seat0 fallback true\ndefault_border none\n")
         (root / "test.toml").write_text("scrollback_lines=1000\n[bindings]\nnew_tab='Ctrl+Shift+4'\n")
         # These checked-in synthetic fonts make font choice independent of the host's font cache.
         configure_fonts(root, env)
@@ -226,7 +239,7 @@ def run_case(binary, tabs, seconds, warmup):
                 raise RuntimeError("unexpected workload child set")
             geometry = window()["rect"]
             outputs = json.loads(ipc("-t", "get_outputs"))
-            if (geometry["width"], geometry["height"]) != (1920, 1080) or len(outputs) != 1 or outputs[0]["scale"] != 1:
+            if (geometry["width"], geometry["height"]) != size or len(outputs) != 1 or outputs[0]["scale"] != 1:
                 raise RuntimeError("unexpected benchmark window or scale")
             result["window"] = {"width": geometry["width"], "height": geometry["height"], "scale": 1}
             time.sleep(warmup)
@@ -249,6 +262,16 @@ def run_case(binary, tabs, seconds, warmup):
                 raise RuntimeError("Ptyra failed during close")
             log = (root / "app.log").read_text()
             result["frame_count"] = frame_count(log)
+            match = re.search(r"^Ptyra draw: mean_us=(\d+) max_us=(\d+)$", log, re.MULTILINE)
+            result["frame_submission_us"] = (dict(zip(("mean", "max"), map(int, match.groups())))
+                                             if match else NA)
+            if renderer is not None:
+                opengl_active = "Ptyra renderer: OpenGL active" in log
+                if (renderer == "opengl") != opengl_active:
+                    raise RuntimeError("benchmark binary did not use the requested renderer")
+                result["renderer"] = renderer
+                driver = re.search(r"^Ptyra renderer: OpenGL active \((.*)\)$", log, re.MULTILINE)
+                result["opengl_device"] = driver[1] if driver else NA
             versions = re.findall(r"^Ptyra benchmark: version=(\S+) frames=\d+$", log, re.MULTILINE)
             result["binary_version"] = versions[0] if len(versions) == 1 else NA
             if any(Path(f"/proc/{pid}").exists() for pid in children):
@@ -277,13 +300,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seconds", type=duration, default=60.0)
     parser.add_argument("--warmup", type=duration, default=5.0)
+    parser.add_argument("--compare-opengl", action="store_true", help="Compare CPU and OpenGL under the same scrolling workload at 1080p and 1440p")
+    parser.add_argument("--cpu-binary", type=Path, help="Previous Ptyra build with CPU rendering (required for --compare-opengl)")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
+    if args.compare_opengl and not args.cpu_binary:
+        parser.error("--compare-opengl requires --cpu-binary")
+    cpu_binary = args.cpu_binary.resolve(strict=True) if args.cpu_binary else None
+    if args.compare_opengl and (cpu_binary == binary or sha256(cpu_binary) == sha256(binary)):
+        parser.error("the CPU and OpenGL builds must be different binaries")
     source_status = command_text(["git", "status", "--porcelain"])
     report = {"schema_version": 1, "started_at_utc": datetime.now(timezone.utc).isoformat(),
               "platform": {"kernel": platform.release(), "architecture": platform.machine(),
                            "os": platform.freedesktop_os_release().get("PRETTY_NAME", NA),
-                           "sway": command_text(["sway", "--version"]), "backend": "headless/pixman",
+                           "sway": command_text(["sway", "--version"]), "backend": "headless/" + os.environ.get("PTYRA_BENCHMARK_COMPOSITOR_RENDERER", "pixman"),
                            "cpu_affinity": sorted(os.sched_getaffinity(0)), "clock_ticks_per_second": os.sysconf("SC_CLK_TCK")},
               "binary": {"path": str(binary), "sha256": sha256(binary)},
               "source": {"revision": command_text(["git", "rev-parse", "HEAD"]),
@@ -303,15 +333,27 @@ def main():
         "Shared GPU allocations can appear in different clients; compositor memory is not attributed to Ptyra.",
         "Synthetic fonts and headless/pixman are a harness baseline, not desktop or AMD/Mesa acceptance.",
     ]
+    cases = [(tabs, None, (1920, 1080)) for tabs in (1, 5, 10)]
+    if args.compare_opengl:
+        sizes = [(1920, 1080), (2560, 1440)]
+        cases = [(1, renderer, size) for size in sizes for renderer in ("cpu", "opengl")]
+        report["cpu_binary"] = {"path": str(cpu_binary), "sha256": sha256(cpu_binary)}
+        report["fixture"].update(window=sizes, tabs=[1], workload="scroll-v1: 8 fixed lines every 1/60s")
+        report["measurement_notes"].append("Frame time measures draw/submission work, not display latency.")
     # Exclusive report creation avoids overwriting an earlier measurement or following a symlink.
     with args.output.open("x") as output:
-        for tabs in (1, 5, 10):
-            print(f"Measuring {tabs} Tabs...", file=sys.stderr, flush=True)
+        for tabs, renderer, size in cases:
+            print(f"Measuring {tabs} Tabs, {renderer or 'default'}, {size[0]}x{size[1]}...", file=sys.stderr, flush=True)
             try:
-                case = run_case(binary, tabs, args.seconds, args.warmup)
+                options = {"renderer": renderer, "size": size} if renderer is not None else {}
+                case = run_case(cpu_binary if renderer == "cpu" else binary,
+                                tabs, args.seconds, args.warmup, **options)
             except (OSError, ValueError, AssertionError, subprocess.SubprocessError) as error:
                 case = {"tabs": tabs, "status": "ERROR", "assessment": "NOT EVALUATED",
                         "ptyra": NA, "children": NA, "frame_count": NA, "error": type(error).__name__ + ": " + str(error)}
+            if renderer is not None:
+                case.setdefault("renderer", renderer)
+                case.setdefault("requested_size", size)
             report["cases"].append(case)
         report["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
         json.dump(report, output, indent=2, allow_nan=False)

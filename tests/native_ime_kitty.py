@@ -59,9 +59,10 @@ finally:
         wait_until(lambda: app_log().count('preedit_string') > before)
 
     def commit():
-        before = app_log().count('commit_string, (Some("日"))')
+        from native_ime import cangjie_commit_count
+        before = cangjie_commit_count(app_log())
         key(57)
-        wait_until(lambda: app_log().count('commit_string, (Some("日"))') > before)
+        wait_until(lambda: cangjie_commit_count(app_log()) > before)
         english()
 
     for flags in (0, 1):

@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub(super) const MAX_FONTS: usize = 16;
+use crate::renderer::raster::MAX_FONTS;
 const MAX_CANDIDATES: usize = 64;
 const MAX_DISCOVERY_BYTES: usize = 128 * 1024;
 const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;

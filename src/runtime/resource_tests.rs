@@ -17,9 +17,6 @@ fn runtime_resource_caps_apply_to_actual_owners() {
     );
     assert!(resize_frame_pixels(&mut pixels, MAX_PIXELS * 4 + 1).is_err());
     assert_eq!(pixels.len(), 4);
-    // Two fixed SHM slots plus this one CPU image, each at most 16 MiB.
-    let slots: [Option<Slot>; 2] = [None, None];
-    assert_eq!((slots.len() + 1) * MAX_PIXELS * 4, 48 * 1024 * 1024);
 }
 
 #[test]

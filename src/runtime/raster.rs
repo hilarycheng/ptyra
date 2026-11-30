@@ -1,232 +1,17 @@
-mod graphics;
 use super::Result;
+pub(super) use crate::renderer::raster::Raster;
 use crate::{
-    config::{Config, palette::Palette},
-    font::cache::{GlyphCache, GlyphKey},
-    renderer::palette::color,
+    config::Config,
+    renderer::{palette::color, raster::Canvas},
     terminal::Terminal,
 };
-use ab_glyph::{Font, FontVec, ScaleFont, point};
-use alacritty_terminal::{
-    term::{cell::Flags, color::Colors},
-    vte::ansi::{Color, CursorShape},
-};
-use unicode_width::UnicodeWidthChar;
+use alacritty_terminal::{term::cell::Flags, vte::ansi::Color};
 
-pub(super) struct Raster {
-    fonts: Vec<FontVec>,
-    pub cell_width: u32,
-    pub cell_height: u32,
-    logical_cell: (u32, u32),
-    logical_baseline: f32,
-    logical_size: f32,
-    scale: u32,
-    baseline: f32,
-    size: f32,
-    cache: GlyphCache,
-    pub(super) palette: Palette,
-}
 impl Raster {
     pub fn load(config: &Config) -> Result<Self> {
         Self::new(super::fonts::load(&config.font_family)?, config)
     }
-    pub(super) fn new(fonts: Vec<FontVec>, config: &Config) -> Result<Self> {
-        config
-            .validate()
-            .map_err(|_| "invalid raster configuration")?;
-        if fonts.len() > super::fonts::MAX_FONTS {
-            return Err("too many fonts");
-        }
-        let font = fonts.first().ok_or("no usable font")?;
-        let scaled = font.as_scaled(config.font_size as f32);
-        let cell_width = scaled.h_advance(scaled.glyph_id('M')).ceil().max(1.0) as u32;
-        let cell_height = (scaled.height() + scaled.line_gap()).ceil().max(1.0) as u32;
-        let baseline = scaled.ascent();
-        if cell_width > 256 || cell_height > 512 {
-            return Err("font metrics exceed limit");
-        }
-        Ok(Self {
-            fonts,
-            palette: config.colors,
-            cell_width,
-            cell_height,
-            logical_cell: (cell_width, cell_height),
-            logical_baseline: baseline,
-            logical_size: config.font_size as f32,
-            scale: 1,
-            baseline,
-            size: config.font_size as f32,
-            cache: config
-                .glyph_cache()
-                .map_err(|_| "glyph cache allocation failed")?,
-        })
-    }
-    pub(super) fn logical_cell(&self) -> (u32, u32) {
-        self.logical_cell
-    }
-    pub(super) fn set_scale(&mut self, scale: u32) {
-        if self.scale == scale {
-            return;
-        }
-        self.cell_width = self.logical_cell.0 * scale;
-        self.cell_height = self.logical_cell.1 * scale;
-        self.baseline = self.logical_baseline * scale as f32;
-        self.size = self.logical_size * scale as f32;
-        self.scale = scale;
-        self.cache.clear();
-    }
-    fn draw_glyph(
-        &mut self,
-        pixels: &mut [u8],
-        size: (u32, u32),
-        cell: (u32, u32, u32),
-        ch: char,
-        fg: u32,
-        flags: Flags,
-    ) -> Result<()> {
-        let (width, height) = size;
-        let (x, y, span) = cell;
-        if ch == ' ' {
-            return Ok(());
-        }
-        // This raster owns an immutable font set and its cache. Scale changes clear it;
-        // the scalar selects the face; span and synthetic style affect the mask.
-        let key = GlyphKey {
-            font_instance: u64::from(span) | (u64::from((flags & Flags::BOLD_ITALIC).bits()) << 32),
-            glyph: ch as u32,
-        };
-        let mut uncached = None;
-        if self.cache.get(key).is_none() {
-            let mut mask = vec![0u8; (2 * self.cell_width * self.cell_height) as usize];
-            let mut mapped = false;
-            let outline = self.fonts.iter().find_map(|font| {
-                let id = font.glyph_id(ch);
-                if id.0 == 0 {
-                    return None;
-                }
-                mapped = true;
-                font.outline_glyph(id.with_scale_and_position(self.size, point(0.0, self.baseline)))
-            });
-            let missing =
-                outline.is_none() && !ch.is_whitespace() && !(mapped && ch.width() == Some(0));
-            if let Some(outline) = outline {
-                let bounds = outline.px_bounds();
-                if ![bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
-                    .into_iter()
-                    .all(f32::is_finite)
-                    || bounds.width() > 1024.0
-                    || bounds.height() > 1024.0
-                {
-                    return Err("glyph bounds exceed limit");
-                }
-                // shortcut: center scalar marks over the owning cell; no shaping/anchor tables.
-                let left = if ch.width() == Some(0) {
-                    ((span * self.cell_width) as f32 - bounds.width()) / 2.0
-                } else {
-                    bounds.min.x
-                };
-                outline.draw(|gx, gy, coverage| {
-                    let px = (gx as i64).saturating_add(left.floor() as i64);
-                    let py = (gy as i64).saturating_add(bounds.min.y as i64);
-                    if px >= 0
-                        && py >= 0
-                        && px < i64::from(span * self.cell_width)
-                        && py < i64::from(self.cell_height)
-                    {
-                        mask[py as usize * (2 * self.cell_width) as usize + px as usize] =
-                            (coverage.clamp(0.0, 1.0) * 255.0) as u8;
-                    }
-                });
-            }
-            if missing {
-                // Do not silently render glyph zero: even fonts with an empty .notdef get a box.
-                let width = span * self.cell_width;
-                let inset = self
-                    .scale
-                    .min((width.saturating_sub(1)) / 2)
-                    .min((self.cell_height.saturating_sub(1)) / 2);
-                for py in inset..self.cell_height - inset {
-                    for px in inset..width - inset {
-                        if px < inset + self.scale
-                            || px >= width.saturating_sub(inset + self.scale)
-                            || py < inset + self.scale
-                            || py >= self.cell_height.saturating_sub(inset + self.scale)
-                        {
-                            mask[(py * 2 * self.cell_width + px) as usize] = 255;
-                        }
-                    }
-                }
-            }
-            if flags.intersects(Flags::BOLD_ITALIC) {
-                // shortcut: bounded synthetic styles; use designed faces only with measured need.
-                let width = (span * self.cell_width) as usize;
-                let mut row = vec![0; width];
-                for gy in 0..self.cell_height {
-                    let offset = (gy * 2 * self.cell_width) as usize;
-                    row.copy_from_slice(&mask[offset..offset + width]);
-                    mask[offset..offset + width].fill(0);
-                    let slant = if flags.contains(Flags::ITALIC) {
-                        (self.baseline as i64 - i64::from(gy)) / 5
-                    } else {
-                        0
-                    };
-                    let weight = if flags.contains(Flags::BOLD) {
-                        self.scale
-                    } else {
-                        0
-                    };
-                    for (gx, alpha) in row.iter().copied().enumerate().filter(|(_, a)| *a != 0) {
-                        for extra in 0..=weight {
-                            let px = gx as i64 + slant + i64::from(extra);
-                            if (0..width as i64).contains(&px) {
-                                let target = &mut mask[offset + px as usize];
-                                *target = (*target).max(alpha);
-                            }
-                        }
-                    }
-                }
-            }
-            uncached = self.cache.insert(key, mask.into_boxed_slice());
-        }
-        let mask = uncached
-            .as_deref()
-            .or_else(|| self.cache.get(key))
-            .ok_or("glyph unavailable")?;
-        for gy in 0..self.cell_height.min(height.saturating_sub(y)) {
-            for gx in 0..(span * self.cell_width).min(width.saturating_sub(x)) {
-                let alpha = u32::from(mask[(gy * 2 * self.cell_width + gx) as usize]);
-                if alpha == 0 {
-                    continue;
-                }
-                let offset = ((y + gy) * width + x + gx) as usize * 4;
-                let bg = u32::from_ne_bytes(
-                    pixels[offset..offset + 4]
-                        .try_into()
-                        .map_err(|_| "pixel unavailable")?,
-                );
-                let mut result = 0xff000000;
-                for shift in [0, 8, 16] {
-                    result |= ((((fg >> shift) & 255) * alpha
-                        + ((bg >> shift) & 255) * (255 - alpha))
-                        / 255)
-                        << shift;
-                }
-                pixels[offset..offset + 4].copy_from_slice(&result.to_ne_bytes());
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn layout(&self, size: (u32, u32)) -> Result<crate::renderer::CellLayout> {
-        crate::renderer::CellLayout::new(
-            crate::window::WindowSize::new(size.0, size.1).map_err(|_| "invalid overlay size")?,
-            crate::geometry::Scale::new(1).map_err(|_| "invalid overlay scale")?,
-            f64::from(self.cell_width),
-            f64::from(self.cell_height),
-        )
-        .map_err(|_| "invalid overlay layout")
-    }
-
+    #[cfg(test)]
     pub(super) fn draw_preedit(
         &mut self,
         terminal: &Terminal,
@@ -234,12 +19,22 @@ impl Raster {
         pixels: &mut [u8],
         preedit: &crate::ime::ImePreedit,
     ) -> Result<()> {
+        if pixels.len() != size.0 as usize * size.1 as usize * 4 {
+            return Err("invalid raster buffer");
+        }
+        self.paint_preedit(terminal, size, &mut Canvas::Cpu(pixels), preedit)
+    }
+
+    pub(super) fn paint_preedit(
+        &mut self,
+        terminal: &Terminal,
+        size: (u32, u32),
+        canvas: &mut Canvas<'_>,
+        preedit: &crate::ime::ImePreedit,
+    ) -> Result<()> {
         use unicode_width::UnicodeWidthChar;
         if preedit.text.is_empty() {
             return Ok(());
-        }
-        if pixels.len() != size.0 as usize * size.1 as usize * 4 {
-            return Err("invalid raster buffer");
         }
         let layout = self.layout(size)?;
         let snapshot = terminal.snapshot().ok_or("terminal unavailable")?;
@@ -270,17 +65,12 @@ impl Raster {
                     .sum::<usize>() as u32
             };
             let width = (columns(text) * self.cell_width).min(clip.width);
-            fill(pixels, size, (x, y, width, clip.height), bg);
+            canvas.fill(size, (x, y, width, clip.height), bg)?;
             let (begin, end) = (view.begin, view.end);
             if let (Some(begin), Some(end)) = (begin, end) {
                 let left = (begin.min(end) * self.cell_width).min(clip.width);
                 let right = (begin.max(end) * self.cell_width).min(clip.width);
-                fill(
-                    pixels,
-                    size,
-                    (x + left, y, right - left, clip.height),
-                    selected,
-                );
+                canvas.fill(size, (x + left, y, right - left, clip.height), selected)?;
             }
             let mut column = 0;
             let mut previous = (0, 1);
@@ -296,8 +86,8 @@ impl Raster {
                 if (start + glyph_span) * self.cell_width > clip.width {
                     break;
                 }
-                self.draw_glyph(
-                    pixels,
+                self.paint_glyph(
+                    canvas,
                     size,
                     (x + start * self.cell_width, y, glyph_span),
                     ch,
@@ -307,315 +97,31 @@ impl Raster {
                 previous = (start, glyph_span);
                 column += span;
             }
-            fill(pixels, size, (x, y + clip.height - 1, width, 1), cursor);
+            canvas.fill(size, (x, y + clip.height - 1, width, 1), cursor)?;
             if let (Some(begin), Some(end)) = (begin, end)
                 && begin == end
                 && begin * self.cell_width < clip.width
             {
-                fill(
-                    pixels,
+                canvas.fill(
                     size,
                     (x + begin * self.cell_width, y, 1, clip.height),
                     cursor,
-                );
+                )?;
             }
         }
         Ok(())
-    }
-
-    pub fn draw(
-        &mut self,
-        terminal: &Terminal,
-        size: (u32, u32),
-        pixels: &mut [u8],
-        focused: bool,
-        cursor_visible: bool,
-    ) -> Result<()> {
-        self.draw_rows(terminal, size, pixels, focused, cursor_visible, 0..size.1)
-    }
-
-    // Whole cell rows preserve wide/combining glyph ownership without a per-pixel scissor.
-    pub(super) fn draw_rows(
-        &mut self,
-        terminal: &Terminal,
-        size: (u32, u32),
-        pixels: &mut [u8],
-        focused: bool,
-        cursor_visible: bool,
-        rows: std::ops::Range<u32>,
-    ) -> Result<()> {
-        let (width, height) = size;
-        if pixels.len() != width as usize * height as usize * 4 {
-            return Err("invalid raster buffer");
-        }
-        if rows.start > rows.end
-            || rows.end > height
-            || !rows.start.is_multiple_of(self.cell_height)
-            || (rows.end != height && !rows.end.is_multiple_of(self.cell_height))
-        {
-            return Err("invalid raster damage rows");
-        }
-        let damage_rows = rows;
-        let snapshot = terminal.snapshot().ok_or("terminal unavailable")?;
-        let colors = snapshot.content.colors;
-        let cursor = snapshot.content.cursor;
-        let block_cursor = cursor_visible && focused && cursor.shape == CursorShape::Block;
-        let display_offset = snapshot.content.display_offset;
-        let rows = snapshot.rows;
-        let cell_height = self.cell_height;
-        let viewport_y = |line: i32| {
-            let row = display_offset.checked_add_signed(line as isize)?;
-            let y = row as u32 * cell_height;
-            (row < rows && damage_rows.contains(&y)).then_some(y)
-        };
-        let default_bg = color(
-            Color::Named(alacritty_terminal::vte::ansi::NamedColor::Background),
-            colors,
-            &self.palette,
-        );
-        let stride = width as usize * 4;
-        for pixel in pixels[damage_rows.start as usize * stride..damage_rows.end as usize * stride]
-            .chunks_exact_mut(4)
-        {
-            pixel.copy_from_slice(&(0xff000000 | default_bg).to_ne_bytes());
-        }
-        let mut block_rect = None;
-        // Paint backgrounds first so wide cells never erase the preceding glyph.
-        for cell in snapshot.content.display_iter {
-            let x = cell.point.column.0 as u32 * self.cell_width;
-            let Some(y) = viewport_y(cell.point.line.0) else {
-                continue;
-            };
-            let bg = if cell.cell.flags.contains(Flags::INVERSE) {
-                foreground(cell.cell.fg, cell.cell.flags, colors, &self.palette)
-            } else {
-                color(cell.cell.bg, colors, &self.palette)
-            };
-            fill(pixels, size, (x, y, self.cell_width, self.cell_height), bg);
-            if block_cursor && cell.point == cursor.point {
-                let span = if cell.cell.flags.contains(Flags::WIDE_CHAR) {
-                    2
-                } else {
-                    1
-                };
-                block_rect = Some((x, y, span * self.cell_width, self.cell_height));
-            }
-        }
-        graphics::draw(
-            terminal,
-            size,
-            (self.cell_width, self.cell_height),
-            pixels,
-            damage_rows.clone(),
-            true,
-            None,
-        );
-        if let Some(rect) = block_rect {
-            fill(
-                pixels,
-                size,
-                rect,
-                color(
-                    Color::Named(alacritty_terminal::vte::ansi::NamedColor::Cursor),
-                    colors,
-                    &self.palette,
-                ),
-            );
-        }
-        for cell in terminal
-            .snapshot()
-            .ok_or("terminal unavailable")?
-            .content
-            .display_iter
-        {
-            let flags = cell.cell.flags;
-            if flags.intersects(
-                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN,
-            ) {
-                continue;
-            }
-            let x = cell.point.column.0 as u32 * self.cell_width;
-            let Some(y) = viewport_y(cell.point.line.0) else {
-                continue;
-            };
-            let cursor_cell = block_cursor && cell.point == cursor.point;
-            let fg = if cursor_cell {
-                default_bg
-            } else if flags.contains(Flags::INVERSE) {
-                color(cell.cell.bg, colors, &self.palette)
-            } else {
-                foreground(cell.cell.fg, flags, colors, &self.palette)
-            };
-            let span = if flags.contains(Flags::WIDE_CHAR) {
-                2
-            } else {
-                1
-            };
-            for ch in std::iter::once(cell.cell.c)
-                .chain(cell.cell.zerowidth().unwrap_or_default().iter().copied())
-            {
-                self.draw_glyph(pixels, size, (x, y, span), ch, fg, flags)?;
-            }
-            paint_underline(
-                pixels,
-                size,
-                (x, y, span * self.cell_width, self.cell_height),
-                flags,
-                self.scale,
-                if cursor_cell {
-                    fg
-                } else {
-                    cell.cell
-                        .underline_color()
-                        .map(|value| color(value, colors, &self.palette))
-                        .unwrap_or(fg)
-                },
-            );
-            if flags.contains(Flags::STRIKEOUT) {
-                fill(
-                    pixels,
-                    size,
-                    (
-                        x,
-                        y + self.cell_height / 2,
-                        span * self.cell_width,
-                        self.scale.min(self.cell_height - self.cell_height / 2),
-                    ),
-                    fg,
-                );
-            }
-        }
-        graphics::draw(
-            terminal,
-            size,
-            (self.cell_width, self.cell_height),
-            pixels,
-            damage_rows.clone(),
-            false,
-            block_rect,
-        );
-        let cursor = terminal
-            .snapshot()
-            .ok_or("terminal unavailable")?
-            .content
-            .cursor;
-        if cursor_visible
-            && !block_cursor
-            && cursor.shape != CursorShape::Hidden
-            && let Some(y) = viewport_y(cursor.point.line.0)
-        {
-            let x = cursor.point.column.0 as u32 * self.cell_width;
-            paint_cursor(
-                pixels,
-                size,
-                (x, y, self.cell_width, self.cell_height),
-                cursor.shape,
-                focused,
-                color(
-                    Color::Named(alacritty_terminal::vte::ansi::NamedColor::Cursor),
-                    colors,
-                    &self.palette,
-                ),
-            );
-        }
-        Ok(())
-    }
-}
-// DIM affects the source foreground before inverse swaps foreground/background.
-fn foreground(value: Color, flags: Flags, colors: &Colors, palette: &Palette) -> u32 {
-    let value = color(value, colors, palette);
-    if flags.contains(Flags::DIM) {
-        (value & 0xfefefe) >> 1
-    } else {
-        value
-    }
-}
-
-fn paint_underline(
-    pixels: &mut [u8],
-    size: (u32, u32),
-    rect: (u32, u32, u32, u32),
-    flags: Flags,
-    scale: u32,
-    color: u32,
-) {
-    if !flags.intersects(Flags::ALL_UNDERLINES) {
-        return;
-    }
-    let (x, y, width, height) = rect;
-    let thickness = scale.min(height);
-    let bottom = height - thickness;
-    if flags.contains(Flags::DOUBLE_UNDERLINE) {
-        for offset in [bottom, height.saturating_sub(3 * thickness)] {
-            fill(pixels, size, (x, y + offset, width, thickness), color);
-        }
-    } else {
-        for px in x..x.saturating_add(width).min(size.0) {
-            let phase = px / scale;
-            if (flags.contains(Flags::DOTTED_UNDERLINE) && !phase.is_multiple_of(2))
-                || (flags.contains(Flags::DASHED_UNDERLINE) && phase % 6 >= 4)
-            {
-                continue;
-            }
-            let wave = if flags.contains(Flags::UNDERCURL) {
-                [0, 1, 2, 1][phase as usize % 4] * thickness
-            } else {
-                0
-            };
-            fill(
-                pixels,
-                size,
-                (px, y + bottom.saturating_sub(wave), 1, thickness),
-                color,
-            );
-        }
-    }
-}
-
-fn paint_cursor(
-    pixels: &mut [u8],
-    size: (u32, u32),
-    rect: (u32, u32, u32, u32),
-    shape: CursorShape,
-    focused: bool,
-    cursor_color: u32,
-) {
-    let (x, y, w, h) = rect;
-    if shape == CursorShape::Hidden {
-        return;
-    }
-    if !focused || shape == CursorShape::HollowBlock {
-        for rect in [
-            (x, y, w, 1),
-            (x, y + h - 1, w, 1),
-            (x, y, 1, h),
-            (x + w - 1, y, 1, h),
-        ] {
-            fill(pixels, size, rect, cursor_color);
-        }
-    } else if shape == CursorShape::Block {
-        fill(pixels, size, rect, cursor_color);
-    } else if shape == CursorShape::Beam {
-        fill(pixels, size, (x, y, 1, h), cursor_color);
-    } else if shape == CursorShape::Underline {
-        fill(pixels, size, (x, y + h - 1, w, 1), cursor_color);
-    }
-}
-
-fn fill(pixels: &mut [u8], size: (u32, u32), rect: (u32, u32, u32, u32), color: u32) {
-    let (x, y, w, h) = rect;
-    for row in y..y.saturating_add(h).min(size.1) {
-        for col in x..x.saturating_add(w).min(size.0) {
-            let offset = (row * size.0 + col) as usize * 4;
-            pixels[offset..offset + 4].copy_from_slice(&(0xff000000 | color).to_ne_bytes());
-        }
     }
 }
 
 #[cfg(test)]
+use {
+    crate::{font::cache::GlyphCache, renderer::raster::graphics},
+    ab_glyph::{Font, FontVec},
+};
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    const CURSOR: u32 = 0xeeeeec;
     #[test]
     fn runtime_partial_damage_preserves_other_pixels() {
         let font = FontVec::try_from_vec(
@@ -1587,40 +1093,6 @@ mod tests {
         cursor.scroll_viewport(Scroll::Bottom).unwrap();
         cursor.feed(tab, b"\x1b[2;1H").unwrap();
         assert_eq!(shifted, render(&mut raster, &cursor, 3, 8));
-    }
-    #[test]
-    fn runtime_cursor_matches_focus_and_shape() {
-        let mut pixels = vec![0; 8 * 8 * 4];
-        paint_cursor(
-            &mut pixels,
-            (8, 8),
-            (1, 1, 6, 6),
-            CursorShape::Block,
-            true,
-            CURSOR,
-        );
-        assert_ne!(&pixels[(3 * 8 + 3) * 4..(3 * 8 + 3) * 4 + 4], &[0; 4]);
-        pixels.fill(0);
-        paint_cursor(
-            &mut pixels,
-            (8, 8),
-            (1, 1, 6, 6),
-            CursorShape::Block,
-            false,
-            CURSOR,
-        );
-        assert_eq!(&pixels[(3 * 8 + 3) * 4..(3 * 8 + 3) * 4 + 4], &[0; 4]);
-        assert_ne!(&pixels[(8 + 1) * 4..(8 + 1) * 4 + 4], &[0; 4]);
-        pixels.fill(0);
-        paint_cursor(
-            &mut pixels,
-            (8, 8),
-            (1, 1, 6, 6),
-            CursorShape::Hidden,
-            true,
-            CURSOR,
-        );
-        assert!(pixels.iter().all(|b| *b == 0));
     }
     #[test]
     fn runtime_raster_draws_terminal_cells() {

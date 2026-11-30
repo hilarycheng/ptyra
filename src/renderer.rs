@@ -1,7 +1,9 @@
 //! Renderer data contract; no PTY handles, Wayland objects or platform I/O.
 pub mod dirty;
+pub mod opengl;
 pub mod overlay;
 pub(crate) mod palette;
+pub mod raster;
 
 use crate::{
     TabId, WindowId,

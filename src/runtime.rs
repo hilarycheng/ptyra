@@ -20,6 +20,7 @@ mod keyboard;
 mod kitty_tests;
 mod menu;
 mod mouse;
+mod opengl;
 mod paste;
 mod pointer;
 mod raster;
@@ -35,16 +36,13 @@ mod ssh;
 mod sync;
 use crate::pty::{PtyReadStatus, PtySession, PtySize, PtySpawnRequest};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use nix::sys::memfd::{MFdFlags, memfd_create};
-use std::{
-    fs::File,
-    os::{fd::AsFd, unix::fs::FileExt},
-};
+use std::os::fd::AsFd;
+#[cfg(any(test, feature = "renderer-probe"))]
+use std::{fs::File, os::unix::fs::FileExt};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat,
-        wl_shm, wl_shm_pool, wl_surface,
+        wl_callback, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat, wl_surface,
     },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -52,6 +50,7 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_PIXELS: usize = 4 * 1024 * 1024;
 
+#[cfg(any(test, feature = "renderer-probe"))]
 fn resize_frame_pixels(pixels: &mut Vec<u8>, bytes: usize) -> Result<()> {
     if bytes > MAX_PIXELS * 4 {
         return Err("frame exceeds pixel limit");
@@ -63,6 +62,7 @@ fn resize_frame_pixels(pixels: &mut Vec<u8>, bytes: usize) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "renderer-probe"))]
 fn write_frame_rows(file: &File, pixels: &[u8], width: u32, rows: damage::Band) -> Result<()> {
     let start = rows.start as usize * width as usize * 4;
     let end = rows.end as usize * width as usize * 4;
@@ -139,12 +139,6 @@ impl PaintState {
     }
 }
 
-struct Slot {
-    file: File,
-    buffer: wl_buffer::WlBuffer,
-    size: (u32, u32),
-    busy: bool,
-}
 /// Opt-in counts only; never records keycodes, key text or PTY payloads.
 #[derive(Default)]
 struct InputTrace {
@@ -177,18 +171,16 @@ impl InputTrace {
 }
 
 struct Runtime {
+    gl: Option<opengl::Window>,
     compositor: Option<wl_compositor::WlCompositor>,
-    shm: Option<wl_shm::WlShm>,
     wm: Option<xdg_wm_base::XdgWmBase>,
-    globals: [u32; 3],
+    globals: [u32; 2],
     surface: Option<wl_surface::WlSurface>,
     paint: PaintState,
     output_scale: scale::State,
     cursor: cursor::State,
     damage: damage::State,
     outputs: std::collections::BTreeMap<u32, wl_output::WlOutput>,
-    slots: [Option<Slot>; 2],
-    pixels: Vec<u8>,
     running: bool,
     failure: Option<&'static str>,
     raster: raster::Raster,
@@ -227,18 +219,16 @@ fn new_runtime(config: crate::config::Config, raster: raster::Raster) -> Result<
         .tab_registry()
         .map_err(|_| "invalid tab configuration")?;
     Ok(Runtime {
+        gl: None,
         compositor: None,
-        shm: None,
         wm: None,
-        globals: [0; 3],
+        globals: [0; 2],
         surface: None,
         paint: PaintState::default(),
         output_scale: scale::State::default(),
         cursor: cursor::State::default(),
         damage: damage::State::default(),
         outputs: std::collections::BTreeMap::new(),
-        slots: [None, None],
-        pixels: Vec::new(),
         running: true,
         failure: None,
         raster,
@@ -295,9 +285,6 @@ pub fn run(config: crate::config::Config) -> Result<()> {
         .as_ref()
         .ok_or("Wayland compositor v4 unavailable")?;
     let wm = app.wm.as_ref().ok_or("xdg-shell unavailable")?;
-    app.shm
-        .as_ref()
-        .ok_or("Wayland shared memory unavailable")?;
     let surface = compositor.create_surface(&qh, ());
     let xdg = wm.get_xdg_surface(&surface, &qh, ());
     let top = xdg.get_toplevel(&qh, ());
@@ -305,6 +292,11 @@ pub fn run(config: crate::config::Config) -> Result<()> {
     top.set_app_id("ptyra".into());
     top.set_min_size(160, 80);
     surface.commit();
+    app.gl = Some(opengl::Window::new(
+        &connection,
+        &surface,
+        app.paint.buffer_size,
+    )?);
     app.surface = Some(surface);
     let mut window_title = crate::APP_NAME.to_owned();
     while app.running {
@@ -535,6 +527,7 @@ pub fn run(config: crate::config::Config) -> Result<()> {
             }
         }
     }
+    drop(app.gl.take());
     top.destroy();
     xdg.destroy();
     if let Some(error) = app.failure {
@@ -766,6 +759,7 @@ impl Runtime {
         Ok(())
     }
     fn draw(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
+        let started = self.benchmark_frames.start();
         let content_size = self.content_geometry().1;
         self.selection_input.validate(&mut self.tabs, content_size);
         let selecting = self
@@ -776,51 +770,8 @@ impl Runtime {
         if !self.paint.ready() || (!selecting && sync::held(&self.tabs)) {
             return Ok(());
         }
-        let Some(index) = self
-            .slots
-            .iter()
-            .position(|slot| slot.as_ref().is_none_or(|slot| !slot.busy))
-        else {
-            return Ok(());
-        };
         let (width, height) = self.paint.buffer_size;
-        let bytes = width as usize * height as usize * 4;
-        if self.slots[index]
-            .as_ref()
-            .is_none_or(|slot| slot.size != self.paint.buffer_size)
-        {
-            if let Some(old) = self.slots[index].take() {
-                old.buffer.destroy();
-            }
-            let file = File::from(
-                memfd_create(c"ptyra-frame", MFdFlags::MFD_CLOEXEC)
-                    .map_err(|_| "cannot create frame memory")?,
-            );
-            file.set_len(bytes as u64)
-                .map_err(|_| "cannot size frame memory")?;
-            let shm = self.shm.as_ref().ok_or("shared memory unavailable")?;
-            let pool = shm.create_pool(file.as_fd(), bytes as i32, qh, ());
-            let buffer = pool.create_buffer(
-                0,
-                width as i32,
-                height as i32,
-                width as i32 * 4,
-                wl_shm::Format::Argb8888,
-                qh,
-                index,
-            );
-            pool.destroy();
-            self.damage.invalidate_slot(index, height);
-            self.slots[index] = Some(Slot {
-                file,
-                buffer,
-                size: self.paint.buffer_size,
-                busy: false,
-            });
-        }
-        resize_frame_pixels(&mut self.pixels, bytes)?;
         let (bar_height, content_size) = self.content_geometry();
-        let content_offset = (bar_height * self.paint.buffer_size.0) as usize * 4;
         let active = self.tabs.active().ok_or("no active tab")?;
         let terminal = self
             .tabs
@@ -889,22 +840,19 @@ impl Runtime {
         if let Some(layout) = &menu_layout {
             damage::Band::add(&mut overlays, layout.damage());
         }
-        let plan = self.damage.prepare(
-            damage::View {
-                tab: active,
-                size: self.paint.buffer_size,
-                cell: (self.raster.cell_width, self.raster.cell_height),
-                scale: self.paint.scale,
-                origin: bar_height,
-                titles: self
-                    .tabs
-                    .ids()
-                    .filter_map(|id| self.tabs.get(id).map(|tab| (id, tab.title().to_owned())))
-                    .collect(),
-            },
-            terminal_damage,
-            overlays,
-        );
+        let view = damage::View {
+            tab: active,
+            size: self.paint.buffer_size,
+            cell: (self.raster.cell_width, self.raster.cell_height),
+            scale: self.paint.scale,
+            origin: bar_height,
+            titles: self
+                .tabs
+                .ids()
+                .filter_map(|id| self.tabs.get(id).map(|tab| (id, tab.title().to_owned())))
+                .collect(),
+        };
+        let plan = self.damage.prepare(view, terminal_damage, overlays);
         if plan.surface.iter().all(Option::is_none) && !self.paint.configure_pending {
             if !selecting {
                 self.tabs
@@ -917,94 +865,72 @@ impl Runtime {
             self.paint.dirty = false;
             return Ok(());
         }
+        let layout = self.tab_layout();
+        let surface = self.surface.as_ref().ok_or("surface unavailable")?;
         let terminal = tab.terminal();
-        if let Some(rows) = plan.content {
-            if !self.selection_input.draw_frozen_rows(
-                &mut self.pixels[content_offset..],
-                width,
-                rows.range(),
-            ) {
-                self.raster.draw_rows(
+        let window = self.gl.as_mut().ok_or("OpenGL window unavailable")?;
+        let draw = window.begin(self.paint.buffer_size, self.raster.glyph_generation())?;
+        if !selecting {
+            draw.release_frozen();
+        }
+        if content_size.1 != 0 {
+            if selecting {
+                draw.draw_frozen((0, bar_height, width, content_size.1))?;
+            } else {
+                self.raster.draw_gl(
                     terminal,
                     content_size,
-                    &mut self.pixels[content_offset..],
-                    cursor::focused(&self.tabs, &self.input.focus),
-                    self.cursor.visible(),
-                    rows.range(),
+                    bar_height,
+                    draw,
+                    (
+                        cursor::focused(&self.tabs, &self.input.focus),
+                        self.cursor.visible(),
+                    ),
                 )?;
             }
-            selection_overlay::draw_rows(
+            selection_overlay::draw_gl(
                 tab,
                 content_size,
                 (self.raster.cell_width, self.raster.cell_height),
-                &mut self.pixels[content_offset..],
-                rows.range(),
+                bar_height,
+                draw,
             )?;
+            if !selecting
+                && let Some(ime) = &mut self.ime
+                && let Some(preedit) = &mut ime.preedit
+            {
+                let preedit = preedit.preedit(&ime.state, &self.input.focus);
+                self.raster.paint_preedit(
+                    terminal,
+                    content_size,
+                    &mut crate::renderer::raster::Canvas::Gl(draw, (0, bar_height)),
+                    preedit,
+                )?;
+            }
         }
-        if !selecting
-            && let Some(ime) = &mut self.ime
-            && let Some(preedit) = &mut ime.preedit
-        {
-            let preedit = preedit.preedit(&ime.state, &self.input.focus);
-            self.raster.draw_preedit(
-                terminal,
-                content_size,
-                &mut self.pixels[content_offset..],
-                preedit,
-            )?;
-        }
-        let layout = self.tab_layout();
-        if plan.bar {
-            layout.draw(
-                &self.tabs,
-                &mut self.raster,
-                self.paint.buffer_size,
-                &mut self.pixels[..content_offset],
-            )?;
-        }
+        layout.draw_gl(&self.tabs, &mut self.raster, width, draw)?;
         if prompt.is_none()
             && let Some(notice) = notice
         {
-            notice::draw(
-                &mut self.raster,
-                self.paint.buffer_size,
-                &mut self.pixels,
-                notice,
-            )?;
+            notice::draw_gl(&mut self.raster, self.paint.buffer_size, draw, notice)?;
         }
         let presented = if prompt.is_some()
-            && paste::draw_prompt(&mut self.raster, self.paint.buffer_size, &mut self.pixels)?
+            && paste::draw_gl(&mut self.raster, self.paint.buffer_size, draw)?
         {
             prompt
         } else {
             None
         };
         if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
-            menu.draw(layout, &mut self.raster, width, &mut self.pixels)?;
+            menu.draw_gl(layout, &mut self.raster, draw)?;
         }
-        let slot = self.slots[index].as_mut().ok_or("frame slot unavailable")?;
-        if let Some(stale) = self.damage.stale(index) {
-            write_frame_rows(&slot.file, &self.pixels, width, stale)?;
-        }
-        let surface = self.surface.as_ref().ok_or("surface unavailable")?;
+        draw.flush()?;
+        draw.release_image();
         surface.set_buffer_scale(self.paint.scale as i32);
-        surface.attach(Some(&slot.buffer), 0, 0);
-        for band in plan.surface.into_iter().flatten() {
-            surface.damage_buffer(
-                0,
-                band.start as i32,
-                width as i32,
-                (band.end - band.start) as i32,
-            );
-        }
-        // A configure can require a response while the compositor withholds the old
-        // frame callback. Reuse that one callback instead of accumulating more.
         if !self.paint.frame_pending {
             surface.frame(qh, ());
         }
-        surface.commit();
-        slot.busy = true;
-        self.damage.submitted(index);
+        window.present()?;
         if !selecting {
             self.tabs
                 .get_mut(active)
@@ -1025,7 +951,7 @@ impl Runtime {
             self.tabs.sync_presented();
         }
         self.paint.submitted();
-        self.benchmark_frames.submitted();
+        self.benchmark_frames.submitted(started);
         self.presented_bar = Some(layout);
         if let Some(token) = &presented
             && self
@@ -1036,6 +962,28 @@ impl Runtime {
             eprintln!("Ptyra paste: confirmation shown");
         }
         self.presented_paste = presented;
+        Ok(())
+    }
+    fn capture_selection_frame(&mut self, cursor: (bool, bool)) -> Result<()> {
+        if !self.selection_input.needs_capture() {
+            return Ok(());
+        }
+        let tab = self
+            .tabs
+            .active()
+            .and_then(|id| self.tabs.get(id))
+            .ok_or("selection unavailable")?;
+        let (origin, size) = self.content_geometry();
+        let draw = self
+            .gl
+            .as_mut()
+            .ok_or("OpenGL window unavailable")?
+            .begin(self.paint.buffer_size, self.raster.glyph_generation())?;
+        self.raster
+            .draw_gl(tab.terminal(), size, origin, draw, cursor)?;
+        draw.freeze_content(size)?;
+        draw.release_image();
+        self.selection_input.mark_captured(size);
         Ok(())
     }
     fn fail(&mut self, error: &'static str) {
@@ -1089,13 +1037,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Runtime {
                         .outputs
                         .insert(name, registry.bind(name, version.min(4), qh, name));
                 }
-                "wl_shm" if state.shm.is_none() => {
-                    state.shm = Some(registry.bind(name, 1, qh, ()));
-                    state.globals[1] = name;
-                }
                 "xdg_wm_base" if state.wm.is_none() => {
                     state.wm = Some(registry.bind(name, 1, qh, ()));
-                    state.globals[2] = name;
+                    state.globals[1] = name;
                 }
                 "wl_seat" if version >= 5 && state.seat.is_none() => {
                     state.seat = Some(registry.bind(name, version.min(7), qh, ()));
@@ -1233,20 +1177,6 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Runtime {
         }
     }
 }
-impl Dispatch<wl_buffer::WlBuffer, usize> for Runtime {
-    fn event(
-        state: &mut Self,
-        _: &wl_buffer::WlBuffer,
-        _: wl_buffer::Event,
-        index: &usize,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let Some(slot) = &mut state.slots[*index] {
-            slot.busy = false;
-        }
-    }
-}
 impl Dispatch<wl_callback::WlCallback, ()> for Runtime {
     fn event(
         state: &mut Self,
@@ -1260,8 +1190,6 @@ impl Dispatch<wl_callback::WlCallback, ()> for Runtime {
     }
 }
 delegate_noop!(Runtime: ignore wl_compositor::WlCompositor);
-delegate_noop!(Runtime: ignore wl_shm::WlShm);
-delegate_noop!(Runtime: ignore wl_shm_pool::WlShmPool);
 
 #[cfg(test)]
 mod tests {

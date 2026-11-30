@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod hyperlink;
 pub mod ime;
 pub mod input;
+#[cfg(target_os = "linux")]
 pub mod install;
 pub mod keymap;
 pub mod kitty;
@@ -16,8 +17,10 @@ pub mod kitty;
 pub mod pty;
 pub mod renderer;
 pub mod repeat;
+#[cfg(target_os = "linux")]
 pub mod runtime;
 pub mod selection;
+#[cfg(target_os = "linux")]
 pub mod shell;
 pub mod tabs;
 pub mod terminal;

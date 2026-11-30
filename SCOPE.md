@@ -100,7 +100,7 @@ Sway / Wayland compositor
 | Event loop | `calloop` 或功能相同方案 | Event-driven，無固定忙等 |
 | Terminal Core | `alacritty_terminal` | 不承諾現成 Kitty Graphics support |
 | Fonts | Fontconfig + 候選 glyph rasterizer | 需要 CJK fallback、monospace metrics |
-| Renderer | `wl_shm` baseline，EGL/GLES 比較 | 由同機 CPU/PSS/穩定性決定 |
+| Renderer | Linux Wayland / EGL / OpenGL ES 3.0 | 共用 grid/glyph 繪圖支援 desktop GL 3.3；未提供 Windows runtime |
 | Config | TOML | 不依賴 GUI framework |
 
 Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾零 C dependencies。
@@ -169,7 +169,7 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux native libraries。唔承諾�
 - Event-driven rendering；Window 冇變化唔應持續 redraw。
 - 可共享 glyph cache；Scrollback、Clipboard、Graphics 都要有上限。
 - 字型測試包括繁體中文、double-width、combining marks、cursor alignment。
-- Renderer 選型先量度 `wl_shm` 同候選 GPU backend，再決定正式實作。
+- Linux runtime 唯一繪圖路徑係 OpenGL；CPU raster 留作比較基準。EGL 不可用時明確報錯，唔靜默切換 renderer。
 
 ### Provisional Targets（未實測）
 
@@ -239,7 +239,7 @@ Kitty 未完成唔應令基本 Terminal 使用受阻。不可喺未完成 Kitty 
 
 ## 12. Architecture Decisions Still Open
 
-- Renderer：`wl_shm` vs EGL/GLES；由同機測量決定。
+- Renderer：已按 TASK-224 選用 EGL/GLES；仍需真桌面長時間測試同資源量度。
 - Font backend：Rust rasterizer / Fontconfig-compatible 方案；由 CJK correctness、RAM 決定。
 - `alacritty_terminal` 版本、公共 API 同 Kitty 擴展點，需 PoC 驗證。
 - Clipboard text size default limit 同多行 Paste confirmation UX，需實測後確定。

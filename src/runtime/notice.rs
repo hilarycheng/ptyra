@@ -103,6 +103,7 @@ pub(super) fn height(size: (u32, u32), cell: (u32, u32), notice: Notice) -> u32 
     geometry(size, cell, notice).map_or(size.1.min(cell.1), |(_, _, height)| height)
 }
 
+#[cfg(test)]
 pub(super) fn draw(
     raster: &mut super::raster::Raster,
     size: (u32, u32),
@@ -124,13 +125,7 @@ pub(super) fn draw(
         }
         return Ok(());
     };
-    let mut terminal =
-        crate::terminal::Terminal::with_scrollback(crate::TabId(0), rows, columns, 0)
-            .map_err(|_| "notice allocation failed")?;
-    let text = format!("\x1b[30;43m\x1b[2J\x1b[H\x1b[?25l{}", notice.message());
-    terminal
-        .feed(crate::TabId(0), text.as_bytes())
-        .map_err(|_| "notice text rejected")?;
+    let terminal = surface(rows, columns, notice)?;
     let offset = (size.1 - height) as usize * size.0 as usize * 4;
     raster.draw(
         &terminal,
@@ -139,6 +134,37 @@ pub(super) fn draw(
         false,
         true,
     )
+}
+
+pub(super) fn draw_gl(
+    raster: &mut super::raster::Raster,
+    size: (u32, u32),
+    draw: &mut crate::renderer::opengl::Renderer,
+    notice: Notice,
+) -> super::Result<()> {
+    let Some((rows, columns, height)) =
+        geometry(size, (raster.cell_width, raster.cell_height), notice)
+    else {
+        let h = size.1.min(raster.cell_height);
+        return draw.solid((0, size.1 - h, size.0, h), raster.palette.ansi[3]);
+    };
+    raster.draw_gl_patch(
+        &surface(rows, columns, notice)?,
+        (size.0, height),
+        (0, size.1 - height),
+        draw,
+    )
+}
+
+fn surface(rows: u16, columns: u16, notice: Notice) -> super::Result<crate::terminal::Terminal> {
+    let mut terminal =
+        crate::terminal::Terminal::with_scrollback(crate::TabId(0), rows, columns, 0)
+            .map_err(|_| "notice allocation failed")?;
+    let text = format!("\x1b[30;43m\x1b[2J\x1b[H\x1b[?25l{}", notice.message());
+    terminal
+        .feed(crate::TabId(0), text.as_bytes())
+        .map_err(|_| "notice text rejected")?;
+    Ok(terminal)
 }
 
 impl super::Runtime {

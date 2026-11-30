@@ -1,5 +1,12 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Native OpenGL renderer — TASK-224 (2026-11-30)
+
+- The native renderer uses [glow 0.16.0](https://github.com/grovesNL/glow) (MIT / Apache-2.0 / Zlib) for platform-neutral GL entry points; Linux uses [glutin 0.32.3](https://github.com/rust-windowing/glutin/tree/v0.32.3) (Apache-2.0) and [raw-window-handle 0.6.2](https://github.com/rust-windowing/raw-window-handle) (MIT / Apache-2.0 / Zlib) for Wayland/EGL context and surface creation. These are upstream-maintained window/GL interoperability crates with pinned versions. Only the glutin Wayland/EGL features are enabled, not X11/GLX. Wayland-client uses the dynamically loaded system backend for EGL interoperability.
+- New lock entries were compared with the [complete RustSec tree at 05e4504](https://github.com/RustSec/advisory-db/tree/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc). Nine advisory files matched by crate name; the pinned versions match the eight active records' patched ranges. The ninth, the old xml-rs record, was withdrawn and xml-rs is only used by the build-time GL binding generator on bundled registry data. This is a targeted advisory check, not a full Cargo/driver audit.
+- Native unsafe code is limited to the Wayland/EGL adapter and GL wrapper. The adapter pins its connection and surface, owns its context on the event-loop thread, releases GL objects while current and then releases EGL state before Wayland teardown. Fixed shaders contain no PTY text. Only bounded glyph masks and draw instances cross FFI; unpack layout is set explicitly and slice lengths are validated. No production readback, extra thread, configuration write, network access or terminal/input payload logging.
+- The GL atlas is one 2048 × 2048 R8 texture (4 MiB), max 4,096 entries and 4,096 batched instances; atlas reuse flushes queued draws before recycling coordinates. Font/scale changes invalidate the atlas. Window buffers retain the existing viewport limits, and driver allocation overhead is separate. A transient RGBA image texture is released after the frame and a bounded GPU-only selection snapshot is released on selection completion. GL errors stop presentation rather than falling back to CPU. CPU composition remains a reference for tests and the legacy benchmark probe.
+
 ## Optional EGL/GLES comparison probe — TASK-197（2026-11-13）
 
 - 只喺 `gles-probe` feature 使用 system `libEGL` / `libGLESv2`；冇新增 Cargo package，Cargo.lock 不變。

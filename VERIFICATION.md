@@ -1,5 +1,12 @@
 # Runtime task verification
 
+## TASK-224: OpenGL-only Linux runtime (2026-11-30)
+
+The Linux app presents via Wayland/EGL unconditionally. It no longer allocates a CPU-composited SHM frame or switches to CPU rendering for menus, paste confirmation, selection, preedit, notices, or Kitty graphics. Selection freeze is a bounded GPU-local copy with no readback; decoded image data uses a transient texture. CPU raster remains the fixture and legacy comparison reference. EGL initialization failure exits with an explicit error before spawning a shell.
+
+Verification covers workspace, format and Clippy, an AMD RX 6600 headless Sway run (text/styles, image placement, native menu, HiDPI, frozen selection, paste, keyboard and reconnect), an explicit missing-EGL run, a private Fcitx5 Cangjie session, and an EGL pixel comparison for both desktop OpenGL 3.3 core and GLES 3.0. The Windows library target shares the drawing code; a native Windows window, WGL, ConPTY and Windows input remain out of scope. No physical desktop long soak or 4K result is claimed.
+
+
 ## TASK-201（2026-11-13）
 
 ```text

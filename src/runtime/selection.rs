@@ -23,6 +23,7 @@ pub(super) struct SelectionInput {
     publish: bool,
     pub(super) limit: usize,
     pub(super) error: Option<&'static str>,
+    #[cfg(test)]
     frame: Vec<u8>,
     frame_size: Option<(u32, u32)>,
     pub(super) repaint: bool,
@@ -36,6 +37,7 @@ impl Default for SelectionInput {
             publish: false,
             limit: crate::clipboard::write::MAX_CLIPBOARD_BYTES,
             error: None,
+            #[cfg(test)]
             frame: Vec::new(),
             frame_size: None,
             repaint: false,
@@ -73,7 +75,10 @@ impl SelectionInput {
         self.click = None;
         self.publish = false;
         if let Some((id, screen, _)) = self.drag.take() {
-            self.frame = Vec::new();
+            #[cfg(test)]
+            {
+                self.frame = Vec::new();
+            }
             self.frame_size = None;
             self.repaint = true;
             if let Some(tab) = tabs.get_mut(id) {
@@ -95,6 +100,14 @@ impl SelectionInput {
             self.cancel(tabs);
         }
     }
+    pub(super) fn needs_capture(&self) -> bool {
+        self.drag.is_some() && self.frame_size.is_none()
+    }
+    pub(super) fn mark_captured(&mut self, size: (u32, u32)) {
+        self.frame_size = Some(size);
+        self.repaint = true;
+    }
+    #[cfg(test)]
     pub(super) fn capture_frame(
         &mut self,
         terminal: &crate::terminal::Terminal,
@@ -111,6 +124,7 @@ impl SelectionInput {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn draw_frozen_rows(
         &self,
         pixels: &mut [u8],
@@ -245,7 +259,10 @@ impl SelectionInput {
         }
         if matches!(action, SelectionAction::Release) {
             self.drag = None;
-            self.frame = Vec::new();
+            #[cfg(test)]
+            {
+                self.frame = Vec::new();
+            }
             self.frame_size = None;
             self.repaint = true;
         }

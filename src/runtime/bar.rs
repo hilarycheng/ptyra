@@ -83,6 +83,7 @@ impl Layout {
             .find(|item| column >= item.column && column < item.column + item.columns)?;
         tabs.get(item.tab).map(|_| item.tab)
     }
+    #[cfg(test)]
     pub fn draw<P: TabPty>(
         &self,
         tabs: &TabRegistry<P>,
@@ -90,6 +91,30 @@ impl Layout {
         size: (u32, u32),
         pixels: &mut [u8],
     ) -> Result<()> {
+        let strip = self.strip(tabs)?;
+        raster.draw(&strip, (size.0, self.height), pixels, false, true)
+    }
+
+    pub(super) fn draw_gl<P: TabPty>(
+        &self,
+        tabs: &TabRegistry<P>,
+        raster: &mut Raster,
+        width: u32,
+        renderer: &mut crate::renderer::opengl::Renderer,
+    ) -> Result<()> {
+        if self.height == 0 {
+            return Ok(());
+        }
+        raster.draw_gl(
+            &self.strip(tabs)?,
+            (width, self.height),
+            0,
+            renderer,
+            (false, true),
+        )
+    }
+
+    fn strip<P: TabPty>(&self, tabs: &TabRegistry<P>) -> Result<Terminal> {
         let mut strip = Terminal::with_scrollback(TabId(0), 1, self.columns, 0)
             .map_err(|_| "tab strip allocation failed")?;
         let mut bytes = String::from("\x1b[?25l");
@@ -122,7 +147,7 @@ impl Layout {
                 .feed(TabId(0), chunk)
                 .map_err(|_| "tab strip text rejected")?;
         }
-        raster.draw(&strip, (size.0, self.height), pixels, false, true)
+        Ok(strip)
     }
 }
 

@@ -353,19 +353,10 @@ impl Runtime {
         if let Some(error) = self.selection_input.error.take() {
             self.clipboard_error(error);
         }
-        if self
-            .tabs
-            .get(event.target.tab)
-            .and_then(|tab| tab.frozen_selection())
-            .is_some()
-            && let Err(error) = self.selection_input.capture_frame(
-                self.tabs.get(event.target.tab).unwrap().terminal(),
-                &mut self.raster,
-                size,
-                super::cursor::focused(&self.tabs, &self.input.focus),
-                self.cursor.visible(),
-            )
-        {
+        if let Err(error) = self.capture_selection_frame((
+            super::cursor::focused(&self.tabs, &self.input.focus),
+            self.cursor.visible(),
+        )) {
             self.selection_input.cancel(&mut self.tabs);
             self.clipboard_error(error);
         }

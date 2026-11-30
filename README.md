@@ -14,7 +14,7 @@ Ptyra focuses on low idle CPU use, bounded resource use, reliable copy and paste
 - Mouse selection supports dragging, double-click word selection, and triple-click line selection. Hold Shift to select locally when an application has enabled terminal mouse reporting.
 - Terminal output uses ANSI/VT behavior, including alternate screen, cursor styles, colors, and supported mouse and focus reporting.
 - Unicode text includes CJK-width and combining-mark handling. Child shells receive `TERM=ptyra` and a private bundled terminfo entry.
-- The application uses native Wayland surfaces and `wl_shm` rendering. Its UI does not use GTK, Qt, Electron, WebView, or XWayland.
+- The application uses native Wayland surfaces with OpenGL ES rendering. Its UI does not use GTK, Qt, Electron, WebView, or XWayland.
 
 ## Build and run
 
@@ -25,7 +25,21 @@ cargo build --release --locked
 ./target/release/ptyra
 ```
 
-The runtime requires Linux, a Wayland compositor with `xdg-shell` and `wl_shm`, a PTY, Fontconfig (`fc-match`), local fonts, and a shell. Chinese input requires compositor support with Fcitx5. Ptyra depends on native Linux, Wayland, font, and rendering libraries.
+The runtime requires Linux, a Wayland compositor with `xdg-shell`, a working EGL/OpenGL ES 3.0 stack, a PTY, Fontconfig (`fc-match`), local fonts, and a shell. Chinese input requires compositor support with Fcitx5. Ptyra depends on native Linux, Wayland, font, and rendering libraries.
+
+### OpenGL renderer
+
+Ptyra uses OpenGL for the terminal, tabs, selection, preedit, menus and Kitty images. The renderer caches character masks, batches draw calls, and does not upload a CPU-composited frame. The shared glyph/grid drawing supports desktop OpenGL 3.3 core as well as GLES 3.0; Linux uses Wayland/EGL. There is no Windows app yet.
+
+If EGL or the required GL context is unavailable, Ptyra reports the failure and exits. There is no CPU fallback. A software GL driver can still provide a context, but can be slower and use more CPU than a hardware driver.
+
+To compare against an older Ptyra CPU build in a private headless Sway session:
+
+```sh
+python3 tools/benchmark.py target/release/ptyra --compare-opengl   --cpu-binary /path/to/older/ptyra --output /tmp/ptyra-renderers.json
+```
+
+The harness defaults to Pixman for the compositor. Use `PTYRA_BENCHMARK_COMPOSITOR_RENDERER=gles2` and, if needed, `WLR_RENDER_DRM_DEVICE` for a hardware run. Timings measure draw and submission, not display latency.
 
 Use `SHELL` to select the shell executable. If it is unset, Ptyra uses `/bin/sh`. Hyperlinks open only after an explicit user action.
 

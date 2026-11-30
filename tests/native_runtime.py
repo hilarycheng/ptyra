@@ -155,7 +155,7 @@ def main():
         keymap = root / "keymap.xkb"
         source = 'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; xkb_types { include "complete" }; xkb_compatibility { include "complete" }; xkb_symbols { include "pc+us+inet(evdev)" }; };'
         subprocess.run(["xkbcomp", "-xkb", "-", str(keymap)], input=source.encode(), capture_output=True, check=True)
-        env = dict(os.environ, XDG_RUNTIME_DIR=folder, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+        env = dict(os.environ, XDG_RUNTIME_DIR=folder, WLR_BACKENDS="headless", WLR_RENDERER=os.environ.get("PTYRA_TEST_COMPOSITOR_RENDERER", "pixman"), WLR_LIBINPUT_NO_DEVICES="1")
         for key in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK", "WAYLAND_DEBUG"]:
             env.pop(key, None)
         with open(root / "sway.log", "w") as log:
@@ -197,6 +197,24 @@ def main():
             if os.environ.get("PTYRA_TEST_HYPERLINK"):
                 from native_hyperlink import prepare_opener
                 prepare_opener(root, env)
+            renderer_test = os.environ.get("PTYRA_TEST_RENDERER")
+            if renderer_test == "unavailable":
+                env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(root / "missing-egl.json")
+                failed = subprocess.run(
+                    [binary, "--config", str(root / "test.toml")],
+                    env=env, capture_output=True, text=True, timeout=5,
+                )
+                assert failed.returncode != 0, failed.stderr
+                assert "Wayland EGL display unavailable" in failed.stderr, failed.stderr
+                print("PASS: unavailable EGL exits with a clear error, with no CPU fallback")
+                return
+            if renderer_test:
+                assert renderer_test == "opengl"
+
+            def check_renderer_log():
+                content = (root / "app.log").read_text()
+                assert "Ptyra renderer: OpenGL active" in content, content
+
             keyboard = Keyboard(display, keymap.read_bytes())
             with open(root / "app.log", "w") as log:
                 app = subprocess.Popen([binary, "--config", str(root / "test.toml")], env=env, stdout=log, stderr=log)
@@ -933,6 +951,7 @@ finally:
             keyboard.tap(28)
             keyboard.sync()
             assert app.wait(timeout=5) == 0, (root / "app.log").read_text()
+            check_renderer_log()
             # Reconnect against the same compositor/keymap, catching shared FD offset regressions.
             for reconnect_index in range(2):
                 with open(root / "app.log", "w") as log:
@@ -949,6 +968,9 @@ finally:
                     keyboard.tap(28)
                 keyboard.sync()
                 assert app.wait(timeout=5) == 0, (root / "app.log").read_text()
+                check_renderer_log()
+            if renderer_test:
+                print(f"PASS: verified {renderer_test} backend through window, input and reconnect")
             print("PASS: reconnect twice; real Wayland keyboard, Enter, Backspace, arrows, Ctrl+C, repeat/focus, rendered PTY output and exit")
         except Exception:
             if (root / "app.log").exists():

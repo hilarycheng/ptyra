@@ -115,13 +115,21 @@ impl Menu {
         Command::None
     }
 
-    pub(super) fn draw(
+    pub(super) fn draw_gl(
         &self,
         layout: &Layout,
         raster: &mut Raster,
-        stride: u32,
-        pixels: &mut [u8],
+        draw: &mut crate::renderer::opengl::Renderer,
     ) -> Result<()> {
+        raster.draw_gl_patch(
+            &self.surface(layout)?,
+            (layout.width, layout.height),
+            (layout.x, layout.y),
+            draw,
+        )
+    }
+
+    fn surface(&self, layout: &Layout) -> Result<Terminal> {
         let columns = (layout.width / layout.cell.0) as u16;
         let rows = (layout.height / layout.cell.1) as u16;
         let mut surface = Terminal::with_scrollback(TabId(0), rows, columns, 0)
@@ -157,26 +165,7 @@ impl Menu {
                 .feed(TabId(0), chunk)
                 .map_err(|_| "menu text rejected")?;
         }
-        let mut overlay = Vec::new();
-        super::resize_frame_pixels(
-            &mut overlay,
-            layout.width as usize * layout.height as usize * 4,
-        )?;
-        raster.draw(
-            &surface,
-            (layout.width, layout.height),
-            &mut overlay,
-            false,
-            false,
-        )?;
-        for (dy, line) in overlay.chunks_exact(layout.width as usize * 4).enumerate() {
-            let offset = ((layout.y as usize + dy) * stride as usize + layout.x as usize) * 4;
-            pixels
-                .get_mut(offset..offset + line.len())
-                .ok_or("invalid menu bounds")?
-                .copy_from_slice(line);
-        }
-        Ok(())
+        Ok(surface)
     }
 }
 
