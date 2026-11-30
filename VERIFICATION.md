@@ -721,3 +721,9 @@ Full browser-to-terminal Clipboard, real desktop candidate placement, Codex inte
 
 - Three menu-focused Rust tests passed. The native Sway 1.10.1 headless test passed for mouse reporting, Shift/right-click override, visible context menu, Escape and exact PTY bytes. Unimplemented actions are visibly unavailable.
 - No live desktop session or user settings were changed.
+
+## TASK-206 — isolated Check TERM verification (2026-11-30)
+
+- Workspace regression: 366 passed, 2 opt-in tests ignored. The isolated OpenSSH opt-in test passed separately with temporary identities and no listener. It covered real infocmp, missing tools and an indeterminate lookup. No external SSH host was contacted.
+- Sway 1.10.1 headless UI: opening the preview and cancelling sent nothing; explicit confirmation ran exactly four lookups and a parsed reply enabled a fresh query. Context-menu, mouse ownership and PTY keyboard regression also passed. Format, Clippy and build passed.
+- No TERM application, automatic query, user configuration change or desktop session restart. An actual external host and old Unix remain unverified.

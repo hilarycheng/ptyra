@@ -1,11 +1,15 @@
 //! Native context menu. Geometry is shared by drawing and pointer hit testing.
+use super::ssh::{self, Entry, Query, QueryState, TERMS};
+mod ssh_page;
 use super::{Result, Runtime, damage::Band, pointer, raster::Raster};
 use crate::{TabId, input::Point, keymap::TranslatedKey, terminal::Terminal};
+use ssh_page::SshPage;
 use unicode_width::UnicodeWidthChar;
 
 const ENTRIES: [&str; 4] = ["Settings", "SSH Session", "Help", "About"];
 
 pub(super) struct Menu {
+    ssh: Option<SshPage>,
     anchor: Point,
     selected: usize,
 }
@@ -14,6 +18,9 @@ pub(super) struct Menu {
 enum Command {
     None,
     Close,
+    OpenSsh,
+    PrepareQuery,
+    ConfirmQuery,
 }
 
 pub(super) struct Layout {
@@ -41,13 +48,14 @@ impl Layout {
 impl Menu {
     pub(super) fn new(anchor: Point) -> Self {
         Self {
+            ssh: None,
             anchor,
             selected: 0,
         }
     }
 
     pub(super) fn layout(&self, size: (u32, u32), cell: (u32, u32)) -> Option<Layout> {
-        let cols = (size.0 / cell.0).min(29);
+        let cols = (size.0 / cell.0).min(if self.ssh.is_some() { 96 } else { 29 });
         let rows = (size.1 / cell.1).min(self.count() as u32);
         if cols < 2 || rows == 0 {
             return None;
@@ -64,12 +72,30 @@ impl Menu {
         })
     }
 
+    pub(super) fn ssh_query(&self) -> Option<&Query> {
+        self.ssh.as_ref()?.query.as_ref()
+    }
+
+    pub(super) fn ssh_query_mut(&mut self) -> Option<&mut Query> {
+        self.ssh.as_mut()?.query.as_mut()
+    }
+
     fn count(&self) -> usize {
-        ENTRIES.len()
+        self.ssh
+            .as_ref()
+            .map_or(ENTRIES.len(), |page| page.rows().len())
     }
 
     fn activate(&self) -> Command {
-        Command::None
+        if let Some(page) = &self.ssh {
+            page.rows()
+                .get(self.selected)
+                .map_or(Command::None, |(_, cmd)| *cmd)
+        } else if self.selected == 1 {
+            Command::OpenSsh
+        } else {
+            Command::None
+        }
     }
 
     fn key(&mut self, symbol: u32) -> Command {
@@ -101,9 +127,16 @@ impl Menu {
         let mut surface = Terminal::with_scrollback(TabId(0), rows, columns, 0)
             .map_err(|_| "menu allocation failed")?;
         let mut text = String::from("\x1b[?25l");
+        let ssh_rows = self.ssh.as_ref().map_or_else(Vec::new, SshPage::rows);
         for row in 0..usize::from(rows) {
             let index = layout.first + row;
-            let label = format!(" {} (unavailable)", ENTRIES[index]);
+            let label = if self.ssh.is_some() {
+                format!(" {}", ssh_rows[index].0)
+            } else if index == 1 {
+                " SSH Session".into()
+            } else {
+                format!(" {} (unavailable)", ENTRIES[index])
+            };
             let style = if index == self.selected {
                 "30;47"
             } else {
@@ -148,7 +181,62 @@ impl Menu {
 }
 
 // Wrap by terminal cell width so long config paths stay readable in narrow windows.
+fn wrap_text(text: &str, columns: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut used = 0;
+    for ch in text.chars() {
+        let width = ch.width().unwrap_or(0);
+        if ch == '\n' || (used > 0 && used + width > columns.max(1)) {
+            lines.push(String::new());
+            used = 0;
+        }
+        if !ch.is_control() {
+            lines.last_mut().unwrap().push(ch);
+            used += width;
+        }
+    }
+    lines
+}
+
 impl Runtime {
+    fn menu_command(&mut self, command: Command) {
+        match command {
+            Command::None => {}
+            Command::Close => self.close_menu(),
+            Command::OpenSsh => {
+                if let Some(menu) = &mut self.menu {
+                    let columns = (self.paint.buffer_size.0 / self.raster.cell_width).clamp(2, 96);
+                    menu.ssh = Some(SshPage::new(columns as usize - 1));
+                    menu.selected = 0;
+                }
+            }
+            Command::PrepareQuery => {
+                let Some(tab) = self.tabs.active() else {
+                    return;
+                };
+                let Some(menu) = &mut self.menu else { return };
+                let Some(page) = &mut menu.ssh else { return };
+                match ssh::nonce() {
+                    Ok(marker) => {
+                        page.query = Some(Query::new(tab, marker));
+                        page.error = None;
+                    }
+                    Err(reason) => {
+                        page.query = None;
+                        page.error = Some(reason);
+                    }
+                }
+                menu.selected = 0;
+            }
+            Command::ConfirmQuery => {
+                self.begin_ssh_query();
+                if let Some(menu) = &mut self.menu {
+                    menu.selected = 0;
+                }
+            }
+        }
+    }
+
     pub(super) fn close_menu(&mut self) {
         if self.menu.take().is_some() {
             self.input.repeat.cancel();
@@ -159,10 +247,9 @@ impl Runtime {
 
     pub(super) fn menu_key(&mut self, key: &TranslatedKey) {
         let Some(menu) = &mut self.menu else { return };
-        if let Some(&symbol) = key.keysyms.first()
-            && menu.key(symbol) == Command::Close
-        {
-            self.close_menu();
+        if let Some(&symbol) = key.keysyms.first() {
+            let command = menu.key(symbol);
+            self.menu_command(command);
         }
         self.paint.dirty = true;
     }
@@ -182,7 +269,7 @@ impl Runtime {
                 ..
             }
         );
-        if !click && !matches!(event.kind, pointer::Kind::Motion) {
+        if !click && (!matches!(event.kind, pointer::Kind::Motion) || menu.ssh.is_some()) {
             return;
         }
         let layout = menu.layout(
@@ -194,7 +281,18 @@ impl Runtime {
             .and_then(|layout| layout.hit(event.position))
         {
             menu.selected = index;
-        } else if click {
+            if click {
+                let command = menu.activate();
+                self.menu_command(command);
+            }
+        } else if click
+            && layout.as_ref().is_none_or(|l| {
+                event.position.x() < f64::from(l.x)
+                    || event.position.x() >= f64::from(l.x + l.width)
+                    || event.position.y() < f64::from(l.y)
+                    || event.position.y() >= f64::from(l.y + l.height)
+            })
+        {
             self.close_menu();
         }
         self.paint.dirty = true;
@@ -204,6 +302,25 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ssh_menu_requires_preview_and_separate_confirmation() {
+        let mut menu = Menu::new(Point::new(0., 0.).unwrap());
+        menu.selected = 1;
+        assert_eq!(menu.activate(), Command::OpenSsh);
+        menu.ssh = Some(SshPage::new(32));
+        menu.selected = 0;
+        assert_eq!(menu.activate(), Command::PrepareQuery);
+        menu.ssh.as_mut().unwrap().query = Some(Query::new(TabId(5), 26));
+        let preview = menu.ssh.as_ref().unwrap().rows();
+        assert!(preview.iter().any(|(text, _)| text.contains("infocmp")));
+        assert_eq!(menu.activate(), Command::None);
+        menu.selected = preview
+            .iter()
+            .position(|(_, cmd)| cmd == &Command::ConfirmQuery)
+            .unwrap();
+        assert_eq!(menu.activate(), Command::ConfirmQuery);
+    }
+
     #[test]
     fn runtime_context_menu_preserves_input_ownership() {
         let mut menu = Menu::new(Point::new(300., 200.).unwrap());

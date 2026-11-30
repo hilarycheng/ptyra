@@ -108,6 +108,14 @@ impl super::Runtime {
     pub(super) fn stop_session(&mut self, id: TabId, failure: crate::tabs::SessionFailure) {
         self.tabs.stop_session(id, failure);
         if self
+            .menu
+            .as_ref()
+            .and_then(super::menu::Menu::ssh_query)
+            .is_some_and(|query| query.tab == id)
+        {
+            self.close_menu();
+        }
+        if self
             .paste
             .as_ref()
             .is_some_and(|paste| paste.target.tab == id)

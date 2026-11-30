@@ -925,7 +925,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 只喺 user 按 Save 後寫入既有 config loader 使用嘅 user config 路徑；UI 顯示目的地。只更新已編輯欄位，保留其他設定同 comments；原檔無法安全解析、被外部修改或路徑係不安全 symlink 時報錯，唔靜默覆寫。使用同目錄暫存檔同 atomic replacement；失敗保留原檔，成功後 loader 可重新解析；唔寫 system-wide config。冇 config 時可建立 user config；清楚區分已套用、已儲存同待重開狀態。
   - **Verification:** Fake filesystem 注入 write／replace failure；臨時目錄測首次儲存、保留未編輯內容、外部修改、symlink 同 load round-trip。唔用真 user config 作測試。
 
-- [ ] **TASK-206 — User 主動查詢目前 SSH session 嘅 TERM entries**
+- [x] **TASK-206 — User 主動查詢目前 SSH session 嘅 TERM entries**
   - **Dependencies:** `TASK-006`, `TASK-132`, `TASK-133`, `TASK-134`, `TASK-135`, `TASK-160`, `TASK-193`, `TASK-203` | **Unit Test:** `ssh_term_query_is_explicit_bounded_and_tab_bound`
   - **Done:** SSH Session → Check TERM 顯示將執行嘅固定查詢同限制；user 確認目前係 remote POSIX-compatible shell prompt 後先發送。利用 remote 已有 `infocmp` 檢查固定候選 `ptyra`、`xterm-256color`、`xterm`、`vt100`，唔聲稱列出全部 TERM；唔安裝 software、寫 remote 檔案或修改 `.profile`。用每次查詢獨立 marker 同有界 parser 識別結果；區分 entry 存在、不存在、工具缺席、無法判定同 timeout。結果只代表 database entries，唔係 SSH 身份或 terminal compatibility 證明；唔自動選取或 Apply。
   - **Verification:** Fake PTY stream／clock 覆蓋 split chunks、echo／混合 output、舊 marker、malformed／超量結果、timeout 同重複操作；pending query 綁定原 Tab 同 lifecycle，切 Tab／失焦／關 Tab／child exit 取消待處理結果，唔向其他 session 發送內容或自動發送取消鍵。唔記錄 PTY 內容；真 SSH 另驗證有／無 infocmp、舊 Unix 同不支援 shell 嘅明確失敗行為。

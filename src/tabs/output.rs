@@ -55,6 +55,16 @@ impl<P: TabPtyRead> TabRegistry<P> {
         buffer: &mut [u8],
         mut report: impl FnMut(TabId, Result<PtyReadResult, AppError>),
     ) -> Result<usize, AppError> {
+        self.drain_ready_observed(ready, buffer, |id, result, _| report(id, result))
+    }
+
+    /// Expose only bytes already accepted by the originating terminal, before buffer reuse.
+    pub(crate) fn drain_ready_observed(
+        &mut self,
+        ready: &[TabId],
+        buffer: &mut [u8],
+        mut report: impl FnMut(TabId, Result<PtyReadResult, AppError>, &[u8]),
+    ) -> Result<usize, AppError> {
         if ready.len() > super::MAX_TABS || buffer.is_empty() {
             return Err(AppError::new(Component::Pty, ErrorKind::InvalidInput));
         }
@@ -68,7 +78,14 @@ impl<P: TabPtyRead> TabRegistry<P> {
                 if let Err(error) = result {
                     self.stop_session(id, super::SessionFailure::from_error(error));
                 }
-                report(id, result);
+                let data = match result {
+                    Ok(PtyReadResult {
+                        status: PtyReadStatus::Data(n),
+                        ..
+                    }) => &buffer[..n],
+                    _ => &[],
+                };
+                report(id, result, data);
                 reads += 1;
                 if reads == MAX_READS_PER_TICK {
                     break;
@@ -196,6 +213,40 @@ mod tests {
                 status,
             })
         }
+    }
+
+    #[test]
+    fn ready_output_observer_sees_only_each_tabs_fresh_bytes() {
+        let ids = [TabId(1), TabId(2)];
+        let mut tabs = TabRegistry::with_scrollback(0).unwrap();
+        for (id, bytes) in ids.into_iter().zip([b"abcd".as_slice(), b"x"]) {
+            tabs.insert(id, 2, 16).unwrap();
+            tabs.attach_pty(FakePty {
+                tab: id,
+                steps: [Some(bytes.to_vec()), None].into(),
+            })
+            .unwrap();
+        }
+        let mut buffer = [0xff; 32];
+        let mut observed = vec![];
+        for _ in 0..3 {
+            tabs.drain_ready_observed(&ids, &mut buffer, |id, result, data| {
+                result.unwrap();
+                observed.push((id, data.to_vec()));
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            observed,
+            [
+                (ids[0], b"abcd".to_vec()),
+                (ids[1], b"x".to_vec()),
+                (ids[0], vec![]),
+                (ids[1], vec![]),
+                (ids[0], vec![]),
+                (ids[1], vec![])
+            ]
+        );
     }
 
     #[test]

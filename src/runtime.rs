@@ -31,6 +31,7 @@ mod scroll;
 mod selection;
 mod selection_overlay;
 mod sessions;
+mod ssh;
 mod sync;
 use crate::pty::{PtyReadStatus, PtySession, PtySize, PtySpawnRequest};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -317,6 +318,9 @@ pub fn run(config: crate::config::Config) -> Result<()> {
         sync::refresh(&mut app.tabs, &app.clock);
         app.sync_terminal()?;
         app.read_output(&qh)?;
+        if let Some(query) = app.menu.as_mut().and_then(menu::Menu::ssh_query_mut) {
+            app.paint.dirty |= query.expire(&app.clock);
+        }
         let sync_deadline = sync::refresh(&mut app.tabs, &app.clock);
         let copy_failed = app.clipboard.pump_sends();
         let primary_failed = app.primary.pump_sends();
@@ -435,6 +439,12 @@ pub fn run(config: crate::config::Config) -> Result<()> {
             .as_ref()
             .and_then(|map| app.input.repeat.deadline(&app.input.focus, map))
             .into_iter()
+            .chain(
+                app.menu
+                    .as_ref()
+                    .and_then(menu::Menu::ssh_query)
+                    .and_then(ssh::Query::deadline),
+            )
             .chain(sync_deadline)
             .chain(app.cursor.deadline())
             .map(|deadline| deadline.remaining(&app.clock))
@@ -557,6 +567,38 @@ impl Runtime {
             .and_then(|tab| tab.terminal().mode())
             .is_some_and(|mode| mode.contains(alacritty_terminal::term::TermMode::APP_KEYPAD))
     }
+    fn begin_ssh_query(&mut self) {
+        let Some(query) = self.menu.as_mut().and_then(menu::Menu::ssh_query_mut) else {
+            return;
+        };
+        let id = query.tab;
+        if self.tabs.active() != Some(id)
+            || self
+                .input
+                .focus
+                .target()
+                .is_none_or(|target| target.tab != id)
+        {
+            self.close_menu();
+            return;
+        }
+        let Some(command) = query.begin(id, true, &self.clock) else {
+            return;
+        };
+        let accepted = self.paste.is_none()
+            && self
+                .tabs
+                .get_mut(id)
+                .and_then(|tab| tab.pty_mut())
+                .is_some_and(|pty| {
+                    pty.tab() == id && !pty.has_paste() && pty.enqueue_write(&command).is_ok()
+                });
+        if !accepted {
+            query.rejected();
+        }
+        self.paint.dirty = true;
+    }
+
     fn enqueue_input(&mut self, bytes: Option<Vec<u8>>) {
         let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) else {
             return;
@@ -667,8 +709,14 @@ impl Runtime {
             .collect();
         let mut bytes = [0; crate::pty::MAX_PTY_READ_BYTES];
         let mut results = Vec::new();
+        let mut query = self.menu.as_mut().and_then(menu::Menu::ssh_query_mut);
         self.tabs
-            .drain_ready(&self.ready_pty, &mut bytes, |id, result| {
+            .drain_ready_observed(&self.ready_pty, &mut bytes, |id, result, data| {
+                if !data.is_empty()
+                    && let Some(query) = query.as_deref_mut()
+                {
+                    self.paint.dirty |= query.feed(id, data, &self.clock);
+                }
                 results.push((id, result))
             })
             .map_err(|_| "PTY dispatch failed")?;

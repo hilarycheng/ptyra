@@ -183,7 +183,7 @@ def main():
             env["SHELL"] = str(wrapper)
             if os.environ.get("PTYRA_TEST_TRACE"):
                 env["PTYRA_TRACE_INPUT"] = "1"
-            if os.environ.get("PTYRA_TEST_MOUSE") or os.environ.get("PTYRA_TEST_POINTER") or os.environ.get("PTYRA_TEST_CLIPBOARD_RECEIVE") or os.environ.get("PTYRA_TEST_SCROLL") or os.environ.get("PTYRA_TEST_HISTORY_SELECTION") or os.environ.get("PTYRA_TEST_MENU"):
+            if os.environ.get("PTYRA_TEST_MOUSE") or os.environ.get("PTYRA_TEST_POINTER") or os.environ.get("PTYRA_TEST_CLIPBOARD_RECEIVE") or os.environ.get("PTYRA_TEST_SCROLL") or os.environ.get("PTYRA_TEST_HISTORY_SELECTION") or os.environ.get("PTYRA_TEST_MENU") or os.environ.get("PTYRA_TEST_SSH_QUERY"):
                 env["PTYRA_TRACE_POINTER"] = "1"
             if os.environ.get("PTYRA_TEST_CLIPBOARD_DEVICE") or os.environ.get("PTYRA_TEST_PRIMARY") or os.environ.get("PTYRA_TEST_NO_PRIMARY"):
                 env["PTYRA_TRACE_CLIPBOARD"] = "1"
@@ -312,6 +312,9 @@ def main():
             if os.environ.get("PTYRA_TEST_MENU"):
                 from native_menu import check_menu
                 check_menu(root, env, keyboard, wait_until, u32)
+            if os.environ.get("PTYRA_TEST_SSH_QUERY"):
+                from native_ssh_menu import check_ssh_query
+                check_ssh_query(root, env, keyboard)
             if os.environ.get("PTYRA_TEST_SELECTION_SNAPSHOT"):
                 from native_selection_snapshot import check_selection_snapshot
                 check_selection_snapshot(root, env, keyboard, wait_until, ipc, nodes, u32)
