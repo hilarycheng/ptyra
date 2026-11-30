@@ -1,7 +1,12 @@
 //! Windows ConPTY ownership and bounded asynchronous byte transport.
 #[cfg(target_os = "windows")]
+#[path = "exit.rs"]
+mod exit;
+#[cfg(target_os = "windows")]
 #[path = "read.rs"]
 mod read;
+#[cfg(target_os = "windows")]
+pub use exit::PtyExitError;
 #[cfg(target_os = "windows")]
 #[path = "resize.rs"]
 mod resize;
@@ -24,10 +29,14 @@ pub use write::{
 #[cfg(target_os = "windows")]
 #[path = "windows_native.rs"]
 mod native;
+#[path = "windows_shutdown.rs"]
+mod shutdown;
 #[path = "windows_io.rs"]
 mod transport;
 #[cfg(target_os = "windows")]
 pub use native::{PtySession, PtySpawnRequest, default_shell};
+#[cfg(target_os = "windows")]
+pub use shutdown::ShutdownStatus;
 
 use crate::{
     TabId,

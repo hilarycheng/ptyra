@@ -1,5 +1,35 @@
 # Runtime task verification
 
+## TASK-232：Windows ConPTY 退出及關閉回收（2026-11-30）
+
+```text
+TASK: TASK-232
+Status: DONE
+Dependencies: satisfied (TASK-230, TASK-025, TASK-134, TASK-135)
+Changed files: src/pty.rs, src/pty/{exit,windows,windows_native,windows_pipe,
+  windows_shutdown,windows_shutdown_native_tests}.rs, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_conpty_shutdown_is_bounded_and_tab_isolated -- --test-threads=1
+Result: PASS — Windows／Linux
+Workspace tests: PASS — Windows 236 unit、1 integration、2 doc；Linux 356 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows repeated close／exit code／drain／handle count headless PASS
+Security / Privacy impact: 只使用 owned handles；無 worker／新 dependency／payload log／global changes
+Known limitations: Pending session 需保留至 completion；Drop／舊 Windows／driver 不提供硬 deadline
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+使用者批准 TASK-232–233，逐項執行、驗證、標記及 commit／push；本節只包含 TASK-232。Base commit `732b57b`，環境沿用 TASK-231。兩平台順序執行，Windows process affinity 單 CPU、Linux `taskset` CPU `0`；Cargo jobs／test threads 都係 1，所有 tests／Clippy 用 `--locked --offline`。
+
+`try_wait`／`take_exit_event` 區分 child exit 同 EOF，保留 pipes 供 output drain；共用 Linux 嘅 once-only exit reducer。`begin_shutdown` 係明確 user close／app shutdown 取消入口，`poll_shutdown` 每次只 probe 各 pending operation／child 一次。取消 completion 同 child exit 未確認前保留資源；兩秒未完成回報 TimedOut，可保留 session 後續再確認。確認後關 read／write handles，再關 child／ConPTY；重複關閉安全，exit status 同 child ID 保留供 metadata 查詢。原 Tab 嘅 pending input 不會重送或轉去其他 session。
+
+Fake clock／backend 覆蓋 I/O 完成及 child exit 兩種先後次序、兩者仍 pending、每輪固定 probe 數量、兩秒 timeout、timeout 後完成、取消後 terminate 失敗／retry、重複 close 同另一個 backend 完全未被呼叫。`target/task232-red.log` 記錄尚未實作 lifecycle 時編譯失敗。
+
+Windows `windows_conpty_shutdown_headless` 先等真正 PowerShell 退出，再讀回固定 marker，驗合法 exit code 259、一次性 Tab exit event 同正常回收。持續輸出測試先讀到真正 128 個連續 `x`，再以同一 native overlapped adapter 配合獨立無 reader pipe 保證 pending write；保留原 ConPTY input handle，避免提前造成 EOF。連續 6 次關閉均確認 cancelled I/O、直接 child exit 1、Ptyra process handle count 回到基線；另一個 cmd session 仍執行。既有 spawn 部分失敗、resize、Unicode roundtrip 同 pipe backpressure 全部加跑。
+
+無新增 worker、dependency、global setting 或 payload logging。Explicit shutdown 路徑不阻塞等待 child／I/O；未完成就直接 Drop 仍需等待 kernel cancellation acknowledgement，唔當作安全逾時處理。ClosePseudoConsole 依 build 26100 非同步行為，舊 Windows／異常 driver 無硬 deadline 保證；唔提供 descendant sandbox。API／FFI 理由見 `DEPENDENCIES.md` TASK-232。
+
+Logs：`target/task232-windows-{target,native,workspace,clippy}.log`、`target/task232-linux-{target,workspace,clippy}.log`。Windows native tests 按 TASK-230 named pipe 限制喺 sandbox 外跑；既有 visible window、Linux EGL／owned SSH／fish probes 維持 ignored，未做實體桌面／舊 Windows／長時間 soak。
+
 ## TASK-231：Windows ConPTY 同步尺寸（2026-11-30）
 
 ```text

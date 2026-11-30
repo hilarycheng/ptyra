@@ -154,6 +154,26 @@ impl Operation {
     pub(super) fn event(&self) -> BorrowedHandle<'_> {
         self.event.as_handle()
     }
+    pub(super) fn pending_event(&self) -> Option<BorrowedHandle<'_>> {
+        self.pending.then(|| self.event())
+    }
+    pub(super) fn cancellation_done(&mut self) -> io::Result<bool> {
+        if !self.pending {
+            return Ok(true);
+        }
+        match self.complete() {
+            Ok(result) => Ok(result.is_some()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotConnected | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
 }
 impl PipeIo for Operation {
     fn start(&mut self, input: Option<&[u8]>) -> io::Result<Option<usize>> {

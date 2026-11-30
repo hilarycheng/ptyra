@@ -1,5 +1,12 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows ConPTY shutdown — TASK-232（2026-11-30）
+
+- 無新增 dependency／feature／worker；沿用 windows-sys 既有 Threading／IO bindings。`try_wait` 先以 owned process handle 零等待確認退出，再讀 exit code，避免將合法退出碼 259 誤當仍執行。共用一次性 exit event reducer，child exit 不關 pipe，保留 output drain。
+- `begin_shutdown` 明確取消 I/O 並要求終止直接 child；`poll_shutdown` 每次各探測一次 read、write、child。兩秒仍未完成回報 TimedOut，保留 ownership 供後續完成／重試，唔假稱 Closed。只有 kernel acknowledgement 同 child exit 均確認後，先關 pipe handles，再釋放 child／HPCON；重複關閉不重複釋放。`shutdown_events` 只提供仍 pending 嘅 events，避免已 signal 嘅完成事件造成忙等。
+- [TerminateProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess) 係非同步要求，唔等同 child 已退出；用 process wait 確認，唔按 PID 清理其他程序或 descendants。[ClosePseudoConsole](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole) 前先關 output pipe，避免 final-frame pipe deadlock；驗收平台 build 26100 嘅 close 為非同步。舊 Windows／壞 driver 冇硬 deadline 保證。
+- Explicit shutdown 正常路徑不以阻塞 wait 等 I/O／child。未完成時直接 Drop 仍沿用 TASK-230 kernel cancellation acknowledgement 及 best-effort child cleanup；caller 必須保留 Pending session，唔將逾時誤當已安全釋放。無 payload logging、global setting 修改或背景網絡。
+
 ## Windows ConPTY resize — TASK-231（2026-11-30）
 
 - 無新增 dependency、feature 或 lockfile 變更；沿用 TASK-229／230 嘅 windows-sys 同維護／授權查核，本次冇重跑完整漏洞審計。

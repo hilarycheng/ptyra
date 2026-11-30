@@ -1,6 +1,8 @@
 use super::*;
 use super::{
+    exit::ExitState,
     read::ReadState,
+    shutdown::{Shutdown, ShutdownBackend},
     transport::{Reader, Writer},
     write::WriteQueue,
 };
@@ -10,10 +12,13 @@ use std::{
     ffi::{OsStr, OsString, c_void},
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
+        process::ExitStatusExt,
     },
     path::{Path, PathBuf},
+    process::ExitStatus,
     ptr::{null, null_mut},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::HANDLE,
@@ -64,12 +69,17 @@ pub fn default_shell() -> io::Result<(PathBuf, Vec<OsString>)> {
 }
 
 pub struct PtySession {
-    reader: Reader<pipe::Operation>,
-    writer: Writer<pipe::Operation>,
+    reader: Option<Reader<pipe::Operation>>,
+    writer: Option<Writer<pipe::Operation>>,
     write_queue: WriteQueue,
     read_state: ReadState,
     owned: Spawned<Native>,
     resize_state: ResizeState,
+    exit_state: ExitState,
+    exit_status: Option<ExitStatus>,
+    shutdown: Shutdown,
+    clock: Instant,
+    child_id: u32,
 }
 impl PtySession {
     pub fn spawn(request: PtySpawnRequest<'_>) -> Result<Self, PtySpawnError> {
@@ -145,20 +155,26 @@ impl PtySession {
         let writer =
             Writer::new(pipe::Operation::new(owned.input.take().unwrap()).map_err(io_error)?);
         reader.prime().map_err(io_error)?;
+        let child_id = owned.child.as_ref().unwrap().id;
         Ok(Self {
-            reader,
-            writer,
+            reader: Some(reader),
+            writer: Some(writer),
             write_queue: WriteQueue::default(),
             read_state: ReadState::default(),
             owned,
             resize_state: ResizeState { size: request.size },
+            exit_state: ExitState::default(),
+            exit_status: None,
+            shutdown: Shutdown::default(),
+            clock: Instant::now(),
+            child_id,
         })
     }
     pub fn tab(&self) -> TabId {
         self.owned.tab
     }
     pub fn child_id(&self) -> u32 {
-        self.owned.child.as_ref().unwrap().id
+        self.child_id
     }
     pub fn current_size(&self) -> PtySize {
         self.resize_state.size
@@ -171,7 +187,7 @@ impl PtySession {
             self.owned.tab,
             size,
             || {
-                if !self.writer.open() {
+                if !self.writer.as_ref().is_some_and(Writer::open) {
                     return Ok(false);
                 }
                 let Some(child) = self.owned.child.as_ref() else {
@@ -206,24 +222,33 @@ impl PtySession {
     /// Register this manual-reset completion event while Some; drain through read_chunk.
     /// Buffered bytes keep it ready. EOF/errors remove the stream from the wait set.
     pub fn read_event(&self) -> Option<BorrowedHandle<'_>> {
-        self.reader.open().then(|| self.reader.pipe.event())
+        self.reader
+            .as_ref()
+            .filter(|reader| reader.open())
+            .map(|reader| reader.pipe.event())
     }
     /// Only wait while an asynchronous write is pending; enqueue/initial flush is explicit.
     pub fn write_event(&self) -> Option<BorrowedHandle<'_>> {
-        self.writer.pending().then(|| self.writer.pipe.event())
+        self.writer
+            .as_ref()
+            .filter(|writer| writer.pending())
+            .map(|writer| writer.pipe.event())
     }
     pub fn read_chunk(&mut self, buffer: &mut [u8]) -> Result<PtyReadResult, PtyReadError> {
         self.read_state
-            .read(self.owned.tab, Some(&mut self.reader), buffer)
+            .read(self.owned.tab, self.reader.as_mut(), buffer)
     }
     pub fn enqueue_write(&mut self, bytes: &[u8]) -> Result<PtyEnqueueResult, PtyWriteError> {
-        self.write_queue
-            .enqueue(self.owned.tab, self.writer.open(), bytes)
+        self.write_queue.enqueue(
+            self.owned.tab,
+            self.writer.as_ref().is_some_and(Writer::open),
+            bytes,
+        )
     }
     pub fn flush_write(&mut self) -> Result<PtyWriteResult, PtyWriteError> {
         self.write_queue.flush(
             self.owned.tab,
-            self.writer.open().then_some(&mut self.writer),
+            self.writer.as_mut().filter(|writer| writer.open()),
         )
     }
     pub fn pending_write_bytes(&self) -> usize {
@@ -232,10 +257,93 @@ impl PtySession {
     /// Irreversible, nonblocking I/O cancellation; never retries potentially delivered bytes.
     /// Pending input remains accounted until session drop; both directions stop accepting work.
     pub fn cancel_io(&mut self) -> Result<(), AppError> {
-        let read = self.reader.cancel();
-        let write = self.writer.cancel();
+        let read = self.reader.as_mut().map_or(Ok(()), Reader::cancel);
+        let write = self.writer.as_mut().map_or(Ok(()), Writer::cancel);
         read.and(write)
             .map_err(|error| AppError::from_io(Component::Pty, error))
+    }
+    /// Exit is independent of EOF: retain output and drain it before explicit shutdown.
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, AppError> {
+        if self.exit_status.is_none() {
+            self.exit_status = self
+                .owned
+                .child
+                .as_ref()
+                .map(Child::try_wait)
+                .transpose()
+                .map_err(|e| AppError::from_io(Component::Pty, e))?
+                .flatten();
+        }
+        Ok(self.exit_status)
+    }
+    pub fn take_exit_event(&mut self) -> Result<Option<crate::AppEvent>, PtyExitError> {
+        let status = self.try_wait().map_err(|error| PtyExitError {
+            tab: self.owned.tab,
+            error,
+        })?;
+        self.exit_state.take_event(self.owned.tab, || Ok(status))
+    }
+    pub fn process_event(&self) -> Option<BorrowedHandle<'_>> {
+        self.owned
+            .child
+            .as_ref()
+            .filter(|_| self.exit_status.is_none())
+            .map(|child| child._handle.as_handle())
+    }
+    /// Explicit close/app shutdown cancels queued I/O; no input is replayed.
+    pub fn begin_shutdown(&mut self) -> Result<(), AppError> {
+        let mut state = std::mem::take(&mut self.shutdown);
+        let result = state.begin(self.clock.elapsed(), self);
+        self.shutdown = state;
+        result.map_err(|e| AppError::from_io(Component::Pty, e))
+    }
+    /// At most one probe per pending resource. Timeout retains ownership for retry.
+    pub fn poll_shutdown(&mut self) -> Result<ShutdownStatus, AppError> {
+        let mut state = std::mem::take(&mut self.shutdown);
+        let result = state.poll(self.clock.elapsed(), self);
+        self.shutdown = state;
+        result.map_err(|e| AppError::from_io(Component::Pty, e))
+    }
+    pub fn shutdown_events(&self) -> Vec<BorrowedHandle<'_>> {
+        self.reader
+            .iter()
+            .filter_map(|r| r.pipe.pending_event())
+            .chain(self.writer.iter().filter_map(|w| w.pipe.pending_event()))
+            .chain(self.process_event())
+            .collect()
+    }
+}
+impl ShutdownBackend for PtySession {
+    fn cancel(&mut self) -> io::Result<()> {
+        self.cancel_io().map_err(|e| e.kind().into())
+    }
+    fn terminate(&mut self) -> io::Result<()> {
+        self.owned.child.as_ref().map_or(Ok(()), Child::terminate)
+    }
+    fn io_done(&mut self) -> io::Result<bool> {
+        let read = self
+            .reader
+            .as_mut()
+            .map_or(Ok(true), |r| r.pipe.cancellation_done());
+        let write = self
+            .writer
+            .as_mut()
+            .map_or(Ok(true), |w| w.pipe.cancellation_done());
+        let read = read?;
+        let write = write?;
+        Ok(read && write)
+    }
+    fn exited(&mut self) -> io::Result<bool> {
+        self.try_wait()
+            .map(|status| status.is_some())
+            .map_err(|e| e.kind().into())
+    }
+    fn release(&mut self) {
+        // Both I/O completions and child exit were acknowledged; Drop cannot wait on pipe I/O.
+        self.reader.take();
+        self.writer.take();
+        self.owned.child.take();
+        self.owned.console.take();
     }
 }
 impl crate::tabs::TabPty for PtySession {
@@ -272,17 +380,46 @@ struct Child {
     _handle: OwnedHandle,
     id: u32,
 }
+impl Child {
+    fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        // SAFETY: owned process handle; zero timeout distinguishes a real exit code 259.
+        unsafe {
+            match WaitForSingleObject(self._handle.as_raw_handle(), 0) {
+                windows_sys::Win32::Foundation::WAIT_TIMEOUT => Ok(None),
+                windows_sys::Win32::Foundation::WAIT_OBJECT_0 => {
+                    let mut code = 0;
+                    if windows_sys::Win32::System::Threading::GetExitCodeProcess(
+                        self._handle.as_raw_handle(),
+                        &mut code,
+                    ) == 0
+                    {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(Some(ExitStatus::from_raw(code)))
+                    }
+                }
+                _ => Err(io::Error::last_os_error()),
+            }
+        }
+    }
+    fn terminate(&self) -> io::Result<()> {
+        if self.try_wait()?.is_none() {
+            // SAFETY: owned direct-child handle, no process lookup or unrelated descendants.
+            if unsafe { TerminateProcess(self._handle.as_raw_handle(), 1) } == 0 {
+                let error = io::Error::last_os_error();
+                if self.try_wait()?.is_none() {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 impl Drop for Child {
     fn drop(&mut self) {
         // SAFETY: owned process handle, never a reusable PID. A child still starting
         // can miss ConPTY's asynchronous close event; terminate that direct child too.
-        unsafe {
-            if WaitForSingleObject(self._handle.as_raw_handle(), 0)
-                == windows_sys::Win32::Foundation::WAIT_TIMEOUT
-            {
-                TerminateProcess(self._handle.as_raw_handle(), 1);
-            }
-        }
+        let _ = self.terminate();
     }
 }
 struct Attributes {
@@ -438,6 +575,9 @@ impl Backend for Native {
     }
 }
 
+#[cfg(test)]
+#[path = "windows_shutdown_native_tests.rs"]
+mod shutdown_tests;
 #[cfg(test)]
 #[path = "windows_native_tests.rs"]
 mod tests;

@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（210 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（211 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1010,10 +1010,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Fake resize 驗最小／最大尺寸、重複 resize、失敗同多 Tab 對應；真 Shell size query 另驗。
   - **Execution 2026-11-30:** 已批准實作及標記；共用 resize state／Tab grid routing，Windows 使用有界 COORD、child liveness 同 ResizePseudoConsole，失敗保留舊尺寸。兩平台 fake 邊界／重複／失敗／退出／Tab 隔離通過；Windows 兩個 PowerShell sessions 真 headless size queries 驗放大、縮小同隔離。兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。GUI event 接線保留 TASK-233；完整結果見 `VERIFICATION.md` TASK-231。使用者已批准 git commit／push。
 
-- [ ] **TASK-232 — Windows Only：ConPTY 退出及關閉回收**
+- [x] **TASK-232 — Windows Only：ConPTY 退出及關閉回收**
   - **Dependencies:** `TASK-230`, `TASK-025`, `TASK-134`, `TASK-135` | **Unit Test:** `windows_conpty_shutdown_is_bounded_and_tab_isolated`
   - **Done:** 區分 child exit、EOF、user 關 Tab 同 app shutdown；關閉順序容許輸出 drain／取消，同時避免 ConPTY close、pipe worker 同 GUI 互相等待。回收所屬 handles／workers／child，唔清理其他 Tab 或無關 process；重複 close 安全，無法完成清理明確報錯。
   - **Verification:** Fake exit／EOF 次序、持續輸出時關閉、啟動部分失敗同 pending write；真 repeated open／close、退出碼同 handle／child 洩漏另驗。
+  - **Execution 2026-11-30:** 已批准實作及標記；child exit 事件同 output drain 分離，明確取消後以 bounded poll 確認 I/O／child 完成再回收。Fake 次序／timeout／retry／隔離及 Windows 真退出碼 259、post-exit drain、持續輸出／pending write、6 次開關 handle 基線、其他 child 存活均通過。兩平台 workspace、fmt、all-targets／all-features Clippy 通過，全程單 CPU／job／test thread；詳見 `VERIFICATION.md` TASK-232。使用者已批准 commit／push。
 
 - [ ] **TASK-233 — 雙平台共用：接通 Windows runtime 同現有 Tabs**
   - **Dependencies:** `TASK-226`, `TASK-227`, `TASK-228`, `TASK-230`, `TASK-231`, `TASK-232`, `TASK-137`, `TASK-139` | **Unit Test:** `shared_runtime_routes_windows_and_linux_tabs_identically`

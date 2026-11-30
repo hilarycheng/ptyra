@@ -48,36 +48,9 @@ mod resize;
 use resize::ResizeState;
 pub use resize::{PtyResizeError, PtyResizeResult, PtyResizeStatus, PtySize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PtyExitError {
-    pub tab: TabId,
-    pub error: AppError,
-}
-
-#[derive(Default)]
-struct ExitState {
-    delivered: bool,
-}
-
-impl ExitState {
-    fn take_event(
-        &mut self,
-        tab: TabId,
-        wait: impl FnOnce() -> io::Result<Option<ExitStatus>>,
-    ) -> Result<Option<AppEvent>, PtyExitError> {
-        if self.delivered {
-            return Ok(None);
-        }
-        let status = wait().map_err(|e| PtyExitError {
-            tab,
-            error: AppError::from_io(Component::Pty, e),
-        })?;
-        Ok(status.map(|status| {
-            self.delivered = true;
-            AppEvent::PtyExited { tab, status }
-        }))
-    }
-}
+mod exit;
+use exit::ExitState;
+pub use exit::PtyExitError;
 
 /// Absolute program and cwd are explicit; no shell lookup or cwd fallback.
 /// Deliberately has no Debug implementation: arguments may contain secrets.
