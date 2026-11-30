@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（203 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（204 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -972,10 +972,12 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Source / verification:** `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/main.rs`, `src/tabs.rs` 同實際受影響 callers／fixtures；fake 平台事件比較共用 reducer 結果，另做雙 native target library checks。
   - **Execution 2026-11-30:** 已批准實作；Windows／Linux native 目標測試、workspace、fmt 同 all-targets／all-features Clippy 通過，全程單一 CPU／job／test thread。SCOPE／AGENTS 已同步；無新 Cargo dependency，Windows 原生 runtime 仍未提供。完整結果及既有 ignored 見 `VERIFICATION.md` TASK-225；使用者已明確批准標記 [x]、git commit 同 push。
 
-- [ ] **TASK-226 — Windows Only：原生視窗事件及 DPI lifecycle**
+- [x] **TASK-226 — Windows Only：原生視窗事件及 DPI lifecycle**
   - **Dependencies:** `TASK-225`, `TASK-010`, `TASK-015` | **Unit Test:** `windows_window_events_preserve_focus_and_geometry`
   - **Done:** 建立及銷毀原生視窗，將 close、focus、resize、minimize／restore、DPI 變更轉成有界 app events；正確區分 client logical／physical coordinates，零尺寸唔配置 framebuffer，失焦清理 pending input。事件迴圈可阻塞等待並被工作喚醒，唔固定高頻 polling；不自行修改系統 DPI 設定。
   - **Verification:** Fake message sequence 驗證事件次序、重複 close、超額尺寸同跨螢幕 DPI；真 Windows 視窗移動／最小化另驗收。
+  - **Headless:** Windows 預設 workspace regression 包含獨立、非 input Win32 desktop 嘅原生視窗 lifecycle 測試；不切換使用者畫面，測試後釋放 desktop。可見視窗同實體跨螢幕 DPI 結果另行記錄。
+  - **Execution 2026-11-30:** 共用 fake sequence、Windows native headless、可見原生視窗移動／最小化驗收通過；Windows／Linux workspace、fmt、all-targets／all-features Clippy 通過，全程單 CPU／job／test thread。實體跨螢幕 DPI 未驗；OpenGL／完整 runtime 接線留畀後續 TASK。詳見 `VERIFICATION.md` TASK-226；使用者已批准完成後標記 [x]、git commit 同 push。
 
 - [ ] **TASK-227 — Windows Only：接通共用 OpenGL renderer**
   - **Dependencies:** `TASK-224`, `TASK-226` | **Unit Test:** `windows_gl_context_preserves_renderer_lifecycle`

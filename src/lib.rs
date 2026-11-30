@@ -53,6 +53,7 @@ pub struct WindowId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventSource {
     Wayland,
+    WindowsWindow,
     Pty,
     Ime,
     Clipboard,
@@ -60,6 +61,7 @@ pub enum EventSource {
 
 pub enum AppEvent {
     Wayland,
+    WindowsWindow(window::windows::WindowEvent),
     WaylandDisconnected(std::io::ErrorKind),
     Pty,
     PtyExited {
@@ -74,6 +76,7 @@ impl AppEvent {
     pub fn source(&self) -> EventSource {
         match self {
             Self::Wayland | Self::WaylandDisconnected(_) => EventSource::Wayland,
+            Self::WindowsWindow(_) => EventSource::WindowsWindow,
             Self::Pty | Self::PtyExited { .. } => EventSource::Pty,
             Self::Ime => EventSource::Ime,
             Self::Clipboard => EventSource::Clipboard,

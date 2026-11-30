@@ -1,5 +1,44 @@
 # Runtime task verification
 
+## TASK-226：Windows 原生視窗／DPI／headless（2026-11-30）
+
+使用者已批准實作、完成後標記 `[x]`、commit／push，並補充 Windows 亦須 headless test。Build／tests 順序執行：Windows process affinity `1`；Linux `taskset` CPU `0`；兩邊 `CARGO_BUILD_JOBS=1`、`-j 1`、`RUST_TEST_THREADS=1`、`--test-threads=1`。喚醒測試嘅 helper thread 亦受同一 process CPU affinity 限制。
+
+```text
+TASK: TASK-226
+Status: DONE — 實作及本 TASK 驗證完成，使用者已批准更新 checkbox
+Dependencies: satisfied (TASK-225, TASK-010, TASK-015)
+Changed files: Cargo.toml, Cargo.lock, src/lib.rs, src/policy_tests.rs, src/window.rs,
+  src/window/windows.rs, src/window/windows/native.rs, AGENTS.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_window_events_preserve_focus_and_geometry -- --test-threads=1
+Result: PASS — Windows／Linux；test-first 因尚未實作 WindowState／Message 而編譯失敗，實作後通過
+Workspace tests: PASS — Windows 202 unit（包括 native headless）、1 integration、2 doc；Linux 349 unit、18 integration、2 doc
+Format / Clippy: PASS — Windows／Linux fmt 及 all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows 非 input desktop headless PASS；可見原生視窗自動化驗收 PASS；實體跨螢幕 DPI NOT RUN
+Security / Privacy impact: Win32 FFI 限 adapter／native fixture；有界事件及幾何；無 payload log、背景連線或系統設定修改
+Known limitations: 尚未接通 Windows 完整 runtime／OpenGL／ConPTY／原生輸入／Clipboard／IME；headless 不代表 GPU 或實體 DPI 驗收
+Ready for [x]: YES — 使用者已批准完成後標記 [x]、git commit 同 push
+```
+
+環境沿用 TASK-225：Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／Linux GNU、Rust `1.97.1`；base commit `a170dff`。WSL 只驗 Linux，Windows adapter 同 headless 均喺 Windows 原生執行。
+
+實作與驗證邊界：
+
+- `WindowEvent` 帶 `WindowId`，接入共用 `AppEvent` 路由；native APIs 只喺 Windows module。保留 Linux Wayland 路徑及 Windows main 嘅 unavailable 診斷，完整 app 接線屬 TASK-233。
+- Fake sequence 驗 focus epoch／切 Tab 舊輸入失效、close／destroy 去重、事件順序、96／120／144 DPI、logical／physical client 座標、零尺寸、超額尺寸及 queue overflow。事件最多 256；沿用 Linux surface 嘅 4 Mi-pixel budget。零尺寸／最小化回傳無 framebuffer size；此 TASK 本身不配置 framebuffer。
+- Native adapter 使用 `GetClientRect`，唔依賴 WM_SIZE 嘅 16-bit dimensions；DPI 變更採用建議 RECT，thread DPI context 操作後還原。錯誤鎖定並回報，唔繼續提供假成功。
+- `MsgWaitForMultipleObjectsEx(INFINITE)` 等待 OS messages 或 auto-reset event；每輪最多 dispatch 64 個 queued messages。測試驗延後工作喚醒，以及 `PeekMessageW` 回傳零時仍可能 dispatch sent message 嘅邊界。
+- `windows_native_window_headless` 納入預設 workspace。建立獨立 Win32 desktop、核對 `UOI_IO == 0`，不要求 `DESKTOP_SWITCHDESKTOP` 權限、不呼叫 SwitchDesktop；在該 desktop 執行真視窗 create／move／resize／focus／minimize／restore／close／destroy，另注入 DPI message。完結後還原 thread desktop、關閉 handle；測試錯誤亦經 unwind cleanup。
+- `windows_native_window_lifecycle` 係可見視窗 probe，預設 ignored，已明確執行通過：`cargo test --lib --locked --offline -j 1 windows_native_window_lifecycle -- --ignored --test-threads=1 --nocapture`。可見同 headless probe 共用同一 lifecycle fixture；DPI message injection 不冒充實體跨螢幕測試。
+
+FFI ownership：HWND 同 callback state 由建立佢嘅 UI thread 擁有，`NativeWindow` 不可跨 thread 移動；Box 保持 USERDATA 地址穩定，WM_NCDESTROY 清除指標，所有可能 re-enter Win32 嘅呼叫前釋放 RefCell borrow。DestroyWindow 完成後先釋放 state；異常 teardown 先移除 callback 指標。Wake 使用 `Arc<OwnedHandle>`，唔 post 去可能重用嘅 HWND；測試包括 window drop 後保留 wake handle。Headless desktop 僅 fixture 使用，借用嘅原 desktop handle 不關閉。
+
+Dependency review：將原有 transitive `windows-sys =0.61.2` 設為 Windows-only direct dependency，無新增 package version；`Cargo.lock` 只增加 root dependency edge。用途係 Microsoft Win32 bindings（視窗、DPI、wait/event、test desktop），授權 `MIT OR Apache-2.0`，維護來源為 [Microsoft windows-rs](https://github.com/microsoft/windows-rs)。2026-11-30 讀取完整 [RustSec advisory-db](https://github.com/RustSec/advisory-db/tree/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc) tree，revision `05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc`，`windows-sys`／既有 `windows-link 0.2.1` 無 advisory entry；唔等於完整 workspace vulnerability audit。OSV endpoint 因 proxy 502 未能使用，冇寫成 PASS。
+
+API 依據：[WM_DPICHANGED](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)、[MsgWaitForMultipleObjectsEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-msgwaitformultipleobjectsex)、[SetThreadDpiAwarenessContext](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddpiawarenesscontext)、[Win32 desktops](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops)。
+
+最後檢查使用 `cargo fmt --all -- --check` 同 `cargo clippy --workspace --all-targets --all-features --locked --offline -j 1 -- -D warnings`。Windows headless 喺 workspace 正常執行，唔係 skip；可見 probe 嘅 ignored 已另跑。Linux 3 項既有 ignored（owned SSH、EGL pixel comparison、fish prompt）未重跑；真 Sway／Fcitx5、Windows GPU／IME 及長時間 soak 不屬本 TASK 驗收。Log：`target/task226-windows-workspace.log`、`target/task226-linux-target.log`、`target/task226-linux-workspace.log`。Linux 重用 TASK-225 嘅本地 `desktop-file-validate` 解壓目錄，無安裝系統套件。
+
 ## TASK-225：Linux／Windows 平台編譯邊界（2026-11-30）
 
 使用者批准本 TASK 實作，並限制一個 CPU。Windows shell／child 使用單一 CPU affinity mask `1`；Linux shell／cargo／rustc 使用 `taskset` CPU `0`，已唯讀核實。全部 Cargo checks 用 `CARGO_BUILD_JOBS=1`／`-j 1`，測試使用 `RUST_TEST_THREADS=1`／`--test-threads=1`，兩平台順序執行。

@@ -5,6 +5,8 @@ use crate::{
 };
 use std::io;
 
+pub mod windows;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowRequest {
     CreateSurface,

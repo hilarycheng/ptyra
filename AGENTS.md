@@ -139,6 +139,8 @@ Clipboard 係核心功能。每次修改 Clipboard、Selection、Focus、IME 或
 
 Windows 首個驗收基線暫定 Windows 11 x64；真原生視窗、GPU、ConPTY、Clipboard 同中文 IME 要獨立記錄結果。共用邏輯改動須同時跑 Linux／Windows 適用嘅 workspace regression；Linux-only fixtures 明確標示。Windows 資源指標不可冒充 Linux PSS。
 
+Windows 可自動化嘅 native tests 亦須提供 headless 路徑，納入預設 regression；視窗測試可使用不切換至畫面嘅獨立 Win32 desktop。Headless／fake 結果同互動桌面、實體 DPI、GPU、IME 真機驗收分開記錄，唔以其中一種冒充另一種。
+
 ### Regression Matrix
 
 | 修改區域 | 最少加跑 |

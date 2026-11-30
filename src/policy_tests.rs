@@ -11,6 +11,20 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                     "glow" => ("=0.16.0", &[]),
                     "glutin" => ("=0.32.3", &["wayland"]),
                     "raw-window-handle" => ("=0.6.2", &[]),
+                    "windows-sys" => (
+                        "=0.61.2",
+                        &[
+                            "Win32_Foundation",
+                            "Win32_Graphics_Gdi",
+                            "Win32_Security",
+                            "Win32_System_LibraryLoader",
+                            "Win32_System_StationsAndDesktops",
+                            "Win32_System_Threading",
+                            "Win32_UI_HiDpi",
+                            "Win32_UI_Input_KeyboardAndMouse",
+                            "Win32_UI_WindowsAndMessaging",
+                        ],
+                    ),
                     "wayland-client" => ("=0.31.15", &["system", "dlopen"]),
                     "wayland-protocols" => ("=0.32.13", &["client", "unstable"]),
                     "unicode-width" => ("=0.2.3", &[]),
@@ -84,6 +98,7 @@ fn app_telemetry_is_disabled_by_design() {
         match effect {
             AppEffect::Route(source) => match source {
                 EventSource::Wayland
+                | EventSource::WindowsWindow
                 | EventSource::Pty
                 | EventSource::Ime
                 | EventSource::Clipboard => {}
