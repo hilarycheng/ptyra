@@ -1,5 +1,13 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows ConPTY spawn — TASK-229（2026-11-30）
+
+- 只為既有 `windows-sys =0.61.2` 增加 Console／Pipes／Globalization features；無新 crate 或 lockfile version。沿用 Microsoft 維護嘅 [windows-rs](https://github.com/microsoft/windows-rs)、MIT OR Apache-2.0 授權，同 TASK-228 當日完整 RustSec snapshot `05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc` 嘅 windows-sys／windows-link 查核結果；唔代表完整系統漏洞審計。
+- FFI 限於 `src/pty/windows_native.rs`：動態解析 kernel32 ConPTY exports，缺 API 回報 Unsupported；pipe／process handles 用 `OwnedHandle`，HPCON 同 attribute list 有獨立 Drop。所有 UTF-16 buffers 喺同步呼叫期間有效；attribute storage 按 pointer alignment 配置，失敗路徑回收已取得資源。先關 pipes、再終止尚未退出嘅直接 child、最後關 ConPTY，避免 final-frame deadlock 同 child 啟動期間漏收 close event；唔以 PID 殺程序，亦唔聲稱提供 descendant sandbox。
+- 使用明確 application path、cwd 同完整 environment snapshot，`bInheritHandles=FALSE`；`STARTF_USESTDHANDLES` 配合 null stdio 令 ConPTY 配置自身 console handles，唔繼承父程序已 redirect 嘅 stdout。原生測試另建一組可繼承 pipe，確認 child／ConHost 無保留非必要 handle。依據：[Microsoft Terminal startup](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalConnection/ConptyConnection.cpp)、[CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)、[ClosePseudoConsole](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)。
+- Ptyra 自訂上限：256 args；program／cwd／argv 原始資料合計及最終 command line 各最多 32,767 UTF-16 units；environment 最多 32,767 units；初始 grid 沿用 32,768 cells，行列亦須正數並符合 COORD。拒絕 NUL、相對路徑、batch program、壞 environment keys、Windows ordinal case-insensitive 重複 keys。保留 Unicode／空白／合法隱藏環境項目，移除 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS，唔宣稱 Unix terminfo 或未驗證色彩能力。
+- 冇新增 worker、GUI、背景網絡、global environment 修改或 payload logging。Drop 係 spawn ownership 嘅 best-effort 清理；有界資料流、resize、exit event／drain／取消仍分別屬 TASK-230–232。Windows 11 24H2 關閉可以非同步；未驗舊版 Windows。
+
 ## Windows 系統字型 — TASK-228（2026-11-30）
 
 - 直接使用 lockfile 已有嘅 `ttf-parser =0.25.1`（`std`、MIT OR Apache-2.0），只解析 family metadata／TTC face index；字形仍交畀既有 `ab_glyph 0.2.32`。無新增 package version，`Cargo.lock` 只增加 root dependency edge。[上游來源](https://github.com/harfbuzz/ttf-parser)。

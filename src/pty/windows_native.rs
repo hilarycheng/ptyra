@@ -1,0 +1,347 @@
+use super::*;
+use std::{
+    ffi::{OsStr, OsString, c_void},
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::HANDLE,
+    Globalization::CompareStringOrdinal,
+    System::{
+        Console::{COORD, HPCON},
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        Pipes::CreatePipe,
+        SystemInformation::GetSystemDirectoryW,
+        Threading::{
+            CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
+            LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
+            STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
+            WaitForSingleObject,
+        },
+    },
+};
+
+/// Explicit full environment snapshot; spawn strips Unix terminal advertisements.
+/// Args follow MS C runtime quoting. Interpreter switches such as /c and -Command
+/// still evaluate code: only callers may explicitly supply trusted scripts.
+/// Only absolute .exe programs are accepted, never implicit cmd /c or batch files.
+pub struct PtySpawnRequest<'a> {
+    pub tab: TabId,
+    pub program: &'a OsStr,
+    pub args: &'a [OsString],
+    pub cwd: &'a Path,
+    pub environment: &'a [(OsString, OsString)],
+    pub size: PtySize,
+}
+
+/// System cmd.exe /d, independent of SHELL, COMSPEC, PATH and Unix terminfo.
+pub fn default_shell() -> io::Result<(PathBuf, Vec<OsString>)> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut path = vec![0u16; 32768];
+    // SAFETY: writable UTF-16 buffer with the supplied capacity; no retained pointer.
+    let length = unsafe { GetSystemDirectoryW(path.as_mut_ptr(), path.len() as u32) } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length >= path.len() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((
+        PathBuf::from(OsString::from_wide(&path[..length])).join("cmd.exe"),
+        vec!["/d".into()],
+    ))
+}
+
+pub struct PtySession {
+    owned: Spawned<Native>,
+    size: PtySize,
+}
+impl PtySession {
+    pub fn spawn(request: PtySpawnRequest<'_>) -> Result<Self, PtySpawnError> {
+        let invalid = || {
+            failure(
+                request.tab,
+                SpawnStage::Validate,
+                io::ErrorKind::InvalidInput.into(),
+            )
+        };
+        if request.args.len() > MAX_ARGS || request.environment.len() > MAX_ENV_UNITS / 2 {
+            return Err(invalid());
+        }
+        let mut budget = MAX_COMMAND_UNITS;
+        let mut encode = |text: &OsStr| -> Result<Vec<u16>, PtySpawnError> {
+            let units: Vec<_> = text.encode_wide().take(budget + 1).collect();
+            if units.len() >= budget {
+                return Err(invalid());
+            }
+            budget -= units.len() + 1;
+            Ok(units)
+        };
+        let program = encode(request.program)?;
+        let cwd = encode(request.cwd.as_os_str())?;
+        let args = request
+            .args
+            .iter()
+            .map(|arg| encode(arg))
+            .collect::<Result<_, _>>()?;
+        let mut environment = Vec::new();
+        let mut budget = MAX_ENV_UNITS - 1;
+        for (key, value) in request.environment {
+            let key: Vec<_> = key.encode_wide().take(budget + 1).collect();
+            if key.len() + 2 > budget {
+                return Err(invalid());
+            }
+            budget -= key.len() + 2;
+            let value: Vec<_> = value.encode_wide().take(budget + 1).collect();
+            if value.len() > budget {
+                return Err(invalid());
+            }
+            budget -= value.len();
+            environment.push((key, value));
+        }
+        let plan = prepare(
+            Request {
+                tab: request.tab,
+                program,
+                args,
+                cwd,
+                environment,
+                size: request.size,
+            },
+            |a, b| {
+                // SAFETY: bounded, readable UTF-16 slices, lengths fit i32. Windows
+                // ordinal case folding matches environment lookup, without locale state.
+                match unsafe {
+                    CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1)
+                } {
+                    1 => Ordering::Less,
+                    2 => Ordering::Equal,
+                    3 => Ordering::Greater,
+                    _ => unreachable!("validated CompareStringOrdinal arguments"),
+                }
+            },
+        )?;
+        let mut backend =
+            Native::load().map_err(|e| failure(request.tab, SpawnStage::Console, e))?;
+        Ok(Self {
+            owned: spawn_with_backend(plan, &mut backend)?,
+            size: request.size,
+        })
+    }
+    pub fn tab(&self) -> TabId {
+        self.owned.tab
+    }
+    pub fn child_id(&self) -> u32 {
+        self.owned.child.as_ref().unwrap().id
+    }
+    pub fn current_size(&self) -> PtySize {
+        self.size
+    }
+}
+impl crate::tabs::TabPty for PtySession {
+    fn tab(&self) -> TabId {
+        self.tab()
+    }
+}
+
+type CreateConsole = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
+type CloseConsole = unsafe extern "system" fn(HPCON);
+struct Console {
+    handle: HPCON,
+    close: CloseConsole,
+}
+impl Drop for Console {
+    fn drop(&mut self) {
+        // SAFETY: unique HPCON from CreatePseudoConsole; all pipe owners drop first.
+        unsafe { (self.close)(self.handle) };
+    }
+}
+struct Child {
+    _handle: OwnedHandle,
+    id: u32,
+}
+impl Drop for Child {
+    fn drop(&mut self) {
+        // SAFETY: owned process handle, never a reusable PID. A child still starting
+        // can miss ConPTY's asynchronous close event; terminate that direct child too.
+        unsafe {
+            if WaitForSingleObject(self._handle.as_raw_handle(), 0)
+                == windows_sys::Win32::Foundation::WAIT_TIMEOUT
+            {
+                TerminateProcess(self._handle.as_raw_handle(), 1);
+            }
+        }
+    }
+}
+struct Attributes {
+    storage: Vec<usize>,
+}
+impl Attributes {
+    fn pointer(&self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        self.storage.as_ptr().cast_mut().cast()
+    }
+}
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: initialized list, pointer-aligned storage stays live through deletion.
+        unsafe { DeleteProcThreadAttributeList(self.pointer()) };
+    }
+}
+struct Native {
+    create: CreateConsole,
+    close: CloseConsole,
+}
+impl Native {
+    fn load() -> io::Result<Self> {
+        // SAFETY: kernel32 is loaded for this process lifetime; exact documented
+        // system ABI signatures. Missing exports return Unsupported, never stub success.
+        unsafe {
+            let module = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
+            if module.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let create = GetProcAddress(module, c"CreatePseudoConsole".as_ptr().cast())
+                .ok_or(io::ErrorKind::Unsupported)?;
+            let close = GetProcAddress(module, c"ClosePseudoConsole".as_ptr().cast())
+                .ok_or(io::ErrorKind::Unsupported)?;
+            Ok(Self {
+                create: std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateConsole>(
+                    create,
+                ),
+                close: std::mem::transmute::<unsafe extern "system" fn() -> isize, CloseConsole>(
+                    close,
+                ),
+            })
+        }
+    }
+}
+impl Backend for Native {
+    type Handle = OwnedHandle;
+    type Console = Console;
+    type Attributes = Attributes;
+    type Child = Child;
+    fn pipe(&mut self) -> io::Result<(OwnedHandle, OwnedHandle)> {
+        let mut read = null_mut();
+        let mut write = null_mut();
+        // SAFETY: writable handle slots; null security makes both ends non-inheritable.
+        // On success each handle transfers exactly once to an RAII owner.
+        unsafe {
+            if CreatePipe(&mut read, &mut write, null(), 0) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok((
+                OwnedHandle::from_raw_handle(read),
+                OwnedHandle::from_raw_handle(write),
+            ))
+        }
+    }
+    fn console(
+        &mut self,
+        size: PtySize,
+        input: &OwnedHandle,
+        output: &OwnedHandle,
+    ) -> io::Result<Console> {
+        let mut handle = 0;
+        // SAFETY: borrowed synchronous pipe handles stay open until child creation;
+        // dimensions validated to positive i16; flags 0 never request cursor replies.
+        let result = unsafe {
+            (self.create)(
+                COORD {
+                    X: size.columns as i16,
+                    Y: size.rows as i16,
+                },
+                input.as_raw_handle(),
+                output.as_raw_handle(),
+                0,
+                &mut handle,
+            )
+        };
+        if result < 0 {
+            return Err(if (result as u32 & 0xffff0000) == 0x80070000 {
+                io::Error::from_raw_os_error(result & 0xffff)
+            } else {
+                io::ErrorKind::Other.into()
+            });
+        }
+        Ok(Console {
+            handle,
+            close: self.close,
+        })
+    }
+    fn attributes(&mut self, console: &Console) -> io::Result<Attributes> {
+        let mut bytes = 0;
+        // SAFETY: first call sizes the opaque list. The second initializes aligned
+        // backing storage; only initialized lists are owned/deleted by Attributes.
+        unsafe {
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes);
+            if bytes == 0 || bytes > 65536 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+            if InitializeProcThreadAttributeList(storage.as_mut_ptr().cast(), 1, 0, &mut bytes) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let attributes = Attributes { storage };
+            // PSEUDOCONSOLE takes the handle value, not the address of the handle.
+            if UpdateProcThreadAttribute(
+                attributes.pointer(),
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                console.handle as *const c_void,
+                size_of::<HPCON>(),
+                null_mut(),
+                null(),
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(attributes)
+        }
+    }
+    fn spawn(&mut self, plan: &mut Plan, attributes: &Attributes) -> io::Result<Child> {
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        // Null stdio with this flag makes ConPTY assign console handles even when
+        // the parent's stdout is redirected (Microsoft Terminal uses the same rule).
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.lpAttributeList = attributes.pointer();
+        let mut process = PROCESS_INFORMATION::default();
+        // SAFETY: explicit NUL-terminated application/cwd and mutable command line;
+        // sorted double-NUL UTF-16 environment. All backing buffers and the ConPTY
+        // attribute remain live. bInheritHandles=FALSE prevents unrelated handle leaks;
+        // ConPTY supplies console stdio from the null startup handles, without a window.
+        unsafe {
+            if CreateProcessW(
+                plan.program.as_ptr(),
+                plan.command_line.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                plan.environment.as_ptr().cast(),
+                plan.cwd.as_ptr(),
+                &startup.StartupInfo,
+                &mut process,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let handle = OwnedHandle::from_raw_handle(process.hProcess);
+            drop(OwnedHandle::from_raw_handle(process.hThread));
+            Ok(Child {
+                _handle: handle,
+                id: process.dwProcessId,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "windows_native_tests.rs"]
+mod tests;

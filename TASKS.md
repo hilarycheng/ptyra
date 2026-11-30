@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（207 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（208 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -992,10 +992,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Source / verification:** `src/runtime/fonts.rs`, `src/font/`, `src/renderer/raster.rs` 同 Windows 字型 adapter；fake font inventory 驗 coverage、缺檔、collection、限額；真 CJK／combining 畫面另驗。
   - **Execution 2026-11-30:** 唯讀 Windows 已安裝字型 registry，按真 family metadata／TTC index 載入共用 FontVec；沿用 raster／metrics／glyph cache。Fake inventory、真 Unicode 檔案／超限檔、Windows 系統繁中／combining coverage、隱藏視窗 GPU 像素通過；雙平台 workspace／fmt／Clippy 同 Linux EGL regression 通過，全程單 CPU／job／test thread。`ttf-parser 0.25.1` 既有停止維護風險未消除；未驗可見桌面，完整 Windows runtime 留畀 TASK-233。詳見 `VERIFICATION.md`／`DEPENDENCIES.md`；使用者已批准完成後標記 [x]、commit／push。
 
-- [ ] **TASK-229 — Windows Only：ConPTY 啟動獨立 Shell**
+- [x] **TASK-229 — Windows Only：ConPTY 啟動獨立 Shell**
   - **Dependencies:** `TASK-225`, `TASK-020`, `TASK-021`, `TASK-131` | **Unit Test:** `windows_conpty_spawn_is_tab_owned`
   - **Done:** 每個 Tab 建立獨立 ConPTY 同 child；明確 Windows 預設 Shell、工作目錄、環境及參數傳遞規則，唔依賴 Unix SHELL／terminfo 安裝路徑，唔虛報能力。保留含空格／中文路徑，唔將不可信文字拼成 Shell 指令；child 只繼承所需 handles。API 不可用或啟動失敗時回報錯誤並回收部分資源。
   - **Verification:** Fake process／handle adapter 驗 TabId、argv、environment、cwd、啟動各步失敗；真 PowerShell 同 cmd 啟動另驗，WSL 唔係必要 runtime。
+  - **Execution 2026-11-30:** 已批准實作及標記；共用 fake spawn／失敗回收測試喺 Windows／Linux 通過。Windows 原生 headless 驗 cmd、PowerShell、Unicode executable／cwd／argv／environment、獨立 ConPTY／child、handle 不外洩同直接 child 清理；兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。資料流同 runtime 接線保留後續 TASK；完整結果見 `VERIFICATION.md` TASK-229。使用者已批准 git commit／push。
 
 - [ ] **TASK-230 — Windows Only：ConPTY 有界雙向資料流**
   - **Dependencies:** `TASK-229`, `TASK-022`, `TASK-023`, `TASK-026`, `TASK-178` | **Unit Test:** `windows_conpty_io_handles_partial_progress_and_backpressure`

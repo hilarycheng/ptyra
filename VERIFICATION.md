@@ -1,5 +1,36 @@
 # Runtime task verification
 
+## TASK-229：Windows ConPTY 獨立 Shell 啟動（2026-11-30）
+
+使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `adfefbb`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行；Windows process affinity 單 CPU，Linux `taskset` CPU `0`；全部 Cargo 使用 `CARGO_BUILD_JOBS=1`／`-j 1` 同 `RUST_TEST_THREADS=1`／`--test-threads=1`。
+
+```text
+TASK: TASK-229
+Status: DONE
+Dependencies: satisfied (TASK-225, TASK-020, TASK-021, TASK-131)
+Changed files: Cargo.toml, src/lib.rs, src/policy_tests.rs, src/pty.rs,
+  src/pty/{windows,windows_native,windows_tests,windows_native_tests}.rs,
+  DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_conpty_spawn_is_tab_owned -- --test-threads=1
+Result: PASS — Windows／Linux；test-first 因 native module 尚未實作而編譯失敗
+Workspace tests: PASS — Windows 210 unit、1 integration、2 doc；Linux 352 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows cmd／PowerShell／child fixture 原生 headless PASS；無可見視窗
+Security / Privacy impact: 明確 application／argv／cwd／environment；禁止無關 handle 繼承；無 payload log、全域設定修改或新增 worker
+Known limitations: 只驗 Windows 11 build 26100；byte transport／resize／完整退出流程／GUI runtime 仍屬 TASK-230–233
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+Windows `pty::PtySession` 實作既有 `TabPty`，每次 spawn 建立獨立 pipes、HPCON 同 child，保留原 TabId；Linux PTY runtime 不變，Windows pure spawn contract 透過 test-only module 喺 Linux 執行。`default_shell()` 用 `GetSystemDirectoryW` 定位 `cmd.exe /d`，唔讀 SHELL／COMSPEC／PATH 選 Shell。呼叫者明確提供絕對 `.exe`、cwd、argv 同完整 environment snapshot（可由 `std::env::vars_os()` 取得）；失敗唔 fallback 到其他 Shell／工作目錄。
+
+參數以 UTF-16 同 [MS C runtime quoting](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments?view=msvc-170) 編碼，application name 另行傳入，冇隱式 `/c`／`-Command`、字串插值或 batch wrapper。呼叫者如明確使用 interpreter code switches，仍須只傳可信 script；唔聲稱 quoting 可以令 Shell code 變成安全資料。Environment 依 Windows ordinal case-insensitive 排序並拒絕重複 key，保留 Unicode、空白同 `=C:`／`=::` 隱藏項目；移除 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS。上限及 FFI ownership 詳見 `DEPENDENCIES.md` TASK-229。
+
+Fake adapter 驗證 7 個資源取得步驟嘅失敗／回收數量同 pipes-before-console 次序、Unsupported、錯誤 stage／TabId、正確 input-read／output-write 配對、cwd／command line／environment、空參數、quotes／backslashes、孤立 surrogate、隱藏環境項目、空 environment 同 20 組 invalid／超限 input。原生 headless fixture 複製測試 executable 到含空格／繁中路徑，child 實際核對 argv、cwd、Unicode environment 同 console stdout；另以固定可信 script 驗 cmd exit 23 同 Windows PowerShell exit 24。兩個同時存在嘅 sessions 有不同 HPCON／PID，關閉其中一個唔影響另一個；unrelated inheritable pipe 喺 child 活躍時仍得到 broken-pipe，證明冇洩漏 writer handle；不存在 executable／cwd 亦正確失敗。
+
+父程序 stdout 被 redirect 時，需要 `STARTF_USESTDHANDLES` 配合 null stdio，先可以正確接到 ConPTY，做法與 [Microsoft Terminal](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalConnection/ConptyConnection.cpp) 一致。Drop 先關 pipes、以 owned process handle 終止未退出嘅直接 child，再關 ConPTY；原生測試重現過 child 尚在啟動時漏收 close event，現有 process guard 同 cleanup wait 已覆蓋。依 [ClosePseudoConsole](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)，build 26100 關閉可非同步；Drop 不提供 graceful exit、output drain 或 descendant sandbox。測試會用獨立 process handle 等待退出後清理臨時目錄；開發期間失敗 fixture 嘅已核實 child／ConHost 同目錄亦已清理。
+
+Windows 預設 workspace 包含既有 window／GPU／font headless regression；可見 window probe 仍 ignored。Linux EGL、owned SSH、fish probes 維持既有 ignored 狀態，本 TASK 冇 renderer 改動，未另跑 EGL 或 Sway／Fcitx5 真機驗收。新 Windows adapter 未接上 app entry；未提供 byte transport 前，child output 填滿 pipe 可以停等，唔代表可用嘅互動 terminal。Logs：`target/task229-red.log`、`target/task229-windows-{target,native,workspace,clippy}.log`、`target/task229-linux-{target,workspace,clippy}.log`。
+
 ## TASK-228：Windows 系統字型／TTC／CJK fallback（2026-11-30）
 
 使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `f3f455e`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行，Windows process affinity 單 CPU、Linux `taskset` CPU `0`；全部 Cargo 使用 `CARGO_BUILD_JOBS=1`／`-j 1` 同 `RUST_TEST_THREADS=1`／`--test-threads=1`。

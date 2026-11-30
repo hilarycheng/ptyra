@@ -15,6 +15,9 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                         "=0.61.2",
                         &[
                             "Win32_Foundation",
+                            "Win32_Globalization",
+                            "Win32_System_Console",
+                            "Win32_System_Pipes",
                             "Win32_Graphics_Gdi",
                             "Win32_Graphics_OpenGL",
                             "Win32_Security",

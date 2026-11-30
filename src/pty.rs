@@ -27,6 +27,9 @@ use std::{
 };
 
 mod terminfo;
+#[cfg(test)]
+#[path = "pty/windows.rs"]
+mod windows;
 mod write;
 use write::WriteQueue;
 pub use write::{

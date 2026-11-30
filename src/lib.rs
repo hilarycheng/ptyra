@@ -18,6 +18,9 @@ pub mod keymap;
 pub mod kitty;
 #[cfg(target_os = "linux")]
 pub mod pty;
+#[cfg(target_os = "windows")]
+#[path = "pty/windows.rs"]
+pub mod pty;
 pub mod renderer;
 pub mod repeat;
 #[cfg(target_os = "linux")]
