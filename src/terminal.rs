@@ -95,6 +95,13 @@ pub(crate) struct SelectionSnapshot {
     pub offset: usize,
     pub screen: crate::selection::Screen,
     pub layout_epoch: u64,
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows uses full GL frames; CPU damage/copy fixtures remain enabled"
+        )
+    )]
     stops: Vec<bool>,
 }
 
@@ -107,6 +114,13 @@ impl SelectionSnapshot {
         range.end.line.0 += self.offset as i32;
         crate::selection::whole_glyph_range(&self.grid, range)
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows uses full GL frames; CPU damage/copy fixtures remain enabled"
+        )
+    )]
     pub fn copy(
         &self,
         range: alacritty_terminal::selection::SelectionRange,
@@ -193,6 +207,13 @@ impl Terminal {
     }
     /// Read only when a visible frame can be drawn. Core damage includes cursor movement;
     /// retain it until successful submission, including across held or unavailable frames.
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows uses full GL frames; CPU damage/copy fixtures remain enabled"
+        )
+    )]
     pub(crate) fn damage_rows(&mut self) -> Option<(usize, usize)> {
         let core = self.core.as_mut()?;
         if core.graphics.dirty {
@@ -212,6 +233,13 @@ impl Terminal {
             }
         }
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows uses full GL frames; CPU damage/copy fixtures remain enabled"
+        )
+    )]
     pub(crate) fn damage_presented(&mut self) {
         if let Some(core) = &mut self.core {
             core.term.reset_damage();
@@ -224,6 +252,10 @@ impl Terminal {
             core.keyboard.sync_mut().presented();
         }
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
     pub(crate) fn sync_blocks_selection(&self) -> bool {
         self.core
             .as_ref()
@@ -272,6 +304,10 @@ impl Terminal {
             })
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows key adapter is TASK-234")
+    )]
     pub(crate) fn keyboard_flags(&self) -> Option<crate::kitty::KeyboardFlags> {
         self.core.as_ref().map(|core| core.keyboard.flags())
     }
@@ -413,6 +449,10 @@ impl Terminal {
         Some(stops)
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
     pub(crate) fn selection_snapshot(&mut self) -> Option<SelectionSnapshot> {
         let stops = self.tab_stops()?;
         let source = self.grid()?;

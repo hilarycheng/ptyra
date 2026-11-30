@@ -4,6 +4,7 @@ pub mod opengl;
 pub mod overlay;
 pub(crate) mod palette;
 pub mod raster;
+pub(crate) mod selection;
 #[cfg(any(target_os = "windows", test))]
 pub mod windows;
 

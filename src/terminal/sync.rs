@@ -50,6 +50,10 @@ impl State {
             self.expired = false;
         }
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection input is TASK-235")
+    )]
     pub fn blocks_selection(&self) -> bool {
         !self.frame_presented && (self.enabled || self.expired || self.deadline.is_some())
     }

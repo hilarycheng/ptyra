@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（211 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（212 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1016,10 +1016,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Fake exit／EOF 次序、持續輸出時關閉、啟動部分失敗同 pending write；真 repeated open／close、退出碼同 handle／child 洩漏另驗。
   - **Execution 2026-11-30:** 已批准實作及標記；child exit 事件同 output drain 分離，明確取消後以 bounded poll 確認 I/O／child 完成再回收。Fake 次序／timeout／retry／隔離及 Windows 真退出碼 259、post-exit drain、持續輸出／pending write、6 次開關 handle 基線、其他 child 存活均通過。兩平台 workspace、fmt、all-targets／all-features Clippy 通過，全程單 CPU／job／test thread；詳見 `VERIFICATION.md` TASK-232。使用者已批准 commit／push。
 
-- [ ] **TASK-233 — 雙平台共用：接通 Windows runtime 同現有 Tabs**
+- [x] **TASK-233 — 雙平台共用：接通 Windows runtime 同現有 Tabs**
   - **Dependencies:** `TASK-226`, `TASK-227`, `TASK-228`, `TASK-230`, `TASK-231`, `TASK-232`, `TASK-137`, `TASK-139` | **Unit Test:** `shared_runtime_routes_windows_and_linux_tabs_identically`
   - **Done:** Windows executable 接通視窗、ConPTY output、共用 Terminal／Tabs 同 renderer，顯示真 Shell output、Tab bar、title 同既有 overlays。只抽離 Linux runtime 內實際共用部分，沿用 TabPty／TabId；active-only render、hidden output、core replies、資源上限同失敗隔離一致。新增／切換／關閉 actions 可由 fake input 驅動；真鍵鼠分別依 TASK-234／235 接入。保留 Linux entry point 同完整原有行為。
   - **Source / verification:** `src/main.rs`, `src/runtime.rs`, `src/runtime/sessions.rs`, `src/tabs.rs`, `src/tabs/output.rs` 同必要 callers；同一 fake event sequence 跑兩種 adapters，驗 5–10 Tabs 隔離同 redraw suppression；雙平台 executable build 另驗。
+  - **Execution 2026-11-30:** 已接 Windows native window／WGL／ConPTY、共用 Tabs／parser／core replies／bar／title／selection／notice；抽離共用 session／preedit／selection draw code，Linux 原有路徑保留。十 Tabs fake sequence、五個真 Shell＋隱藏視窗、192 waits／超額 rollback、退出／關閉／idle suppression 通過；Windows 247 unit／1 integration／2 doc，Linux 357 unit／18 integration／2 doc，兩平台 build／fmt／Clippy 同 Linux EGL 通過，全程單 CPU／job／test thread。實體桌面、fractional font scale、真鍵鼠／Clipboard／IME 仍未交付或驗收；界線及 fixture 修正證據見 `VERIFICATION.md` TASK-233。依使用者批准標記 [x]、commit／push。
 
 - [ ] **TASK-234 — Windows Only：鍵盤事件接入共用輸入路由**
   - **Dependencies:** `TASK-233`, `TASK-130`, `TASK-164`, `TASK-183` | **Unit Test:** `windows_keyboard_preserves_shortcuts_and_text_ownership`

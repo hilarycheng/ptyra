@@ -1,14 +1,7 @@
 //! Selection presentation consumes the owned Tab range without mutating terminal cells.
+#[cfg(test)]
 use super::Result;
-use crate::{
-    geometry::Scale,
-    renderer::{
-        CellLayout,
-        overlay::{OverlayCommand, overlay_commands},
-    },
-    tabs::Tab,
-    window::WindowSize,
-};
+use crate::tabs::Tab;
 
 #[cfg(test)]
 pub(super) fn draw<P>(
@@ -29,49 +22,9 @@ pub(super) fn bounds<P>(tab: &Tab<P>, cell_height: u32) -> Option<super::damage:
     super::damage::Band::new(start as u32 * cell_height, end as u32 * cell_height)
 }
 
-fn commands<P>(
-    tab: &Tab<P>,
-    size: (u32, u32),
-    cell: (u32, u32),
-) -> Result<Vec<crate::damage::Rect>> {
-    let layout = CellLayout::new(
-        WindowSize::new(size.0, size.1).map_err(|_| "invalid selection size")?,
-        Scale::new(1).unwrap(),
-        f64::from(cell.0),
-        f64::from(cell.1),
-    )
-    .map_err(|_| "invalid selection layout")?;
-    let snapshot = tab
-        .selection_overlay_snapshot()
-        .ok_or("terminal unavailable")?;
-    Ok(overlay_commands(snapshot, &layout, None)
-        .map_err(|_| "invalid selection overlay")?
-        .filter_map(|command| match command {
-            OverlayCommand::Selection { rect } => Some(rect),
-            _ => None,
-        })
-        .collect())
-}
-
-pub(super) fn draw_gl<P>(
-    tab: &Tab<P>,
-    size: (u32, u32),
-    cell: (u32, u32),
-    origin: u32,
-    draw: &mut crate::renderer::opengl::Renderer,
-) -> Result<()> {
-    if bounds(tab, cell.1).is_none() {
-        return Ok(());
-    }
-    draw.invert(commands(tab, size, cell)?.into_iter().map(|rect| {
-        (
-            rect.x as u32,
-            rect.y as u32 + origin,
-            rect.width,
-            rect.height,
-        )
-    }))
-}
+#[cfg(test)]
+use crate::renderer::selection::commands;
+pub(super) use crate::renderer::selection::draw_gl;
 
 #[cfg(test)]
 pub(super) fn draw_rows<P>(

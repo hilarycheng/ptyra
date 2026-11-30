@@ -1,0 +1,267 @@
+use super::*;
+use std::{
+    os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::null,
+    time::Instant,
+};
+use windows_sys::Win32::{System::Threading::*, UI::WindowsAndMessaging::*};
+
+fn until(app: &mut Runtime, mut done: impl FnMut(&Runtime) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done(app) {
+        assert!(Instant::now() < deadline, "native runtime fixture deadline");
+        app.pump().unwrap();
+        sync::refresh(&mut app.tabs, &app.clock);
+        app.draw().unwrap();
+        if !done(app) {
+            app.wait(50).unwrap();
+        }
+    }
+}
+fn text(app: &Runtime, id: TabId) -> String {
+    app.tabs
+        .get(id)
+        .unwrap()
+        .terminal()
+        .snapshot()
+        .unwrap()
+        .content
+        .display_iter
+        .map(|c| c.cell.c)
+        .collect()
+}
+
+fn visible_state(app: &Runtime) -> impl PartialEq + use<> {
+    (
+        app.tabs.active(),
+        app.tabs
+            .active()
+            .and_then(|id| app.tabs.get(id)?.terminal().content_epoch()),
+        app.tabs
+            .ids()
+            .map(|id| app.tabs.get(id).unwrap().title().to_owned())
+            .collect::<Vec<_>>(),
+        app.window.geometry(),
+        app.focus.target(),
+        app.notice,
+    )
+}
+
+#[test]
+fn windows_runtime_headless_shell_tabs_render_and_shutdown() {
+    let config = Config {
+        scrollback_lines: 100,
+        ..Default::default()
+    };
+    let mut app = Runtime::new(config).unwrap();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    // SAFETY: owned hidden HWND on this test's UI thread; queries never publish content.
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
+    let (shell, _) = crate::pty::default_shell().unwrap();
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let script = format!(
+            "title runtime-{i}&echo runtime-marker-{i}&set /p more=continue:&echo hidden-marker-{i}&pause >nul"
+        );
+        ids.push(
+            app.spawn(
+                shell.as_os_str(),
+                &["/d".into(), "/c".into(), script.into()],
+            )
+            .unwrap(),
+        );
+    }
+    app.geometry();
+    until(&mut app, |app| {
+        ids.iter()
+            .enumerate()
+            .all(|(i, &id)| text(app, id).contains(&format!("runtime-marker-{i}")))
+    });
+    for (i, &id) in ids.iter().enumerate() {
+        assert!(app.activate_tab(id));
+        assert!(app.draw().unwrap());
+        assert!(!app.draw().unwrap(), "idle must not redraw");
+        let tab = app.tabs.get(id).unwrap();
+        assert_eq!(tab.title(), format!("runtime-{i}"));
+        let actual = tab.pty().unwrap().current_size();
+        let snapshot = tab.terminal().snapshot().unwrap();
+        assert_eq!(
+            (actual.rows as usize, actual.columns as usize),
+            (snapshot.rows, snapshot.columns)
+        );
+        for j in 0..5 {
+            if j != i {
+                assert!(!text(&app, id).contains(&format!("runtime-marker-{j}")));
+            }
+        }
+        let mut title = [0u16; 257];
+        let n = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
+        assert_eq!(
+            String::from_utf16(&title[..n as usize]).unwrap(),
+            format!("runtime-{i}")
+        );
+    }
+    // Real hidden ConPTY output must not redraw the active terminal.
+    app.activate_tab(ids[0]);
+    app.draw().unwrap();
+    app.tabs
+        .get_mut(ids[1])
+        .unwrap()
+        .pty_mut()
+        .unwrap()
+        .enqueue_write(b"x\r")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !text(&app, ids[1]).contains("hidden-marker-1") {
+        assert!(Instant::now() < deadline);
+        let before = visible_state(&app);
+        app.pump().unwrap();
+        let unchanged = before == visible_state(&app);
+        let drawn = app.draw().unwrap();
+        // Other ConPTYs can finish startup in this same batch; active output must redraw.
+        if unchanged {
+            assert!(!drawn, "hidden output scheduled a visible frame");
+        }
+        if !text(&app, ids[1]).contains("hidden-marker-1") {
+            app.wait(50).unwrap();
+        }
+    }
+    app.activate_tab(ids[1]);
+    assert!(app.draw().unwrap());
+    app.stop(ids[2], SessionFailure::Io);
+    app.activate_tab(ids[2]);
+    assert!(app.draw().unwrap());
+    assert!(app.tabs.get(ids[3]).unwrap().pty().is_some());
+    let survivor = ids[4];
+    for &id in &ids[..4] {
+        app.close_tab(id);
+    }
+    until(&mut app, |app| app.closing.is_empty());
+    assert_eq!(app.tabs.ids().collect::<Vec<_>>(), [survivor]);
+    assert!(
+        app.tabs
+            .get_mut(survivor)
+            .unwrap()
+            .pty_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none()
+    );
+    let exited = app
+        .spawn(
+            shell.as_os_str(),
+            &[
+                "/d".into(),
+                "/c".into(),
+                "echo final-runtime-marker&exit /b 7".into(),
+            ],
+        )
+        .unwrap();
+    until(&mut app, |app| {
+        text(app, exited).contains("final-runtime-marker")
+    });
+    until(&mut app, |app| app.tabs.get(exited).is_none());
+    assert!(
+        app.history
+            .0
+            .iter()
+            .any(|&(id, status)| id == exited && status.unwrap().code() == Some(7))
+    );
+    app.activate_tab(survivor);
+    app.focus.enter(WindowId(1), survivor);
+    app.tabs
+        .get_mut(survivor)
+        .unwrap()
+        .terminal_mut()
+        .feed(survivor, b"\x1b[1 q")
+        .unwrap();
+    app.cursor.refresh(&app.tabs, &app.focus, true, &app.clock);
+    assert!(app.cursor.deadline().is_some());
+    app.close_all();
+    assert!(
+        app.timeout(None) > 1000,
+        "stale cursor deadline must not poll shutdown"
+    );
+    app.finish_shutdown().unwrap();
+    let last = app
+        .spawn(
+            shell.as_os_str(),
+            &["/d".into(), "/c".into(), "echo last-tab&exit /b 9".into()],
+        )
+        .unwrap();
+    app.event_loop().unwrap();
+    app.finish_shutdown().unwrap();
+    assert!(app.tabs.active().is_none());
+    assert!(
+        app.history
+            .0
+            .iter()
+            .any(|&(id, status)| id == last && status.unwrap().code() == Some(9))
+    );
+    assert!(app.closing.is_empty());
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
+    drop(app);
+    assert_eq!(unsafe { IsWindow(hwnd) }, 0);
+}
+
+#[test]
+fn windows_runtime_waits_cover_all_tabs_without_idle_polling() {
+    let mut window =
+        NativeWindow::new(WindowId(90), TabId(1), WindowSize::new(80, 80).unwrap()).unwrap();
+    idle(&mut window);
+    let events: Vec<OwnedHandle> = (0..crate::tabs::MAX_TABS * 3)
+        .map(|_| {
+            // SAFETY: each non-null event transfers ownership once and outlives the wait registration.
+            let handle = unsafe { CreateEventW(null(), 1, 0, null()) };
+            assert!(!handle.is_null());
+            unsafe { OwnedHandle::from_raw_handle(handle) }
+        })
+        .collect();
+    let waits =
+        wait::Waits::new(events.iter().map(AsHandle::as_handle), window.wake_handle()).unwrap();
+    assert!(!wait::ready(Some(events[191].as_handle())).unwrap());
+    let signaled = Instant::now();
+    assert_ne!(unsafe { SetEvent(events[191].as_raw_handle()) }, 0);
+    assert_eq!(
+        window.wait_event_timeout(2000).unwrap().kind,
+        EventKind::Wake
+    );
+    assert!(
+        signaled.elapsed() < Duration::from_secs(1),
+        "callback must wake before timeout"
+    );
+    drop(waits);
+    assert_ne!(unsafe { ResetEvent(events[191].as_raw_handle()) }, 0);
+    assert!(
+        wait::Waits::new(
+            events.iter().chain(events.first()).map(AsHandle::as_handle),
+            window.wake_handle()
+        )
+        .is_err()
+    );
+    idle(&mut window);
+    assert!(window.set_title("bad\0title").is_err());
+    assert!(window.set_title(&"x".repeat(257)).is_err());
+}
+
+fn idle(window: &mut NativeWindow) {
+    // Native messages and the callback can both wake the same wait. Unregister has
+    // joined the callback; drain residual wakes before requiring a blocking interval.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut wakes = 0;
+    loop {
+        let start = Instant::now();
+        let event = window.wait_event_timeout(30).unwrap();
+        let elapsed = start.elapsed();
+        eprintln!("idle wait: {:?}, {elapsed:?}", event.kind);
+        if elapsed >= Duration::from_millis(20) {
+            break;
+        }
+        wakes += 1;
+        assert!(
+            wakes < 128 && Instant::now() < deadline,
+            "idle wait must eventually block"
+        );
+    }
+}

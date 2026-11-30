@@ -323,6 +323,10 @@ impl Renderer {
         }
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection drag is TASK-235")
+    )]
     pub(crate) fn freeze_content(&mut self, size: (u32, u32)) -> Result<()> {
         if size.0 != self.size.0 || size.1 > self.size.1 || size.1 == 0 {
             return Err("invalid OpenGL selection geometry");
@@ -357,6 +361,10 @@ impl Renderer {
         self.check()
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection drag is TASK-235")
+    )]
     pub(crate) fn draw_frozen(&mut self, rect: Rect) -> Result<()> {
         self.flush()?;
         let texture = self.frozen.ok_or("OpenGL selection texture unavailable")?;
@@ -367,6 +375,10 @@ impl Renderer {
         self.rgba_patches([(rect, [0., 1., 1., 0.])])
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows selection drag is TASK-235")
+    )]
     pub(crate) fn release_frozen(&mut self) {
         if let Some(texture) = self.frozen.take() {
             // SAFETY: private texture, context remains current.

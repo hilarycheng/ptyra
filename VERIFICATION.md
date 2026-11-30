@@ -1,5 +1,44 @@
 # Runtime task verification
 
+## TASK-233：Windows runtime 接通共用 Tabs／Terminal／OpenGL（2026-11-30）
+
+```text
+TASK: TASK-233
+Status: DONE
+Dependencies: satisfied (TASK-226, TASK-227, TASK-228, TASK-230, TASK-231, TASK-232, TASK-137, TASK-139)
+Changed files: src/main.rs, src/lib.rs, src/runtime/{shared*,windows*,sessions,bar,cursor,
+  notice,sync,raster,selection_overlay,ime/layout}.rs, src/renderer/{selection,raster,
+  raster/preedit,opengl,windows/native}.rs, src/ime{,/layout}.rs, src/window/windows/native.rs,
+  src/tabs{,/selection}.rs, src/terminal{,/sync}.rs, src/{clipboard,keymap,kitty/protocol,
+  pty/write}.rs, tests/config_startup.rs, README.md, SCOPE.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 shared_runtime_routes_windows_and_linux_tabs_identically -- --test-threads=1
+Result: PASS — Windows／Linux
+Workspace tests: PASS — Linux 357 unit、18 integration、2 doc；Windows 247 unit、1 integration、2 doc
+Format / Clippy / Executable build: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）、executable build
+Manual / Integration checks: PASS — Linux headless EGL；Windows 隱藏視窗／ConPTY runtime
+Security / Privacy impact: owned handles、有界 waits／PTY／parser；無新增 dependency、網絡或 payload log
+Known limitations: 真鍵鼠／Clipboard／IME 待 TASK-234–239；未做正式可見桌面驗收、fractional font scale 或 soak
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+使用者批准 TASK-232–233 逐項實作、headless test、標記 `[x]`、commit／push；本節 base commit `1503a1c`。Windows 11 x64 build 26100／MSVC、WSL Ubuntu 24.04.1／GNU、Rust 1.97.1；兩平台順序跑，Windows process affinity 單 CPU、Linux `taskset` CPU 0，Cargo jobs／test threads 都係 1，tests／build／Clippy 使用 `--locked --offline`。無改全域環境或系統設定。
+
+Windows executable 啟動系統 `cmd.exe /d`，接 NativeWindow／WGL、ConPTY、同一個 TabRegistry／parser／core reply FIFO／字型 raster／Tab bar／title／selection／failure notice。新增、切換、關閉 actions 由 runtime fixture 驅動；未實作原生鍵鼠、Clipboard、IME、Linux context menu 嘅 Windows producers。既有 preedit geometry／painting 同 regression 抽離至共用 renderer，真 Windows preedit events 仍屬 TASK-238。Linux entry point、安裝、Wayland adapters 同原有行為保留。
+
+輸出採 bounded round-robin，每輪最多四個 ready sessions；hidden output 繼續送自己嘅 Terminal，同來源 core replies 回同一 FIFO。只有 active content、Tab strip title、focus／geometry／notice／cursor 等可見變化先 damage；sync hold 同 cursor deadline 沿用共用邏輯。原生 size 只由 accepted grid 同步 ConPTY；configure 遇 child exit race 轉入正常 final drain，唔錯誤停另一個 session。關閉後移走 owned PTY，保留 cancelled I/O 至 completion，再釋放；最後 Tab 關閉後唔再用舊 cursor deadline 喚醒 cleanup。
+
+`shared_runtime_routes_windows_and_linux_tabs_identically` 以兩種 fake adapter 跑相同十 Tabs sequence，核對輸出／title／回覆隔離、active-only render、切換、失敗保留其他 Tab、重複 close 同 spawn rollback。`target/task233-red.log` 記錄 shared entry 尚未存在時嘅失敗。
+
+`windows_runtime_headless_shell_tabs_render_and_shutdown` 用五個真 cmd sessions、隱藏 HWND 同真 WGL renderer，檢查各自 marker／OSC title、native window title、grid／PTY size、切換、idle suppression、真 hidden output 唔 redraw、failure notice、逐個 close、另一個 child 仍存活、exit code 7／9、最後 Tab 退出 event loop 同 cleanup。全程 fixture HWND 保持不可見。`windows_runtime_waits_cover_all_tabs_without_idle_polling` 驗 192 個 wait registrations 嘅最後一個能提早喚醒、193 個拒絕及 rollback、移除 registrations 後真正阻塞等待，同 title NUL／過長拒絕。共用 preedit clipping／grid 不變 regression 同 Windows GPU／ConPTY 舊 fixtures 全部保留。
+
+首次完整回歸揭示兩個 fixture 假設過時：native window 可有待處理 wake，不能要求下一次 wait 一定阻塞；舊 Windows startup fixture 假設 executable 永遠失敗，啟動新 runtime 後等待退出。已核對 parent／executable ownership，正常關閉該 fixture 建立嘅可見視窗；新入口測試只跑 invalid arguments／config，驗無 payload disclosure／檔案重寫，成功 runtime 由 hidden fixture 驗。冇將呢次意外開窗當成正式桌面驗收。Debugger MCP 不可用，使用測試結果、process ownership 同事件／耗時記錄核對。
+
+另一次 native fixture 偶發 redraw 由 `target/task233-windows-trace-4.log` 確認：hidden Tab 2／4 輸出同一輪伴隨 active Tab 1 嘅遲到啟動輸出，當時 redraw 正確。測試改為比較 active content epoch／Tab titles／geometry／focus／notice，只在可見狀態無變時要求不繪圖；runtime routing 無因此改動。臨時 metadata trace 已移除，最終完整 Windows workspace／build／Clippy 全部通過。
+
+限制：Windows shared raster 仍用 1–4 整數 scale，fractional DPI 向上取整；只驗 logical／physical 接線，未驗實體多螢幕字型比例。Child exit 後 final drain 上限兩秒，遲到輸出不保留；異常 OS／driver 下 Drop 仍承接 TASK-232 非硬 deadline 限制。OS wait callbacks 只 SetEvent；FFI lifetime、join 同 64 sessions／192 waits 上限見 `DEPENDENCIES.md`。未測 Sway／Fcitx5／Windows IME 真機、舊 Windows、長時間 soak 或效能 benchmark。
+
+Logs：`target/task233-windows-{target,workspace,build,clippy,fmt}.log`、`target/task233-linux-{target,workspace,build,clippy,fmt,egl}.log`。Windows named-pipe headless fixtures 喺 sandbox 外跑；visible-window、Linux owned SSH、fish 等既有 manual gates 保持未完成，Linux offscreen EGL 另行明確執行。
+
 ## TASK-232：Windows ConPTY 退出及關閉回收（2026-11-30）
 
 ```text

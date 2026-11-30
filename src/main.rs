@@ -1,13 +1,38 @@
-#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
 fn main() -> ExitCode {
-    eprintln!(
-        "Ptyra: native runtime is currently available only on Linux; Windows support is not implemented."
-    );
-    ExitCode::FAILURE
+    let mut args = std::env::args_os().skip(1);
+    let path = match args.next() {
+        Some(flag) if flag == "--config" => match args.next().filter(|_| args.next().is_none()) {
+            Some(path) => Some(PathBuf::from(path)),
+            None => {
+                eprintln!("Usage: ptyra [--config PATH]");
+                return ExitCode::FAILURE;
+            }
+        },
+        Some(_) => {
+            eprintln!("Usage: ptyra [--config PATH]");
+            return ExitCode::FAILURE;
+        }
+        None => std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("ptyra/config.toml")),
+    };
+    let result = path
+        .map(|p| ptyra::config::load::load_config(&p))
+        .transpose()
+        .map_err(|e| e.to_string())
+        .and_then(|config| ptyra::runtime::run(config.unwrap_or_default()).map_err(str::to_owned));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Ptyra: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

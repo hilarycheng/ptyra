@@ -1,5 +1,6 @@
 //! Platform-neutral font masks and terminal grid drawing. The caller owns font discovery and presentation.
 pub(crate) mod graphics;
+mod preedit;
 type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) const MAX_FONTS: usize = 16;
 use crate::{
@@ -110,7 +111,7 @@ impl Raster {
                 .map_err(|_| "glyph cache allocation failed")?,
         })
     }
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn font_storage(&self) -> *const FontVec {
         self.fonts.as_ptr()
     }

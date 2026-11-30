@@ -244,21 +244,46 @@ impl NativeWindow {
     }
 
     pub fn wait_event(&mut self) -> io::Result<WindowEvent> {
+        self.wait_event_timeout(INFINITE)
+    }
+
+    /// A finite timeout is for an outstanding runtime deadline, never idle polling.
+    pub fn wait_event_timeout(&mut self, milliseconds: u32) -> io::Result<WindowEvent> {
+        let start = std::time::Instant::now();
         loop {
             if let Some(event) = self.poll_event()? {
                 return Ok(event);
             }
             self.live_hwnd()?;
             let handle = self.wake.0.as_raw_handle();
-            // SAFETY: owned event remains live; INFINITE blocks without periodic polling.
+            let remaining = if milliseconds == INFINITE {
+                INFINITE
+            } else {
+                milliseconds
+                    .saturating_sub(start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
+            };
+            // SAFETY: owned event remains live for the whole wait.
             let result = unsafe {
-                MsgWaitForMultipleObjectsEx(1, &handle, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                MsgWaitForMultipleObjectsEx(1, &handle, remaining, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
             };
             match result {
-                WAIT_OBJECT_0 => return Ok(self.wake_event()),
+                WAIT_OBJECT_0 | WAIT_TIMEOUT => return Ok(self.wake_event()),
                 WAIT_FAILED => return Err(io::Error::last_os_error()),
                 _ => {}
             }
+        }
+    }
+
+    pub fn set_title(&mut self, title: &str) -> io::Result<()> {
+        if title.len() > 256 || title.chars().any(char::is_control) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let text: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: owned UI-thread HWND and a bounded, NUL-terminated buffer, not retained.
+        if unsafe { SetWindowTextW(self.live_hwnd()?, text.as_ptr()) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
         }
     }
 

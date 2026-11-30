@@ -168,6 +168,10 @@ impl Keymap {
         Arc::ptr_eq(&self.epoch, epoch)
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows key adapter is TASK-234")
+    )]
     pub(crate) fn modifiers(&self) -> Modifiers {
         self.modifiers
     }

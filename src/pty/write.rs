@@ -60,11 +60,32 @@ struct PasteSegment {
     sent: usize,
     before: usize,
     ready: bool,
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     bracketed: bool,
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     finishing: bool,
 }
 
 impl WriteQueue {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     pub(super) fn reserve_paste(&mut self, tab: TabId, open: bool) -> Result<(), PtyWriteError> {
         if !open || self.paste.is_some() {
             return Err(PtyWriteError {
@@ -87,12 +108,26 @@ impl WriteQueue {
         });
         Ok(())
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     pub(super) fn cancel_waiting_paste(&mut self) {
         if self.paste.as_ref().is_some_and(|paste| !paste.ready) {
             self.paste = None;
         }
     }
     /// Cancel undelivered payload, retaining only required framing on this live PTY.
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     pub(super) fn cancel_paste(&mut self, open: bool) {
         let Some(paste) = &mut self.paste else {
             return;
@@ -122,11 +157,25 @@ impl WriteQueue {
     }
 
     /// Move one bounded paste into the FIFO without copying or permitting key interleaving.
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     pub(super) fn enqueue_paste(
         &mut self,
         tab: TabId,
         open: bool,
         bytes: &mut Vec<u8>,
+        #[cfg_attr(
+            target_os = "windows",
+            allow(
+                dead_code,
+                reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+            )
+        )]
         bracketed: bool,
     ) -> Result<PtyEnqueueResult, PtyWriteError> {
         let reason = if bracketed
@@ -175,6 +224,13 @@ impl WriteQueue {
             pending: self.pending(),
         })
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows paste producer is TASK-237; shared queue tests remain enabled"
+        )
+    )]
     pub(super) fn has_paste(&self) -> bool {
         self.paste.is_some()
     }

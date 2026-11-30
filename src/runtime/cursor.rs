@@ -118,10 +118,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        clock::FakeClock,
-        runtime::{PaintState, sync},
-    };
+    use crate::clock::FakeClock;
     use alacritty_terminal::grid::Scroll;
     struct Fake;
     impl TabPty for Fake {
@@ -306,30 +303,39 @@ mod tests {
         assert!(blink.refresh(&tabs, &focus, true, &clock));
         assert!(blink.visible());
         assert_eq!(blink.deadline().unwrap().remaining(&clock), INTERVAL);
-        let mut paint = PaintState {
-            configured: true,
-            frame_pending: true,
-            ..Default::default()
-        };
-        clock.advance(INTERVAL).unwrap();
-        paint.dirty |= blink.refresh(&tabs, &focus, true, &clock);
-        assert!(paint.dirty);
-        assert!(!paint.ready(), "blink must not bypass pending frame gate");
-        paint.frame_pending = false;
-        feed(&mut tabs, a, b"\x1b[?2026h");
-        sync::refresh(&mut tabs, &clock);
-        assert!(paint.ready());
-        assert!(
-            sync::held(&tabs),
-            "draw must retain synchronized presentation gate"
-        );
-        clock.advance(Duration::from_millis(150)).unwrap();
-        sync::refresh(&mut tabs, &clock);
-        assert!(!sync::held(&tabs));
-        paint.submitted();
-        paint.frame_pending = false;
-        assert!(!paint.ready());
-        assert!(!blink.refresh(&tabs, &focus, true, &clock));
+        #[cfg(target_os = "linux")]
+        {
+            use crate::runtime::{PaintState, sync};
+            let mut paint = PaintState {
+                configured: true,
+                frame_pending: true,
+                ..Default::default()
+            };
+            clock.advance(INTERVAL).unwrap();
+            paint.dirty |= blink.refresh(&tabs, &focus, true, &clock);
+            assert!(paint.dirty);
+            assert!(!paint.ready(), "blink must not bypass pending frame gate");
+            paint.frame_pending = false;
+            feed(&mut tabs, a, b"\x1b[?2026h");
+            sync::refresh(&mut tabs, &clock);
+            assert!(paint.ready());
+            assert!(
+                sync::held(&tabs),
+                "draw must retain synchronized presentation gate"
+            );
+            clock.advance(Duration::from_millis(150)).unwrap();
+            sync::refresh(&mut tabs, &clock);
+            assert!(!sync::held(&tabs));
+            paint.submitted();
+            paint.frame_pending = false;
+            assert!(!paint.ready());
+            assert!(!blink.refresh(&tabs, &focus, true, &clock));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            clock.advance(INTERVAL).unwrap();
+            assert!(blink.refresh(&tabs, &focus, true, &clock));
+        }
         let limit = FakeClock::default();
         limit.advance(Duration::MAX - INTERVAL).unwrap();
         let mut overflow = State::default();

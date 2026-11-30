@@ -94,6 +94,7 @@ mod tests {
         assert!(refresh(&mut tabs, &clock).is_none());
         assert!(!held(&tabs));
     }
+    #[cfg(target_os = "linux")]
     #[test]
     fn sync_reset_cannot_extend_hold_or_select_unseen_text() {
         use super::super::{

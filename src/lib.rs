@@ -1,6 +1,3 @@
-// shortcut: Windows has no runtime callers yet; remove this exemption in TASK-233.
-#![cfg_attr(target_os = "windows", allow(dead_code))]
-
 pub mod clipboard;
 pub mod clock;
 pub mod config;
@@ -25,6 +22,11 @@ pub mod renderer;
 pub mod repeat;
 #[cfg(target_os = "linux")]
 pub mod runtime;
+#[cfg(target_os = "windows")]
+#[path = "runtime/windows.rs"]
+pub mod runtime;
+#[path = "runtime/shared.rs"]
+pub(crate) mod runtime_shared;
 pub mod selection;
 #[cfg(target_os = "linux")]
 pub mod shell;
@@ -40,6 +42,9 @@ pub const APP_NAME: &str = "Ptyra";
 mod fuzz_tests;
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+#[path = "runtime/shared_tests.rs"]
+mod shared_runtime_tests;
 
 /// A window ID cannot be used where a tab ID is required.
 ///

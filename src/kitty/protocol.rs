@@ -58,6 +58,10 @@ impl KeyboardProtocol {
     pub(crate) fn graphics_change(&self) -> u8 {
         self.state.graphics_change
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows key adapter is TASK-234")
+    )]
     pub(crate) fn flags(&self) -> KeyboardFlags {
         self.state.active.current & self.state.supported
     }

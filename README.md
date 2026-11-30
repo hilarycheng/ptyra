@@ -25,11 +25,13 @@ cargo build --release --locked
 ./target/release/ptyra
 ```
 
-The runtime requires Linux, a Wayland compositor with `xdg-shell`, a working EGL/OpenGL ES 3.0 stack, a PTY, Fontconfig (`fc-match`), local fonts, and a shell. Chinese input requires compositor support with Fcitx5. Ptyra depends on native Linux, Wayland, font, and rendering libraries.
+The Linux runtime requires a Wayland compositor with `xdg-shell`, a working EGL/OpenGL ES 3.0 stack, a PTY, Fontconfig (`fc-match`), local fonts, and a shell. Chinese input requires compositor support with Fcitx5. Ptyra depends on native platform, font, and rendering libraries.
 
 ### OpenGL renderer
 
-Ptyra uses OpenGL for the terminal, tabs, selection, preedit, menus and Kitty images. The renderer caches character masks, batches draw calls, and does not upload a CPU-composited frame. The shared glyph/grid drawing supports desktop OpenGL 3.3 core as well as GLES 3.0; Linux uses Wayland/EGL. There is no Windows app yet.
+Ptyra uses OpenGL for the terminal, tabs, selection, preedit, menus and Kitty images. The renderer caches character masks, batches draw calls, and does not upload a CPU-composited frame. The shared glyph/grid drawing supports desktop OpenGL 3.3 core as well as GLES 3.0; Linux uses Wayland/EGL.
+
+Windows runtime 接線由 TASK-233 提供：原生視窗、WGL、ConPTY、共用 Tabs／Terminal 同字型 renderer，預設啟動系統 `cmd.exe /d`。支援 `ptyra.exe --config PATH`；預設讀 `%LOCALAPPDATA%\ptyra\config.toml`（不存在就用預設設定）。真鍵鼠、Clipboard、IME 尚待 TASK-234–239，現階段唔係可日常互動嘅完整 Windows Terminal；驗證採隱藏視窗 headless fixtures。無 WSL runtime 依賴。
 
 If EGL or the required GL context is unavailable, Ptyra reports the failure and exits. There is no CPU fallback. A software GL driver can still provide a context, but can be slower and use more CPU than a hardware driver.
 

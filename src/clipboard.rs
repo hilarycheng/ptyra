@@ -89,6 +89,10 @@ pub struct PasteIntent {
 }
 
 impl PasteIntent {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows clipboard adapter is TASK-236/237")
+    )]
     pub(crate) fn for_target(target: FocusTarget, selection: SelectionKind) -> Self {
         Self { target, selection }
     }
@@ -168,15 +172,27 @@ pub struct PendingPaste {
     payload: PastePayload,
     sent: usize,
     confirmation_pending: bool,
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows clipboard adapter is TASK-236/237")
+    )]
     bracketed: bool,
 }
 
 impl PendingPaste {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows clipboard adapter is TASK-236/237")
+    )]
     pub(crate) fn bracketed(&self) -> bool {
         self.bracketed
     }
 
     /// Runtime queues take ownership only after the exact instance is ready and unstarted.
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows clipboard adapter is TASK-236/237")
+    )]
     pub(crate) fn ready_bytes(&mut self) -> Option<&mut Vec<u8>> {
         (!self.confirmation_pending && self.sent == 0).then_some(&mut self.payload.bytes)
     }

@@ -93,6 +93,10 @@ impl<P> Tab<P> {
     pub fn pty_mut(&mut self) -> Option<&mut P> {
         self.pty.as_mut()
     }
+    #[cfg(target_os = "windows")]
+    pub(crate) fn take_pty(&mut self) -> Option<P> {
+        self.pty.take()
+    }
     pub fn selections(&self) -> &TabSelections {
         &self.selections
     }

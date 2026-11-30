@@ -1,5 +1,14 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows runtime 接線 — TASK-233（2026-11-30）
+
+- 無新 crate／version／Cargo.lock 變更。沿用 Windows／OpenGL／字型 dependencies；本次未重做完整漏洞審計。Linux entry point 同 Wayland adapters 保留，抽離既有 session helpers、preedit geometry／painting、selection GL commands；Tab bar、notice、cursor、sync deadline 共用原 source。
+- `windows_wait.rs` 使用 [RegisterWaitForSingleObject](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerwaitforsingleobject)／[UnregisterWaitEx](https://learn.microsoft.com/en-us/windows/win32/sync/unregisterwaitex)。64 Tabs 各可有 read／write／process，共 192 handles，超過單次 MsgWait 63 個來源限制，所以用 OS wait pool；無自建 event-loop thread、每 Tab worker 或固定 polling timer。Callbacks 只對 owned `WindowWake` 做 SetEvent，唔碰 UI、Terminal、PTY buffers 或 payload。
+- 每輪 registration 用 `WT_EXECUTEONLYONCE | WT_EXECUTEINWAITTHREAD`；handles 以 Rust borrow 保持存活，callback context 放固定 Box。UI owner 以 `UnregisterWaitEx(INVALID_HANDLE_VALUE)` 等待短 callback 完成後，先釋放 context／解除 borrow；callback 無鎖、無反向等待。若 owned registration 無法 join，abort 保護 FFI lifetime，唔釋放仍可能被 OS 引用嘅記憶體。呢個 join 依賴 OS scheduling，唔係硬 deadline 保證。
+- Native window 新增有界 title setter（沿用 Tab title 256 UTF-8 bytes 上限，拒絕 control／NUL）、finite-deadline wait；只讀寫本程序 HWND，UTF-16 buffer 由同步 API 複製。正常 idle 使用 INFINITE；有限等待只用於 cursor／sync／exit-drain／shutdown deadlines。輸出每輪最多四個 sessions，沿用共用 parser、FIFO、grid／history／image budgets。
+- Close 先移走原 Tab 嘅 owned PTY，取消後保留至 TASK-232 completion 確認。Active＋closing sessions 上限 64；child exit 後最多保留兩秒 final drain，避免 conhost 留住 pipe 令 app 永不退出。超出 drain 時限嘅遲到輸出不保留；取消後未完成就 Drop 仍有 TASK-232 舊 Windows／driver 限制。未對 descendant 提供 sandbox。
+- 移除全 crate Windows dead-code 豁免，只對尚待 TASK-234–239 嘅 input／clipboard／IME helper 保留具體理由；共用 tests 繼續在兩平台跑。Windows config 只讀明確 `--config` 或 `%LOCALAPPDATA%/ptyra/config.toml`；無檔案重寫、registry／全域設定修改、網絡或 payload logs。
+
 ## Windows ConPTY shutdown — TASK-232（2026-11-30）
 
 - 無新增 dependency／feature／worker；沿用 windows-sys 既有 Threading／IO bindings。`try_wait` 先以 owned process handle 零等待確認退出，再讀 exit code，避免將合法退出碼 259 誤當仍執行。共用一次性 exit event reducer，child exit 不關 pipe，保留 output drain。

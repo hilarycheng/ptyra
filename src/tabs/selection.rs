@@ -2,6 +2,13 @@ use super::Tab;
 use crate::selection::Screen;
 use alacritty_terminal::{grid::Dimensions, index::Point, selection::SelectionRange};
 
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+    )
+)]
 pub(crate) enum SelectionAction {
     Press,
     Motion,
@@ -10,6 +17,13 @@ pub(crate) enum SelectionAction {
     Line,
 }
 impl<P> Tab<P> {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn begin_selection_snapshot(&mut self) -> bool {
         self.frozen_selection = None;
         self.saved_selection = None;
@@ -29,6 +43,13 @@ impl<P> Tab<P> {
             .then_some(frozen)
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn selection_owner(&self) -> Option<(Screen, u64, usize)> {
         if let Some(frozen) = self.frozen_selection() {
             Some((frozen.screen, self.selection_epoch?, frozen.offset))
@@ -41,6 +62,13 @@ impl<P> Tab<P> {
         }
     }
 
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn copy_selection_text(&mut self, limit: usize) -> Result<String, &'static str> {
         if let Some(saved) = &self.saved_selection {
             let text = saved.as_ref().map_err(|error| *error)?;
@@ -104,6 +132,13 @@ impl<P> Tab<P> {
             self.selections.range(self.id, screen)?,
         )
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn select(&mut self, screen: Screen, action: SelectionAction, point: Point) -> bool {
         if matches!(
             action,
@@ -136,6 +171,13 @@ impl<P> Tab<P> {
         self.dirty |= changed;
         changed
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn cancel_selection_drag(&mut self, screen: Screen) {
         self.frozen_selection = None;
         self.selections
@@ -147,6 +189,13 @@ impl<P> Tab<P> {
 }
 
 impl<P: super::TabPty> super::TabRegistry<P> {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows selection input is TASK-235; shared selection tests remain enabled"
+        )
+    )]
     pub(crate) fn save_selection(
         &mut self,
         id: crate::TabId,

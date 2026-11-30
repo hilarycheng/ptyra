@@ -1,14 +1,14 @@
-#[cfg(target_os = "linux")]
 use std::fs;
 use std::process::Command;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
 #[test]
-fn unsupported_runtime_rejects_startup_before_config_or_install() {
+fn windows_startup_rejects_bad_arguments_and_config_without_a_window() {
     for args in [
-        vec![],
         vec!["--install"],
-        vec!["--config", "missing-config.toml"],
+        vec!["--config"],
+        vec!["--config", "config.toml", "extra"],
+        vec!["--unknown"],
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_ptyra"))
             .args(args)
@@ -18,9 +18,31 @@ fn unsupported_runtime_rejects_startup_before_config_or_install() {
         assert!(result.stdout.is_empty());
         assert_eq!(
             String::from_utf8(result.stderr).unwrap().trim(),
-            "Ptyra: native runtime is currently available only on Linux; Windows support is not implemented."
+            "Usage: ptyra [--config PATH]"
         );
     }
+    let folder = std::env::temp_dir().join(format!("ptyra-config-test-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("config.toml");
+    for (original, field) in [
+        ("font_size = 'SECRET'\n", "font_size"),
+        ("[colors]\nforeground = 'SECRET'\n", "colors.foreground"),
+        ("[colors.ansi]\nred = 'SECRET'\n", "colors.ansi"),
+    ] {
+        fs::write(&path, original).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ptyra"))
+            .arg("--config")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(diagnostic.contains(field));
+        assert!(!diagnostic.contains("SECRET"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(folder).unwrap();
 }
 
 #[cfg(target_os = "linux")]

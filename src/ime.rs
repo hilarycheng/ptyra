@@ -1,4 +1,5 @@
 //! Seat-scoped text-input-v3 capability and focus state. No Wayland or IME I/O.
+pub(crate) mod layout;
 
 pub mod cursor;
 mod focus;

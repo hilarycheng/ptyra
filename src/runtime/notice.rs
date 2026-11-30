@@ -1,5 +1,12 @@
 //! Fixed recoverable outcomes only. No caller-supplied diagnostic or payload is retained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows input/clipboard adapters are TASK-234 through TASK-239"
+    )
+)]
 pub(super) enum Notice {
     StreamStopped,
     PtyStopped,
@@ -25,6 +32,13 @@ pub(super) enum Notice {
     HyperlinkFailed,
 }
 impl Notice {
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows input/clipboard adapters are TASK-234 through TASK-239"
+        )
+    )]
     pub fn selection_saved(bindings: &crate::config::bindings::Bindings) -> Self {
         use crate::config::bindings::{BindingAction, Bindings};
         if bindings.get(BindingAction::Copy) == Bindings::default().get(BindingAction::Copy) {
@@ -33,6 +47,13 @@ impl Notice {
             Self::SelectionSavedCustom
         }
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows input/clipboard adapters are TASK-234 through TASK-239"
+        )
+    )]
     pub fn from_error(error: &str) -> Self {
         match error {
             "clipboard has no offer" | "primary has no offer" => Self::Empty,
@@ -99,11 +120,12 @@ fn geometry(size: (u32, u32), cell: (u32, u32), notice: Notice) -> Option<(u16, 
     (height <= size.1).then_some((rows as u16, columns as u16, height))
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn height(size: (u32, u32), cell: (u32, u32), notice: Notice) -> u32 {
     geometry(size, cell, notice).map_or(size.1.min(cell.1), |(_, _, height)| height)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn draw(
     raster: &mut super::raster::Raster,
     size: (u32, u32),
@@ -167,6 +189,7 @@ fn surface(rows: u16, columns: u16, notice: Notice) -> super::Result<crate::term
     Ok(terminal)
 }
 
+#[cfg(target_os = "linux")]
 impl super::Runtime {
     pub(super) fn show_clipboard_notice(&mut self, notice: Notice) {
         if self.clipboard_notice != Some(notice) {
@@ -249,76 +272,81 @@ mod tests {
             assert!(height <= 80);
             assert!(geometry((1, 1), (256, 512), notice).is_none());
         }
-        use super::super::{
-            clipboard_offers::Offers, clipboard_receive::Receive, clipboard_send::SendQueue,
-        };
-        use std::io::{self, Read, Write};
-        enum Reader {
-            Good(io::Cursor<Vec<u8>>),
-            Bad,
-        }
-        impl Read for Reader {
-            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-                match self {
-                    Self::Good(reader) => reader.read(buffer),
-                    Self::Bad => Err(io::Error::new(io::ErrorKind::BrokenPipe, "secret payload")),
+        #[cfg(target_os = "linux")]
+        {
+            use super::super::{
+                clipboard_offers::Offers, clipboard_receive::Receive, clipboard_send::SendQueue,
+            };
+            use std::io::{self, Read, Write};
+            enum Reader {
+                Good(io::Cursor<Vec<u8>>),
+                Bad,
+            }
+            impl Read for Reader {
+                fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                    match self {
+                        Self::Good(reader) => reader.read(buffer),
+                        Self::Bad => {
+                            Err(io::Error::new(io::ErrorKind::BrokenPipe, "secret payload"))
+                        }
+                    }
                 }
             }
-        }
-        let mut offers = Offers::default();
-        offers.created(1).unwrap();
-        offers.advertise(&1, "text/plain;charset=utf-8").unwrap();
-        offers.select(Some(&1));
-        let offer = offers.selected().unwrap().1.id();
-        let mut receive = Receive::default();
-        let id = receive.start(offer, Reader::Bad, 8).unwrap();
-        assert_eq!(
-            Notice::from_error(receive.pump(Some(id), &offers).unwrap_err()),
-            Notice::TransferFailed
-        );
-        assert!(receive.fd().is_none());
-        let id = receive
-            .start(offer, Reader::Good(io::Cursor::new(Vec::new())), 8)
-            .unwrap();
-        assert_eq!(
-            receive.pump(Some(id), &offers).unwrap(),
-            Some(String::new())
-        );
-        let id = receive
-            .start(offer, Reader::Good(io::Cursor::new(b"ok".to_vec())), 8)
-            .unwrap();
-        assert!(receive.pump(Some(id), &offers).unwrap().is_none());
-        assert_eq!(receive.pump(Some(id), &offers).unwrap(), Some("ok".into()));
-        receive.start(offer, Reader::Bad, 8).unwrap();
-        offers.select(None);
-        assert_eq!(
-            Notice::from_error(receive.pump(None, &offers).unwrap_err()),
-            Notice::OwnerChanged
-        );
-        // Explicit cancellation is silent and releases its owned endpoint.
-        receive.cancel();
-        assert!(receive.pump(None, &offers).unwrap().is_none());
-        struct Writer(bool, Vec<u8>);
-        impl Write for Writer {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                if self.0 {
-                    return Err(io::ErrorKind::BrokenPipe.into());
+            let mut offers = Offers::default();
+            offers.created(1).unwrap();
+            offers.advertise(&1, "text/plain;charset=utf-8").unwrap();
+            offers.select(Some(&1));
+            let offer = offers.selected().unwrap().1.id();
+            let mut receive = Receive::default();
+            let id = receive.start(offer, Reader::Bad, 8).unwrap();
+            assert_eq!(
+                Notice::from_error(receive.pump(Some(id), &offers).unwrap_err()),
+                Notice::TransferFailed
+            );
+            assert!(receive.fd().is_none());
+            let id = receive
+                .start(offer, Reader::Good(io::Cursor::new(Vec::new())), 8)
+                .unwrap();
+            assert_eq!(
+                receive.pump(Some(id), &offers).unwrap(),
+                Some(String::new())
+            );
+            let id = receive
+                .start(offer, Reader::Good(io::Cursor::new(b"ok".to_vec())), 8)
+                .unwrap();
+            assert!(receive.pump(Some(id), &offers).unwrap().is_none());
+            assert_eq!(receive.pump(Some(id), &offers).unwrap(), Some("ok".into()));
+            receive.start(offer, Reader::Bad, 8).unwrap();
+            offers.select(None);
+            assert_eq!(
+                Notice::from_error(receive.pump(None, &offers).unwrap_err()),
+                Notice::OwnerChanged
+            );
+            // Explicit cancellation is silent and releases its owned endpoint.
+            receive.cancel();
+            assert!(receive.pump(None, &offers).unwrap().is_none());
+            struct Writer(bool, Vec<u8>);
+            impl Write for Writer {
+                fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                    if self.0 {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
+                    self.1.extend_from_slice(bytes);
+                    Ok(bytes.len())
                 }
-                self.1.extend_from_slice(bytes);
-                Ok(bytes.len())
+                fn flush(&mut self) -> io::Result<()> {
+                    Ok(())
+                }
             }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
+            let mut sends = SendQueue::default();
+            let bad = sends.start(1, "secret", Writer(true, vec![])).unwrap();
+            let good = sends.start(2, "other", Writer(false, vec![])).unwrap();
+            assert_eq!(sends.pump(&[bad]), 1);
+            assert_eq!(sends.fds().map(|(id, _)| id).collect::<Vec<_>>(), [good]);
+            assert_eq!(sends.pump(&[good]), 0);
+            let retry = sends.start(1, "recovered", Writer(false, vec![])).unwrap();
+            assert_eq!(sends.pump(&[retry]), 0);
+            assert_eq!(sends.fds().count(), 0);
         }
-        let mut sends = SendQueue::default();
-        let bad = sends.start(1, "secret", Writer(true, vec![])).unwrap();
-        let good = sends.start(2, "other", Writer(false, vec![])).unwrap();
-        assert_eq!(sends.pump(&[bad]), 1);
-        assert_eq!(sends.fds().map(|(id, _)| id).collect::<Vec<_>>(), [good]);
-        assert_eq!(sends.pump(&[good]), 0);
-        let retry = sends.start(1, "recovered", Writer(false, vec![])).unwrap();
-        assert_eq!(sends.pump(&[retry]), 0);
-        assert_eq!(sends.fds().count(), 0);
     }
 }

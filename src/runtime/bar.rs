@@ -13,7 +13,15 @@ pub(super) struct Item {
 }
 pub(super) struct Layout {
     pub height: u32,
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows tab hit input is TASK-235")
+    )]
     pub size: (u32, u32),
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows tab hit input is TASK-235")
+    )]
     cell_width: u32,
     pub content: (u32, u32),
     pub columns: u16,
@@ -62,6 +70,10 @@ impl Layout {
             items,
         }
     }
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows tab hit input is TASK-235")
+    )]
     pub fn tab_at<P: TabPty>(
         &self,
         tabs: &TabRegistry<P>,
@@ -83,7 +95,7 @@ impl Layout {
             .find(|item| column >= item.column && column < item.column + item.columns)?;
         tabs.get(item.tab).map(|_| item.tab)
     }
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn draw<P: TabPty>(
         &self,
         tabs: &TabRegistry<P>,
@@ -177,7 +189,7 @@ mod tests {
                 scaled.tab_at(
                     &tabs,
                     scaled.size,
-                    super::super::scale::buffer_point(point, 2).unwrap()
+                    crate::input::Point::new(point.x() * 2.0, point.y() * 2.0).unwrap()
                 )
             );
         }

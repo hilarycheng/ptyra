@@ -68,6 +68,10 @@ pub struct Window {
 }
 
 impl Window {
+    #[cfg(test)]
+    pub(crate) fn native_window(&self) -> &NativeWindow {
+        &self.window
+    }
     pub fn new(window: NativeWindow) -> Result<Self> {
         Self::create(window, |_| Ok(()))
     }
@@ -178,6 +182,24 @@ impl Window {
     pub fn damage(&mut self) {
         self.frames.damage();
     }
+    pub fn geometry(&self) -> crate::window::windows::Geometry {
+        self.window.geometry()
+    }
+    pub fn select_tab(&mut self, tab: crate::TabId) {
+        self.window.select_tab(tab);
+    }
+    pub fn set_title(&mut self, title: &str) -> Result<()> {
+        self.window
+            .set_title(title)
+            .map_err(|_| "Windows title update failed")
+    }
+    pub fn wait_event_timeout(&mut self, milliseconds: u32) -> Result<WindowEvent> {
+        let event = self
+            .window
+            .wait_event_timeout(milliseconds)
+            .map_err(|_| "Windows event wait failed")?;
+        self.event(event)
+    }
 
     fn event(&mut self, event: WindowEvent) -> Result<WindowEvent> {
         match event.kind {
@@ -233,6 +255,7 @@ impl Window {
             renderer.begin(size, generation)?;
             draw(renderer, size)?;
             renderer.flush()?;
+            renderer.release_image();
             if unsafe { SwapBuffers(self.dc) } == 0 {
                 return Err("Windows OpenGL swap failed");
             }

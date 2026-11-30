@@ -4,11 +4,11 @@
 >
 > 本文件定義產品邊界；實作授權及完成狀態以使用者批准同 `TASKS.md` 為準，唔代表全部功能已交付。
 >
-> Linux 驗收平台：Ubuntu 24.04、Sway 1.10.1、Fcitx5、AMD GPU + Mesa。Windows 首個驗收基線暫定 Windows 11 x64，原生 runtime 尚待交付。
+> Linux 驗收平台：Ubuntu 24.04、Sway 1.10.1、Fcitx5、AMD GPU + Mesa。Windows 首個驗收基線暫定 Windows 11 x64；TASK-233 接通原生 runtime，鍵鼠／Clipboard／IME 仍依後續 TASK 交付。
 
 ## 1. Product Definition
 
-**Ptyra** 係一個以 Rust 撰寫、目標同時支援原生 Linux／Wayland 同 Windows 嘅 Terminal Emulator。共用 Terminal core、Tabs、安全策略同 OpenGL 繪圖；目前 GUI runtime 只提供 Linux，Windows library 編譯／測試唔代表 Windows app 已可用。
+**Ptyra** 係一個以 Rust 撰寫、目標同時支援原生 Linux／Wayland 同 Windows 嘅 Terminal Emulator。共用 Terminal core、Tabs、安全策略同 OpenGL 繪圖；Windows 原生視窗／ConPTY／繪圖接線由 TASK-233 提供，未完成鍵鼠／Clipboard／IME 前唔視為完整可用 app。
 
 Ptyra 要解決四個實際問題：
 
@@ -113,7 +113,7 @@ Cargo native dependencies、module exports、entry points、examples 同 native 
 | Event loop | `calloop` 或功能相同方案 | Event-driven，無固定忙等 |
 | Terminal Core | `alacritty_terminal` | 不承諾現成 Kitty Graphics support |
 | Fonts | Linux Fontconfig；Windows 系統字型來源待 TASK-228 | 共用可用 rasterizer／cache，維持 CJK fallback、monospace metrics |
-| Renderer | Linux Wayland / EGL / OpenGL ES 3.0 | 共用 grid/glyph 繪圖支援 desktop GL 3.3；未提供 Windows runtime |
+| Renderer | Linux Wayland / EGL / OpenGL ES 3.0；Windows WGL / GL 3.3 | 共用 grid/glyph 繪圖；Windows runtime 接線見 TASK-233 |
 | Config | TOML | 不依賴 GUI framework |
 
 Ptyra 主要用 Rust，但可依賴合理嘅 Linux／Windows native libraries。唔承諾零 C dependencies。
