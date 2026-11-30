@@ -651,13 +651,8 @@ impl Runtime {
         }
         self.tabs
             .set_cell_pixels((self.raster.cell_width, self.raster.cell_height));
-        let resized = size.and_then(|size| {
-            self.tabs
-                .resize_all(size.rows, size.columns)
-                .ok()
-                .map(|changed| (size, changed))
-        });
-        let Some((size, changed)) = resized else {
+        let resized = size.and_then(|size| self.tabs.resize_all(size.rows, size.columns).ok());
+        let Some(changed) = resized else {
             if self.rejected_resize != Some(requested) {
                 eprintln!(
                     "Ptyra resize rejected: tab cell budget or unavailable grid; retaining bounded grid"
@@ -670,8 +665,8 @@ impl Runtime {
         self.rejected_resize = None;
         let ids: Vec<_> = self.tabs.ids().collect();
         for id in ids {
-            if let Some(pty) = self.tabs.get_mut(id).and_then(|tab| tab.pty_mut())
-                && pty.resize(size).is_err()
+            if self.tabs.get(id).is_some_and(|tab| tab.pty().is_some())
+                && self.tabs.sync_pty_size(id).is_err()
             {
                 self.stop_session(id, crate::tabs::SessionFailure::Io);
             }

@@ -69,7 +69,7 @@ pub struct PtySession {
     write_queue: WriteQueue,
     read_state: ReadState,
     owned: Spawned<Native>,
-    size: PtySize,
+    resize_state: ResizeState,
 }
 impl PtySession {
     pub fn spawn(request: PtySpawnRequest<'_>) -> Result<Self, PtySpawnError> {
@@ -151,7 +151,7 @@ impl PtySession {
             write_queue: WriteQueue::default(),
             read_state: ReadState::default(),
             owned,
-            size: request.size,
+            resize_state: ResizeState { size: request.size },
         })
     }
     pub fn tab(&self) -> TabId {
@@ -161,7 +161,47 @@ impl PtySession {
         self.owned.child.as_ref().unwrap().id
     }
     pub fn current_size(&self) -> PtySize {
-        self.size
+        self.resize_state.size
+    }
+    /// Uses validated cell counts, never window pixels. Failure preserves the last size.
+    /// Child liveness is checked even for duplicate sizes; exit can still race the API.
+    pub fn resize(&mut self, size: PtySize) -> Result<PtyResizeResult, PtyResizeError> {
+        resize_conpty(
+            &mut self.resize_state,
+            self.owned.tab,
+            size,
+            || {
+                if !self.writer.open() {
+                    return Ok(false);
+                }
+                let Some(child) = self.owned.child.as_ref() else {
+                    return Ok(false);
+                };
+                // SAFETY: owned process handle, zero-time probe; no PID lookup or waiting.
+                match unsafe { WaitForSingleObject(child._handle.as_raw_handle(), 0) } {
+                    windows_sys::Win32::Foundation::WAIT_TIMEOUT => Ok(true),
+                    windows_sys::Win32::Foundation::WAIT_OBJECT_0 => Ok(false),
+                    _ => Err(io::Error::last_os_error()),
+                }
+            },
+            |size| {
+                let console = self
+                    .owned
+                    .console
+                    .as_ref()
+                    .ok_or(io::ErrorKind::NotConnected)?;
+                // SAFETY: owned live HPCON; positive, bounded COORD in character cells.
+                hresult(unsafe {
+                    (console.resize)(
+                        console.handle,
+                        COORD {
+                            X: size.columns as i16,
+                            Y: size.rows as i16,
+                        },
+                    )
+                })
+            },
+        )
     }
     /// Register this manual-reset completion event while Some; drain through read_chunk.
     /// Buffered bytes keep it ready. EOF/errors remove the stream from the wait set.
@@ -206,9 +246,21 @@ impl crate::tabs::TabPty for PtySession {
 
 type CreateConsole = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
 type CloseConsole = unsafe extern "system" fn(HPCON);
+type ResizeConsole = unsafe extern "system" fn(HPCON, COORD) -> i32;
+fn hresult(result: i32) -> io::Result<()> {
+    if result >= 0 {
+        return Ok(());
+    }
+    Err(if (result as u32 & 0xffff0000) == 0x80070000 {
+        io::Error::from_raw_os_error(result & 0xffff)
+    } else {
+        io::ErrorKind::Other.into()
+    })
+}
 struct Console {
     handle: HPCON,
     close: CloseConsole,
+    resize: ResizeConsole,
 }
 impl Drop for Console {
     fn drop(&mut self) {
@@ -250,6 +302,7 @@ impl Drop for Attributes {
 struct Native {
     create: CreateConsole,
     close: CloseConsole,
+    resize: ResizeConsole,
 }
 impl Native {
     fn load() -> io::Result<Self> {
@@ -264,12 +317,17 @@ impl Native {
                 .ok_or(io::ErrorKind::Unsupported)?;
             let close = GetProcAddress(module, c"ClosePseudoConsole".as_ptr().cast())
                 .ok_or(io::ErrorKind::Unsupported)?;
+            let resize = GetProcAddress(module, c"ResizePseudoConsole".as_ptr().cast())
+                .ok_or(io::ErrorKind::Unsupported)?;
             Ok(Self {
                 create: std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateConsole>(
                     create,
                 ),
                 close: std::mem::transmute::<unsafe extern "system" fn() -> isize, CloseConsole>(
                     close,
+                ),
+                resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, ResizeConsole>(
+                    resize,
                 ),
             })
         }
@@ -304,16 +362,11 @@ impl Backend for Native {
                 &mut handle,
             )
         };
-        if result < 0 {
-            return Err(if (result as u32 & 0xffff0000) == 0x80070000 {
-                io::Error::from_raw_os_error(result & 0xffff)
-            } else {
-                io::ErrorKind::Other.into()
-            });
-        }
+        hresult(result)?;
         Ok(Console {
             handle,
             close: self.close,
+            resize: self.resize,
         })
     }
     fn attributes(&mut self, console: &Console) -> io::Result<Attributes> {

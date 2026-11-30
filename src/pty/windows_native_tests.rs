@@ -26,6 +26,178 @@ const LITERALS: &[&str] = &[
     "\\\\",
 ];
 struct Fixture(PathBuf);
+
+#[test]
+fn windows_conpty_resize_headless() {
+    use crate::tabs::TabRegistry;
+    let fixture = Fixture::new();
+    let (cmd, _) = default_shell().unwrap();
+    let powershell = cmd
+        .parent()
+        .unwrap()
+        .join("WindowsPowerShell/v1.0/powershell.exe");
+    let script = fixture.0.join("resize.ps1");
+    fs::write(&script, b"while (($line=[Console]::ReadLine()) -ne 'quit') { [IO.File]::WriteAllText($env:PTYRA_231_RESULT, ($line+'='+[Console]::WindowHeight+','+[Console]::WindowWidth)) }; exit 0\r\n").unwrap();
+    let mut tabs = TabRegistry::with_scrollback(0).unwrap();
+    let initial = PtySize {
+        rows: 24,
+        columns: 80,
+    };
+    for id in 1..=2 {
+        let mut env: Vec<_> = std::env::vars_os()
+            .filter(|(key, _)| {
+                !key.to_string_lossy()
+                    .eq_ignore_ascii_case("PTYRA_231_RESULT")
+            })
+            .collect();
+        env.push((
+            "PTYRA_231_RESULT".into(),
+            fixture.0.join(format!("size-{id}")).into_os_string(),
+        ));
+        tabs.insert(TabId(id), 24, 80).unwrap();
+        tabs.attach_pty(spawn(
+            id,
+            &powershell,
+            &[
+                "-NoLogo".into(),
+                "-NoProfile".into(),
+                "-NonInteractive".into(),
+                "-File".into(),
+                script.clone().into_os_string(),
+            ],
+            &fixture.0,
+            &env,
+        ))
+        .ok()
+        .unwrap();
+        query_size(
+            tabs.get_mut(TabId(id)).unwrap().pty_mut().unwrap(),
+            &fixture.0.join(format!("size-{id}")),
+            "initial",
+            initial,
+        );
+    }
+    tabs.activate(TabId(2));
+    tabs.resize_all(30, 90).unwrap();
+    let child = tabs.get_mut(TabId(1)).unwrap().pty_mut().unwrap();
+    let resize = child.owned.console.as_ref().unwrap().resize;
+    unsafe extern "system" fn denied(_: HPCON, _: COORD) -> i32 {
+        0x80070005u32 as i32
+    }
+    child.owned.console.as_mut().unwrap().resize = denied;
+    assert_eq!(
+        child
+            .resize(PtySize {
+                rows: 30,
+                columns: 90
+            })
+            .unwrap_err()
+            .error
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(child.current_size(), initial);
+    child.owned.console.as_mut().unwrap().resize = resize;
+    assert_eq!(
+        tabs.sync_pty_size(TabId(1)).unwrap().status,
+        PtyResizeStatus::Resized
+    );
+    for (id, size) in [
+        (
+            1,
+            PtySize {
+                rows: 30,
+                columns: 90,
+            },
+        ),
+        (2, initial),
+    ] {
+        query_size(
+            tabs.get_mut(TabId(id)).unwrap().pty_mut().unwrap(),
+            &fixture.0.join(format!("size-{id}")),
+            "isolated",
+            size,
+        );
+    }
+    assert_eq!(
+        tabs.sync_pty_size(TabId(2)).unwrap().status,
+        PtyResizeStatus::Resized
+    );
+    tabs.resize_all(12, 60).unwrap();
+    let next = PtySize {
+        rows: 12,
+        columns: 60,
+    };
+    for id in 1..=2 {
+        assert_eq!(
+            tabs.sync_pty_size(TabId(id)).unwrap().status,
+            PtyResizeStatus::Resized
+        );
+        assert_eq!(
+            tabs.sync_pty_size(TabId(id)).unwrap().status,
+            PtyResizeStatus::Unchanged
+        );
+        let child = tabs.get_mut(TabId(id)).unwrap().pty_mut().unwrap();
+        assert!(
+            child
+                .resize(PtySize {
+                    rows: 32768,
+                    columns: 1
+                })
+                .is_err()
+        );
+        query_size(child, &fixture.0.join(format!("size-{id}")), "shrink", next);
+    }
+    assert_eq!(tabs.active(), Some(TabId(2)));
+    for id in 1..=2 {
+        let child = tabs.get_mut(TabId(id)).unwrap().pty_mut().unwrap();
+        child.enqueue_write(b"quit\r").unwrap();
+        child.flush_write().unwrap();
+        wait(child, 0);
+        assert_eq!(
+            child.resize(next).unwrap_err().error.kind(),
+            io::ErrorKind::NotConnected
+        );
+        assert_eq!(
+            child.resize(initial).unwrap_err().error.kind(),
+            io::ErrorKind::NotConnected
+        );
+        assert_eq!(child.current_size(), next);
+        if id == 1 {
+            query_size(
+                tabs.get_mut(TabId(2)).unwrap().pty_mut().unwrap(),
+                &fixture.0.join("size-2"),
+                "other-exited",
+                next,
+            );
+        }
+    }
+}
+
+fn query_size(child: &mut PtySession, path: &Path, token: &str, size: PtySize) {
+    child
+        .enqueue_write(format!("{token}\r").as_bytes())
+        .unwrap();
+    let expected = format!("{token}={},{}", size.rows, size.columns);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut buffer = [0; MAX_PTY_READ_BYTES];
+    loop {
+        assert!(Instant::now() < deadline, "console size query timed out");
+        child.flush_write().unwrap();
+        child.read_chunk(&mut buffer).unwrap();
+        if fs::read_to_string(path).is_ok_and(|text| text == expected) {
+            break;
+        }
+        // Test-only bounded wait; drain ConPTY output so the child cannot stall on echo.
+        if let Some(event) = child.read_event() {
+            // SAFETY: borrowed live completion event; at most 20 ms per test iteration.
+            unsafe {
+                WaitForSingleObject(event.as_raw_handle(), 20);
+            }
+        }
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);

@@ -1,6 +1,41 @@
 use super::{MAX_TOTAL_TAB_CELLS, TabPty, TabRegistry};
 use crate::error::{AppError, Component};
+use crate::{
+    TabId,
+    pty::{PtyResizeError, PtyResizeResult, PtySize},
+};
 use std::io::ErrorKind;
+
+pub trait TabPtyResize: TabPty {
+    fn resize(&mut self, size: PtySize) -> Result<PtyResizeResult, PtyResizeError>;
+}
+impl TabPtyResize for crate::pty::PtySession {
+    fn resize(&mut self, size: PtySize) -> Result<PtyResizeResult, PtyResizeError> {
+        self.resize(size)
+    }
+}
+impl<P: TabPtyResize> TabRegistry<P> {
+    /// Sync only the accepted grid of this Tab; rejected geometry never reaches a PTY.
+    /// Report failures to the caller's existing session-stop policy.
+    pub fn sync_pty_size(&mut self, id: TabId) -> Result<PtyResizeResult, PtyResizeError> {
+        let error = || PtyResizeError {
+            tab: id,
+            error: AppError::new(Component::Pty, ErrorKind::NotConnected),
+        };
+        let tab = self.get_mut(id).ok_or_else(error)?;
+        let snapshot = tab.terminal.snapshot().ok_or_else(error)?;
+        let size = PtySize {
+            rows: snapshot.rows as u16,
+            columns: snapshot.columns as u16,
+        };
+        let pty = tab
+            .pty
+            .as_mut()
+            .filter(|pty| pty.tab() == id)
+            .ok_or_else(error)?;
+        pty.resize(size)
+    }
+}
 
 impl<P: TabPty> TabRegistry<P> {
     /// A first configure may fit the surface budget but exceed the grid/history

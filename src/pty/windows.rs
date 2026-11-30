@@ -3,10 +3,15 @@
 #[path = "read.rs"]
 mod read;
 #[cfg(target_os = "windows")]
+#[path = "resize.rs"]
+mod resize;
+use resize::ResizeState;
+pub use resize::{PtyResizeError, PtyResizeResult, PtyResizeStatus, PtySize};
+#[cfg(target_os = "windows")]
 #[path = "write.rs"]
 mod write;
 #[cfg(target_os = "linux")]
-use super::{read, write};
+use super::{read, resize, write};
 #[cfg(target_os = "windows")]
 pub use read::{
     MAX_PTY_READ_ATTEMPTS, MAX_PTY_READ_BYTES, PtyReadError, PtyReadResult, PtyReadStatus,
@@ -34,10 +39,29 @@ const MAX_COMMAND_UNITS: usize = 32767;
 const MAX_ENV_UNITS: usize = 32767;
 const MAX_ARGS: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PtySize {
-    pub rows: u16,
-    pub columns: u16,
+fn valid_size(size: PtySize) -> bool {
+    size.rows != 0
+        && size.columns != 0
+        && size.rows <= i16::MAX as u16
+        && size.columns <= i16::MAX as u16
+        && usize::from(size.rows) * usize::from(size.columns) <= crate::terminal::MAX_GRID_CELLS
+}
+
+fn resize_conpty(
+    state: &mut ResizeState,
+    tab: TabId,
+    size: PtySize,
+    alive: impl FnOnce() -> io::Result<bool>,
+    apply: impl FnOnce(PtySize) -> io::Result<()>,
+) -> Result<PtyResizeResult, PtyResizeError> {
+    let error = |e| PtyResizeError {
+        tab,
+        error: AppError::from_io(Component::Pty, e),
+    };
+    if !valid_size(size) {
+        return Err(error(io::ErrorKind::InvalidInput.into()));
+    }
+    state.resize(tab, size, alive().map_err(error)?.then_some(apply))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpawnStage {
@@ -103,12 +127,7 @@ fn prepare(
             io::ErrorKind::InvalidInput.into(),
         )
     };
-    if input.size.rows == 0
-        || input.size.columns == 0
-        || input.size.rows > 32767
-        || input.size.columns > 32767
-        || usize::from(input.size.rows) * usize::from(input.size.columns)
-            > crate::terminal::MAX_GRID_CELLS
+    if !valid_size(input.size)
         || !absolute(&input.program)
         || !absolute(&input.cwd)
         || input.args.len() > MAX_ARGS
@@ -293,3 +312,7 @@ fn spawn_with_backend<B: Backend>(
 #[cfg(test)]
 #[path = "windows_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "windows_resize_tests.rs"]
+mod resize_tests;

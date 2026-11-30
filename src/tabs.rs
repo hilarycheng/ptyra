@@ -5,6 +5,7 @@ pub mod output;
 pub use failure::SessionFailure;
 mod render;
 mod resize;
+pub use resize::TabPtyResize;
 mod routing;
 mod selection;
 pub use routing::ImeRouteError;

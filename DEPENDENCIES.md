@@ -1,5 +1,12 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows ConPTY resize — TASK-231（2026-11-30）
+
+- 無新增 dependency、feature 或 lockfile 變更；沿用 TASK-229／230 嘅 windows-sys 同維護／授權查核，本次冇重跑完整漏洞審計。
+- `windows_native.rs` 動態解析 [ResizePseudoConsole](https://learn.microsoft.com/en-us/windows/console/resizepseudoconsole)，缺 export 回報 Unsupported。FFI 使用 session 擁有嘅 HPCON、已驗證正數 i16 COORD；X=columns、Y=rows，唔傳 window pixels。每個維度最多 32,767、總 grid 最多 32,768 cells，與 Windows spawn 同一驗證；共用 Tab grid／scrollback／allocation budgets 另外先驗。
+- Resize 前用 owned process handle 做零等待 liveness probe，已退出或取消 I/O 嘅 session 回報 NotConnected，重複尺寸亦唔當成功。每個改變最多一次同步 OS 呼叫，HRESULT 失敗只保留 error metadata，同時保留舊 cached size；無自動重試、額外 worker 或 payload log。Liveness probe 同 OS 呼叫之間仍可發生 child exit，唔宣稱兩者原子化或 OS 呼叫有硬 deadline。
+- `TabRegistry::sync_pty_size` 只取原 Tab 已接受嘅 terminal grid，核對 adapter TabId，唔按 active Tab 改寫目標。DPI／font／chrome 尺寸由 caller 轉成實際 terminal rows／columns；adapter 不再縮放。Linux runtime 改用同一 routing，保留既有 resize 失敗停止該 session 嘅策略；Windows GUI 接線仍屬 TASK-233。
+
 ## Windows ConPTY transport — TASK-230（2026-11-30）
 
 - 既有 `windows-sys =0.61.2` 只增加 `Win32_System_IO`，用於 overlapped completion／取消；無新 crate、版本或 lockfile 變更。沿用 Microsoft windows-rs、MIT OR Apache-2.0 同 TASK-228 當日完整 RustSec snapshot 查核；本次冇重跑完整漏洞審計。

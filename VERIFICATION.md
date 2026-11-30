@@ -1,5 +1,36 @@
 # Runtime task verification
 
+## TASK-231：Windows ConPTY 同步尺寸（2026-11-30）
+
+```text
+TASK: TASK-231
+Status: DONE
+Dependencies: satisfied (TASK-229, TASK-024, TASK-136)
+Changed files: src/pty.rs, src/pty/{resize,windows,windows_resize_tests,
+  windows_native,windows_native_tests}.rs, src/runtime.rs, src/tabs.rs,
+  src/tabs/resize.rs, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_conpty_resize_tracks_tab_grid -- --test-threads=1
+Result: PASS — Windows／Linux
+Workspace tests: PASS — Windows 234 unit、1 integration、2 doc；Linux 355 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows 雙 PowerShell headless size queries PASS；Linux 真 PTY resize regression PASS
+Security / Privacy impact: 有界尺寸、owned HPCON／child handle、原 Tab grid routing；無 payload log／新 dependency／worker
+Known limitations: child exit 可與 resize 競爭；同步 OS API 無硬 deadline；實體 DPI／GUI event 接線未驗
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `76b598d`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行；Windows process affinity 單 CPU、Linux `taskset` CPU `0`，Cargo jobs／test threads 全部為 1，使用 `--locked --offline`。
+
+原有 `ResizeState`／公開 result types 移至 `src/pty/resize.rs` 共用，Linux ioctl 行為不變。Windows resize 同 spawn 共用尺寸驗證：正數、各維度不超過 32,767、總 cells 不超過 32,768；API 接收 cells，無 DPI 重複縮放。新增 `TabPtyResize` 同 `sync_pty_size(TabId)`，只讀該 Tab 已通過 reservation／allocation 檢查嘅 grid，核對 adapter ownership；Linux runtime 亦使用同一 routing，保留原有失敗停止該 session 嘅處理。Windows native GUI event 接線仍屬 TASK-233。
+
+`windows_conpty_resize_tracks_tab_grid` 使用 fake apply／liveness：最小 1×1、i16 維度邊界、32,768-cell 邊界、零／溢位／超額拒絕、重複無 I/O、API／wait 錯誤保留舊尺寸、退出後連相同尺寸亦拒絕。兩 Tab 以不同 physical content／font-cell pairs 得到相同已驗證 grid，切 active Tab 不改 resize 目標；一個失敗唔影響另一個，retry 成功、拒絕大 grid、close 同錯誤 adapter TabId 亦覆蓋。呢個係 cells routing 測試，唔係實體 DPI 驗收。`target/task231-red.log` 記錄新 trait／transport resize 未實作時嘅編譯失敗。
+
+`windows_conpty_resize_headless` 啟動兩個真正 PowerShell sessions，以固定 script 呼叫 `[Console]::WindowHeight`／`WindowWidth`，經獨立臨時結果檔比對 24×80 → 30×90 → 12×60。每個 query 使用不同 token，父程序持續 drain ConPTY output；最多等 15 秒，無可見視窗或外部 Shell 設定。只改第一個 session 時，第二個仍回報 24×80；隨後各自縮小，重複 resize 回報 Unchanged。注入 E_ACCESSDENIED 回傳確認 metadata／cache，超額尺寸拒絕，child exit 0 後改變／相同尺寸均回報 NotConnected，而另一個仍能查詢。
+
+新增 FFI、安全界線及 [ResizePseudoConsole](https://learn.microsoft.com/en-us/windows/console/resizepseudoconsole) 依據見 `DEPENDENCIES.md` TASK-231。每次成功 OS 呼叫先更新 cache；失敗由 caller 處理，唔假稱 grid／PTY 已同步。Native API 係同步呼叫，冇硬 deadline；child liveness 同 resize 之間仍有退出競爭。無新增 dependency／worker／payload log／全域設定改動。
+
+Logs：`target/task231-windows-{target,native,workspace,clippy}.log`、`target/task231-linux-{target,workspace,clippy}.log`。Windows headless tests 喺 sandbox 外執行，沿用 TASK-230 named-pipe 權限限制。可見 Windows window、Linux EGL／owned SSH／fish 維持既有 ignored 狀態；未重跑實體桌面 DPI、Sway／Fcitx5、舊 Windows 或長時間 soak。
+
 ## TASK-230：Windows ConPTY 有界雙向資料流（2026-11-30）
 
 ```text

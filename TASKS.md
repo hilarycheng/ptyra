@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（209 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（210 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1004,10 +1004,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Fake pipe 注入分段、零進度、錯誤、取消同超量 stream；驗 bytes 次序、GUI 可繼續處理事件同原 Tab 路由。
   - **Execution 2026-11-30:** 已批准實作及標記；overlapped pipes 接共用 parser／input queue，無新增 worker。兩平台 fake partial／backpressure／UTF-8／Tab routing 通過；Windows 原生 headless 驗 completion events、64 KiB 次序、取消及 PowerShell 繁中 roundtrip。兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。完整退出及 GUI runtime 仍屬後續 TASK；完整結果見 `VERIFICATION.md` TASK-230。使用者已批准 git commit／push。
 
-- [ ] **TASK-231 — Windows Only：同步 ConPTY 尺寸**
+- [x] **TASK-231 — Windows Only：同步 ConPTY 尺寸**
   - **Dependencies:** `TASK-229`, `TASK-024`, `TASK-136` | **Unit Test:** `windows_conpty_resize_tracks_tab_grid`
   - **Done:** 依已驗證 rows／columns 同步各 Tab grid 同 ConPTY；DPI／font／視窗 resize 只用實際 terminal 區域。拒絕無效／超額尺寸，處理 API 失敗同已退出 session，唔將失敗當成功或改錯 Tab。
   - **Verification:** Fake resize 驗最小／最大尺寸、重複 resize、失敗同多 Tab 對應；真 Shell size query 另驗。
+  - **Execution 2026-11-30:** 已批准實作及標記；共用 resize state／Tab grid routing，Windows 使用有界 COORD、child liveness 同 ResizePseudoConsole，失敗保留舊尺寸。兩平台 fake 邊界／重複／失敗／退出／Tab 隔離通過；Windows 兩個 PowerShell sessions 真 headless size queries 驗放大、縮小同隔離。兩平台 workspace、fmt、all-targets／all-features Clippy 全部通過，全程單 CPU／job／test thread。GUI event 接線保留 TASK-233；完整結果見 `VERIFICATION.md` TASK-231。使用者已批准 git commit／push。
 
 - [ ] **TASK-232 — Windows Only：ConPTY 退出及關閉回收**
   - **Dependencies:** `TASK-230`, `TASK-025`, `TASK-134`, `TASK-135` | **Unit Test:** `windows_conpty_shutdown_is_bounded_and_tab_isolated`
