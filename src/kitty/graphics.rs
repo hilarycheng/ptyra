@@ -147,6 +147,10 @@ impl GraphicsParser {
             return Err(invalid());
         }
         let result = self.step(byte);
+        // Avoid copying a full GraphicsCommand result for every ordinary byte.
+        if matches!(result, Ok(None)) {
+            return Ok(None);
+        }
         if result.is_err() {
             self.rejected = Header::default();
             for key in *b"ipq" {
@@ -260,6 +264,52 @@ impl GraphicsParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kitty_graphics_plain_text_preserves_stream_state() {
+        let command = b"\x1b_Gi=7,f=32,s=1,v=1;AAAAAA==\x1b\\";
+        for prefix in [
+            "plain\ttext\r\n中e\u{301}".as_bytes(),
+            b"\x1b[31mred\x1b[0m".as_slice(),
+            b"\x1b]2;title\x1b_Gi=9;AAAA\x07".as_slice(),
+            b"\x1bPignored\x1b_Gi=9;AAAA\x1b\\".as_slice(),
+            b"\x1b_ignored\x1b_Gi=9;AAAA\x1b\\".as_slice(),
+            b"\x1b_Gi=9;AAAA\x18".as_slice(),
+            b"\x1b_Gi=9;AAAA\x1a".as_slice(),
+            b"\x1b\x1b".as_slice(),
+        ] {
+            let mut parser = GraphicsParser::default();
+            for &byte in prefix {
+                assert!(parser.push(byte).unwrap().is_none());
+            }
+            for &byte in &command[..command.len() - 1] {
+                assert!(parser.push(byte).unwrap().is_none());
+            }
+            let complete = parser.push(b'\\').unwrap().unwrap();
+            assert_eq!(complete.header.get(b'i'), Some(7));
+            assert_eq!(complete.payload, b"AAAAAA==");
+            for &byte in b"more text\r\n" {
+                assert!(parser.push(byte).unwrap().is_none());
+            }
+        }
+
+        let mut parser = GraphicsParser::default();
+        for &byte in b"\x1b_Gi=0;AAAA\x1b" {
+            assert!(parser.push(byte).unwrap().is_none());
+        }
+        assert!(parser.push(b'\\').is_err());
+        for &byte in b"text\x18\x1a\x1b" {
+            assert!(parser.push(byte).is_err(), "failure stays latched");
+        }
+        parser.recover(b'\\');
+        for &byte in &command[..command.len() - 1] {
+            assert!(parser.push(byte).unwrap().is_none());
+        }
+        let complete = parser.push(b'\\').unwrap().unwrap();
+        assert_eq!(complete.header.get(b'i'), Some(7));
+        assert_eq!(complete.payload, b"AAAAAA==");
+    }
+
     #[test]
     fn kitty_file_transport_is_disabled() {
         for transport in *b"fts" {

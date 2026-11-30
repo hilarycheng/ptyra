@@ -1231,3 +1231,60 @@ Security / Privacy：無新 dependency、unsafe、telemetry 或 payload logs；�
 - TASK-210、212 DONE。兩項指定 unit tests 同 workspace、fmt、Clippy 通過。Headless Sway 嘅真 Wayland pointer 靜止 0.80 秒，超出邊界 1 px、90 px 分別捲 7 同 35 行，放手再讀 Clipboard 核實。真 PTY Vim、ls、ncurses 同 compositor pixels 確認 TERM、COLORFGBG、default/explicit colors。用戶指定 headless；未評估實體滑鼠手感或實體屏幕顏色。
 - Firefox → Ptyra：真 Firefox 喺獨立 Wayland session 用 Clipboard 傳繁體中文同換行，Ptyra 收到嘅 bytes 一致。反方向嘅行尾空格另見 TASK-221。
 - Performance gate：headless Sway/pixman 量度 1、5、10 Tabs 各 60 秒。PSS 分別 13.77、30.13、50.83 MiB，idle 單核 CPU 同閒置畫面提交率為 0。30 Hz 工作負載嘅提交率分別 26.30、29.30、27.77 fps。RX 6600/Mesa 26.2.4 offscreen SHM/GLES 畫面一致。GPU memory 未量到。
+
+## TASK-245 — 移除普通文字嘅 Graphics 結果 copy（2026-11-30）
+
+```text
+TASK: TASK-245
+Status: TODO（實作及 Linux 驗證完成；待 Windows native regression 同狀態批准）
+Dependencies: satisfied（TASK-115、TASK-184、TASK-195）
+Changed files: src/kitty/graphics.rs, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline kitty_graphics_plain_text_preserves_stream_state
+Result: PASS
+Workspace tests: Linux PASS（402 passed、3 個既有 opt-in tests ignored）；Windows native NOT RUN
+Format / Clippy: PASS；Linux 同 x86_64-pc-windows-gnu all-targets Clippy PASS
+Manual / Integration checks: 真 RX 6600／headless Sway 嘅 Kitty Graphics、Keyboard、OpenGL PASS；
+  14 次 64 MiB cat benchmark 已記錄；使用者實體桌面／原有 log NOT RUN
+Security / Privacy impact: 無新 production unsafe、dependency、telemetry 或 payload logging；
+  parser limits、transport 拒絕、error recovery 不變，無改全域設定。
+Known limitations: Windows 只做 cross-target checks；輸入延遲同長時間 soak 未量度。
+  CPU 百分比仍接近一個核心；減少嘅係同一 workload 所需 CPU 時間。
+Ready for [x]: NO（Windows native regression 未跑，狀態更新未批准）
+```
+
+### 修正同驗證
+
+- 原版基線係 `bc9bab30506722b49a2783c610d9647f4ff38153` 嘅 `./ptyra`。主 thread profiling 同 caller probe 指向 `GraphicsParser::push` 嘅空結果回傳：普通 byte 都會複製 856 bytes。原版 release assembly 亦確認呢條路徑。
+- 實作只加一個 `Ok(None)` 直接回傳分支。完整指令同錯誤沿用原有處理，public API 不變。
+- 新增 deterministic 行為測試先喺修正前 PASS，再喺修正後 PASS；涵蓋 ASCII／UTF-8、ANSI、OSC／其他 APC、CAN／SUB、逐 byte 完成指令同 error latch／recovery。效能 RED 由獨立 release copy-count check 提供，唔將行為測試冒充效能測試。
+- Copy-count probe 先餵 0 bytes，再餵 10,000 個普通 bytes。原版 856-byte `memcpy` 計數由 0 變 10,000，assert FAIL；新版兩者都係 0，assert PASS。私人 `LD_PRELOAD` counter 只載入單 thread probe，唔編入 Ptyra。新版 release assembly 嘅空結果路徑直接寫 discriminant，唔再呼叫大型 copy；完整指令嘅合法 copies 保留。
+- `cargo test --workspace --locked --offline`：**402 PASS、3 ignored**，包括 malformed input、payload limits、Graphics／Keyboard、IME ownership、Tabs、Clipboard 同 Renderer regressions。首次 sandbox run 有 5 個既有 ownership／process tests 被拒絕；獲執行權限後完整重跑 PASS。Ignored 係原有 GPU pbuffer、isolated SSH 同 fish opt-in tests。
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`、Windows GNU target 同一組 Clippy、`cargo build --release --locked --offline`、`git diff --check`：PASS。Windows native execution **NOT RUN**。
+- `PATH=/opt/sway-1.10.1/bin:$PATH PTYRA_TEST_GRAPHICS=1 PTYRA_TEST_KITTY=1 PTYRA_TEST_RENDERER=opengl PTYRA_TEST_COMPOSITOR_RENDERER=gles2 python3 -B tests/native_runtime.py target/release/ptyra target/task245/graphics.png`：PASS。真 compositor pixels 核對 split RGBA／PNG、alpha／crop、query／quiet／error replies、screen／hidden Tab isolation、delete／reset／close；另驗 Kitty negotiation、key bytes、repeat 同 reconnect。
+
+### 同機 benchmark
+
+Ubuntu 24.04.4、Xeon E3-1230 v3、RX 6600／Mesa 26.2.4、Sway 1.10.1 headless GLES2、Rust 1.97.1。固定 1920×1080、scale 1、Source Code Pro／font_size 14、274×75 cells、1 Tab、5,000 行 scrollback。每次經真 PTY 執行 `/bin/cat`，以最後 DSR reply 確認處理完成。輸入係固定約 64 MiB synthetic log，PTY 保留 ONLCR。所有 A/B 使用無 sampler 嘅 optimized release，交替執行，冇同時跑 build 或 tests。
+
+下面用全部 run 嘅算術平均；ASCII 每版 3 次，ANSI／中文每版 4 次。唔同 run 有波動，尤其 ANSI／中文原版，結果只代表呢部機同呢組 workload。
+
+| Workload | 吞吐量 before → after（MiB/s） | 變化 | Ptyra CPU 時間 before → after（秒） | 變化 | 完成時間 before → after（秒） |
+|---|---:|---:|---:|---:|---:|
+| ASCII | 7.71 → 9.26 | +20.1% | 8.21 → 6.86 | −16.5% | 8.37 → 6.92 |
+| ANSI／中文 | 7.09 → 8.19 | +15.5% | 8.93 → 7.64 | −14.4% | 9.16 → 7.83 |
+
+- ASCII 吞吐量範圍：原版 6.79–8.40，新版 9.05–9.52 MiB/s；ANSI／中文：原版 5.81–7.96，新版 7.63–8.57 MiB/s。ANSI／中文嘅 median 吞吐量係 7.30 → 8.27 MiB/s。
+- 全部 run 嘅單核基準 CPU 係 95.1–99.1%。完成後 3 秒 idle window 全部 0 ticks，記錄為 0.0%；唔當作長期 idle 或 latency 保證。
+- 每次 workload 嘅 peak PSS 約 116.5–123.7 MiB、RSS 171.3–171.6 MiB、VRAM 42.2–45.2 MiB、GTT 14.0 MiB。無宣稱降低記憶體；仍高於原有 provisional PSS budget。
+- 14 次 benchmark 同 native probe 正常退出，owned app／compositor 由 harness 清理。
+
+### 產物同重跑
+
+- 已用上述測試嘅 release binary 原子替換 repo `./ptyra`；已開啟嘅 session 保留原 binary，要重新開啟先用新版。無改安裝版或 desktop launcher。
+- Before SHA-256：`947f55df35c8dd4f357e0059ddcee95b719427e7f77ba64ff0263b4da316dedd`。
+- After SHA-256：`e399addb70c89c84e4ead911658479e683029d30fd32d836acb00aed64953bd9`。
+- `target/task245/` 保存 before／after binaries、copy probe／counter／RED／GREEN logs、新版 assembly、unit／workspace／Clippy／build／native logs 同 `comparison.json`。
+- `target/profiles/20261130-cat-wgymggd8/task245-*/result.json` 保存每次 samples、CPU／PSS／RSS／GPU memory、renderer、binary／input hashes。原 profiling 報告及原版 assembly 保留喺上層目錄。
+- 重跑一組：`python3 target/profiles/20261130-cat-wgymggd8/run_profile.py --case NEW_CASE --mib 64 --binary target/task245/after-ptyra`。原版改用 `before-ptyra`；ANSI／中文加 `--kind ansi-cjk`。需要真 GPU device access；每次使用新 case 名稱。
+
+上述 `target/` 資料係本機 ignored artifacts，唔會隨 source commit 保存。實體桌面手感、使用者原有 log、Windows native 同 soak 結果保持 NOT RUN。

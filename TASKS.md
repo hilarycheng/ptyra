@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 244 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 245 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1169,6 +1169,14 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-242`, `TASK-195`, `TASK-198` | **Unit Test:** `windows_resource_samples_keep_platform_metrics_distinct`
   - **Done:** 沿用 workload／soak scenarios，加入 Windows process resource collector；CPU 用單核基準，分開記錄 Ptyra／child、working set、private bytes、handles／threads 同可用 GPU memory，唔將 Windows 指標冒充 Linux PSS。固定 window／font／tabs／輸出／時長，idle 無忙等；缺值標 NOT AVAILABLE，唔以短測宣稱長期穩定或跨機更快。
   - **Source / verification:** `tools/benchmark.py`, `tools/soak.py`, `tools/soak_session.py` 同平台 collector；fake clock／counter 驗採樣、退出、缺值；真 1／5／10 Tabs 同 repeated close、IME／Clipboard soak 分別記錄結果，Linux harness 保持可用。
+
+## Profiling 修正（2026-11-30 使用者 APPROVE）
+
+- [ ] **TASK-245 — Kitty Graphics parser 空結果避免大型回傳 copy**
+  - **Dependencies:** `TASK-115`, `TASK-184`, `TASK-195` | **Unit Test:** `kitty_graphics_plain_text_preserves_stream_state`
+  - **Done:** 普通文字／未完成指令直接回傳空結果，避免逐 byte 複製包含完整 `GraphicsCommand` 嘅大型結果；保留 ASCII／UTF-8、ANSI／OSC／APC state、CAN／SUB、完成指令、錯誤 latch／recovery、payload limits 同 transport 拒絕策略。Unit／workspace／fmt／Clippy 通過；release copy-count／assembly 驗證空結果無原有 856-byte copy，同機同 workload 比較 CPU 時間同吞吐量，唔以 CPU 百分比必須下降作完成條件。
+  - **Source / verification:** `src/kitty/graphics.rs` 同 parser／runtime graphics regressions；沿用 TASK-195 harness，真 RX 6600／headless Sway 測 64 MiB ASCII、ANSI／中文 log。Linux／Windows 檢查分開報告，唔以 cross-compile 冒充 Windows native execution；實體桌面、原有使用者 log 同輸入延遲另驗。
+  - **Status:** 2026-11-30 實作及 Linux 驗證完成；結果見 `VERIFICATION.md`「TASK-245」。Windows native regression 未跑，狀態更新未獲批准；保留 `[ ]`。
 
 ### 雙平台交付 Gate（真機驗收，唔當作 Unit TASK）
 
