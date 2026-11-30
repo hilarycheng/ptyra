@@ -1,5 +1,13 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows 系統字型 — TASK-228（2026-11-30）
+
+- 直接使用 lockfile 已有嘅 `ttf-parser =0.25.1`（`std`、MIT OR Apache-2.0），只解析 family metadata／TTC face index；字形仍交畀既有 `ab_glyph 0.2.32`。無新增 package version，`Cargo.lock` 只增加 root dependency edge。[上游來源](https://github.com/harfbuzz/ttf-parser)。
+- 重新讀取完整 [RustSec tree 05e4504](https://github.com/RustSec/advisory-db/tree/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc)（`truncated=false`）：`ttf-parser` 有 [RUSTSEC-2026-0192](https://github.com/RustSec/advisory-db/blob/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc/crates/ttf-parser/RUSTSEC-2026-0192.md) 停止維護公告，無 patched version；`windows-sys`／`windows-link` 無 entry。呢個係 TASK-126 已記錄嘅 parser 風險，今次沿用同一版本，唔宣稱消除 complexity／DoS 風險；只讀可信本機已安裝字型，bytes／face limits 唔係 parser CPU deadline。更換整個 parser／rasterizer 不屬 TASK-228。
+- 既有 Windows-only `windows-sys 0.61.2` 增加 Registry／SystemInformation／Storage_FileSystem features，讀取 HKCU／HKLM Fonts registry、Windows directory 同 drive type；授權及 Microsoft 維護來源沿用 TASK-226。只用 `KEY_QUERY_VALUE`，key 由 RAII 關閉，UTF-16 buffer／長度先驗證，唔寫 registry、唔安裝字型、唔啟動 Fontconfig。
+- 每個 registry key 最多 4,096 records、合計 1 MiB UTF-16 metadata；最多 64 個候選 entries、每 TTC 最多 32 faces、每 face 最多 128 個 name records（每段最多 512 bytes）。單檔 32 MiB、保留字型資料 48 MiB（包含整個 TTC 同實際 Vec capacity）；成功讀入資料累計 64 MiB，讀取失敗亦受候選數／單檔上限限制。沿用共用 glyph cache 16 MiB／4,096 entries 上限及 GL atlas。呢啲係資料上限，唔係 process RSS／driver memory 測量。
+- 字型檔只接受 local fixed-drive 路徑或 system Fonts 目錄下嘅檔名；拒絕 UNC／device prefixes／drive-relative／parent traversal。Registry label 只用作排序提示，最終 family 同 collection index 依檔內 metadata；缺 requested family、全壞檔或超限時回傳固定診斷。缺 glyph 沿用共用 coverage 選擇同可見 missing-glyph 標記，唔宣稱涵蓋全部 Unicode。
+
 ## Native OpenGL renderer — TASK-224 (2026-11-30)
 
 - The native renderer uses [glow 0.16.0](https://github.com/grovesNL/glow) (MIT / Apache-2.0 / Zlib) for platform-neutral GL entry points; Linux uses [glutin 0.32.3](https://github.com/rust-windowing/glutin/tree/v0.32.3) (Apache-2.0) and [raw-window-handle 0.6.2](https://github.com/rust-windowing/raw-window-handle) (MIT / Apache-2.0 / Zlib) for Wayland/EGL context and surface creation. These are upstream-maintained window/GL interoperability crates with pinned versions. Only the glutin Wayland/EGL features are enabled, not X11/GLX. Wayland-client uses the dynamically loaded system backend for EGL interoperability.

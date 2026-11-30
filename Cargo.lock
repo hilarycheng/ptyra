@@ -684,6 +684,7 @@ dependencies = [
  "png",
  "raw-window-handle",
  "toml",
+ "ttf-parser",
  "unicode-width",
  "wayland-client",
  "wayland-protocols",

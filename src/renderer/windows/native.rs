@@ -314,6 +314,34 @@ mod tests {
     }
 
     #[test]
+    fn windows_system_fonts_render_headless() {
+        let config = crate::config::Config {
+            font_size: 18.,
+            ..crate::config::Config::default()
+        };
+        let fonts = crate::font::windows::load(&config).unwrap();
+        let mut fixture = Fixture::with_fonts(fonts, &config);
+        let mut window = Window::new(native()).unwrap();
+        for scale in [1, 2] {
+            fixture.raster.set_scale(scale);
+            window.damage();
+            assert!(
+                window
+                    .render(fixture.raster.glyph_generation(), |draw, size| {
+                        // SAFETY: render keeps this hidden HWND's context current through readback.
+                        unsafe {
+                            let read =
+                                glow::Context::from_loader_function_cstr(|name| proc_address(name));
+                            fixture.draw_and_check(draw, &read, size);
+                        }
+                        Ok(())
+                    })
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn windows_gl_headless_pixels_and_cleanup() {
         // SAFETY: hidden owned windows/contexts on one thread; no ShowWindow or activation.
         unsafe {

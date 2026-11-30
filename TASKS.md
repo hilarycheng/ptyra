@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（206 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（207 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -986,10 +986,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Source / verification:** `src/renderer/opengl.rs` 同 Windows context adapter；fake lifecycle／failure injection 加真 Windows GPU 畫面驗收。Linux GLES 3.0 同 Windows GL 3.3 使用相同 scene fixtures；唔以 context 建立成功代替像素正確性。
   - **Execution 2026-11-30:** WGL 3.3 core 接通共用 renderer；Intel UHD 630 隱藏原生視窗 headless 像素／resize／swap／context 還原／部分失敗清理通過，納入 Windows 預設 workspace。Fake 驗證 idle／最小化抑制及失敗鎖定；Linux GLES／GL 共用 fixture、雙平台 workspace／fmt／Clippy 通過，全程單 CPU／job／test thread。此驅動喺非 input desktop 嘅 WGL make-current 失敗，GPU fixture 改用完全隱藏 HWND；真機可見畫面、長時間 soak 同完整 Windows runtime 不作完成聲稱。詳見 `VERIFICATION.md`；使用者已批准完成後標記 [x]、commit／push。
 
-- [ ] **TASK-228 — Windows Only：載入系統字型及 CJK fallback**
+- [x] **TASK-228 — Windows Only：載入系統字型及 CJK fallback**
   - **Dependencies:** `TASK-225`, `TASK-032`, `TASK-033`, `TASK-034`, `TASK-168` | **Unit Test:** `windows_font_discovery_preserves_coverage_and_limits`
   - **Done:** 按現有 font family／size 設定從 Windows 字型來源取得可用 faces，支援 collection index、Unicode 路徑同繁體中文 fallback；共用可用 rasterizer、metrics 同 glyph cache，唔要求 Fontconfig 或寫死 Linux 字型路徑。候選數、字型 bytes 同總 cache 有界，缺字／壞檔有明確結果。
   - **Source / verification:** `src/runtime/fonts.rs`, `src/font/`, `src/renderer/raster.rs` 同 Windows 字型 adapter；fake font inventory 驗 coverage、缺檔、collection、限額；真 CJK／combining 畫面另驗。
+  - **Execution 2026-11-30:** 唯讀 Windows 已安裝字型 registry，按真 family metadata／TTC index 載入共用 FontVec；沿用 raster／metrics／glyph cache。Fake inventory、真 Unicode 檔案／超限檔、Windows 系統繁中／combining coverage、隱藏視窗 GPU 像素通過；雙平台 workspace／fmt／Clippy 同 Linux EGL regression 通過，全程單 CPU／job／test thread。`ttf-parser 0.25.1` 既有停止維護風險未消除；未驗可見桌面，完整 Windows runtime 留畀 TASK-233。詳見 `VERIFICATION.md`／`DEPENDENCIES.md`；使用者已批准完成後標記 [x]、commit／push。
 
 - [ ] **TASK-229 — Windows Only：ConPTY 啟動獨立 Shell**
   - **Dependencies:** `TASK-225`, `TASK-020`, `TASK-021`, `TASK-131` | **Unit Test:** `windows_conpty_spawn_is_tab_owned`

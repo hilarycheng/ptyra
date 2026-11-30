@@ -22,7 +22,11 @@ impl Fixture {
             include_bytes!("../../../tests/fixtures/fallback-mark.ttf").as_slice(),
         ]
         .map(|font| FontVec::try_from_vec(font.to_vec()).unwrap());
-        let raster = Raster::new(fonts.into(), &Config::default()).unwrap();
+        Self::with_fonts(fonts.into(), &Config::default())
+    }
+
+    pub fn with_fonts(fonts: Vec<FontVec>, config: &Config) -> Self {
+        let raster = Raster::new(fonts, config).unwrap();
         let mut terminal = Terminal::with_scrollback(TabId(1), 4, 10, 0).unwrap();
         terminal
             .feed(

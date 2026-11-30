@@ -1,8 +1,11 @@
-//! Pure font metrics and fallback selection; no font loading, hinting or platform I/O.
+//! Shared font metrics, fallback selection and bounded reads; discovery lives in adapters.
 use crate::error::{AppError, Component};
 use std::io::ErrorKind;
 
 pub mod cache;
+pub(crate) mod load;
+#[cfg(any(target_os = "windows", test))]
+pub mod windows;
 
 /// Returns the first supporting candidate's index; put the primary font first.
 /// `has_glyph` queries loaded Unicode coverage without I/O and must return false

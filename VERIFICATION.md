@@ -1,5 +1,37 @@
 # Runtime task verification
 
+## TASK-228：Windows 系統字型／TTC／CJK fallback（2026-11-30）
+
+使用者批准實作、headless test、完成後標記 `[x]`、commit／push。Base commit `f3f455e`；Windows 11 x64 build `26100`／MSVC、WSL Ubuntu `24.04.1`／GNU、Rust `1.97.1`。兩平台順序執行，Windows process affinity 單 CPU、Linux `taskset` CPU `0`；全部 Cargo 使用 `CARGO_BUILD_JOBS=1`／`-j 1` 同 `RUST_TEST_THREADS=1`／`--test-threads=1`。
+
+```text
+TASK: TASK-228
+Status: DONE
+Dependencies: satisfied (TASK-225, TASK-032, TASK-033, TASK-034, TASK-168)
+Changed files: Cargo.toml, Cargo.lock, src/policy_tests.rs, src/font.rs,
+  src/font/load.rs, src/font/windows.rs, src/font/windows/{native,tests}.rs,
+  src/runtime/fonts.rs, src/renderer/opengl/gpu_tests.rs, src/renderer/windows/native.rs,
+  DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_font_discovery_preserves_coverage_and_limits -- --test-threads=1
+Result: PASS — Windows／Linux；test-first 因 Entry／load_inventory 尚未實作而編譯失敗
+Workspace tests: PASS — Windows 207 unit、1 integration、2 doc；Linux 351 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows 系統字型／Unicode 檔案／真 GPU headless PASS；Linux EGL GLES／GL regression PASS
+Security / Privacy impact: 唯讀 registry／本機字型；無字型安裝、Fontconfig subprocess、payload log 或背景網絡
+Known limitations: 沿用 ttf-parser 停止維護風險；未驗可見桌面及其他 Windows 版本；完整 runtime 尚待 TASK-233
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+`font::windows::load(&Config)` 提供一次性載入 API，供共用 `Raster::new` 套用原有 font size、metrics、cache；沒有提前接通 TASK-233。讀取 HKCU／HKLM Fonts 嘅 `REG_SZ` 安裝記錄，以 UTF-16 保留路徑；system-relative 檔名依 Windows directory API 定位，完整 user-font 路徑亦可讀。`monospace` 使用 Cascadia Mono／Consolas／Courier New 候選，優先繁中 families 再其他 fallback；registry label 只作排序提示，真正 family／TTC face index 依 font metadata。每個檔案選一個 face，TTC 整份 retained bytes 計入上限；相同路徑、已選已知 family 不重複保留。找不到 requested family 或無可用檔案會清楚失敗，缺 glyph 沿用共用 missing-glyph 行為。
+
+Deterministic fixture 在兩平台執行：既有 primary／CJK／combining fonts；測試內組合 TTC，指定 CJK family 必須讀第二個 face；Unicode path、缺檔、壞檔、去重、缺 family／glyph、候選 64、faces 16、collection 32、總 bytes 同 Vec capacity accounting 均驗證。原 Linux `read_bounded` 原樣移入 `font/load.rs` 共用，保留 partial read／EINTR／bounded capacity 行為，Linux Fontconfig 選擇流程不變。
+
+Windows 預設 workspace 包含兩個 native headless checks：`windows_system_fonts_headless` 用真 registry／系統 fonts，驗 `A繁體中文e + U+0301` coverage、18px metrics／scale 2；本機載入 6 faces、50,259,696 bytes（低於 48 MiB），不代表 process RSS。臨時 Unicode 目錄／TTC 檔案驗真檔案讀取，超過單檔 32 MiB 拒絕，fixture 清理自身檔案；不寫系統字型或 registry。`windows_system_fonts_render_headless` 將系統 fonts（default monospace、18px）交畀 TASK-227 隱藏 HWND／Intel UHD 630 GL 3.3，scale 1／2 比對 CJK、combining、SGR、cursor、overlay、image 同 frozen selection pixels；無可見視窗或 activation。需要具備本機 CJK fonts 同可用圖形 session，唔以 skip 冒充 PASS。
+
+Linux 同時重跑 `LIBGL_ALWAYS_SOFTWARE=1 cargo test --lib --locked --offline -j 1 opengl_profiles_match_cpu_terminal_pixels -- --ignored --test-threads=1`，GLES 3.0／GL 3.3 共用 fixture 通過。Windows 可見 window probe、Linux owned SSH／fish probes 本次仍 ignored；Sway／Fcitx5、實體跨螢幕同可見字型品質未重驗。Log：`target/task228-red.log`、`target/task228-windows-{native,target,workspace,clippy}.log`、`target/task228-linux-{target,workspace,pixels,clippy}.log`。
+
+依賴／FFI／資源上限詳見 `DEPENDENCIES.md` TASK-228。重新查核完整 RustSec snapshot `05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc`：`ttf-parser 0.25.1` 嘅 [RUSTSEC-2026-0192](https://github.com/RustSec/advisory-db/blob/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc/crates/ttf-parser/RUSTSEC-2026-0192.md) 為 unmaintained、無 patched version，沿用 TASK-126 已知風險；不是「無漏洞」結論。API 依據：[RegEnumValueW](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regenumvaluew)、[Windows font registry](https://learn.microsoft.com/en-us/windows/win32/gdi/font-installation-and-deletion)、[GetWindowsDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getwindowsdirectoryw)。
+
 ## TASK-227：Windows WGL／共用 renderer／headless GPU（2026-11-30）
 
 使用者批准本 TASK 實作、headless test、完成後標記 `[x]`、commit／push，另批准核對及更新 TASK-224 狀態。全部 build／tests 順序執行：Windows process 單 CPU affinity；Linux `taskset` CPU `0`；`CARGO_BUILD_JOBS=1`、`-j 1`、`RUST_TEST_THREADS=1`、`--test-threads=1`。Base commit `6bc9877`；環境沿用 TASK-226。
