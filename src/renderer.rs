@@ -4,6 +4,8 @@ pub mod opengl;
 pub mod overlay;
 pub(crate) mod palette;
 pub mod raster;
+#[cfg(any(target_os = "windows", test))]
+pub mod windows;
 
 use crate::{
     TabId, WindowId,

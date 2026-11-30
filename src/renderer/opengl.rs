@@ -4,6 +4,9 @@ use crate::font::cache::{GlyphKey, MAX_CACHE_ENTRIES};
 use glow::HasContext;
 use std::collections::HashMap;
 
+#[cfg(test)]
+pub(crate) mod gpu_tests;
+
 type Result<T> = std::result::Result<T, &'static str>;
 type Rect = (u32, u32, u32, u32);
 const EDGE: u32 = 2048;
@@ -182,6 +185,17 @@ impl Renderer {
             .filter(|c| !c.is_control())
             .take(160)
             .collect()
+    }
+
+    /// A lost native context releases its GL objects; do not delete their IDs in another context.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn abandon_context(&mut self) {
+        self.program = None;
+        self.vao = None;
+        self.buffer = None;
+        self.texture = None;
+        self.image = None;
+        self.frozen = None;
     }
 
     pub fn begin(&mut self, size: (u32, u32), generation: u64) -> Result<()> {

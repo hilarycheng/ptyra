@@ -16,6 +16,7 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                         &[
                             "Win32_Foundation",
                             "Win32_Graphics_Gdi",
+                            "Win32_Graphics_OpenGL",
                             "Win32_Security",
                             "Win32_System_LibraryLoader",
                             "Win32_System_StationsAndDesktops",

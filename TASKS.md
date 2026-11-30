@@ -13,7 +13,7 @@
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
 - 全部 `[ ]` 起始，表示尚未實作、未通過測試。
 
-**Total:** 230 atomic TASKS（204 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 230 atomic TASKS（206 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -947,16 +947,17 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
 ## OpenGL Renderer（2026-11-30 批准實作）
 
-- [ ] **TASK-224 — Linux 只用 OpenGL terminal renderer，保留跨平台繪圖**
+- [x] **TASK-224 — Linux 只用 OpenGL terminal renderer，保留跨平台繪圖**
   - **Dependencies:** `TASK-030`, `TASK-126`, `TASK-167`, `TASK-196`, `TASK-197`
   - **Done:** Wayland/EGL 用有界 atlas 同 batch 畫 terminal、tabs、選取、IME、menu、notice、paste prompt 同 Kitty 圖像；凍結選取留喺 GPU；冇 CPU frame upload／readback。EGL 不可用時清楚報錯退出，唔靜默切返 CPU。共用 OpenGL 3.3/GLES 3.0 draw code 唔依賴 Wayland；唔包含 Windows runtime。
   - **Verification:** `opengl_profiles_match_cpu_terminal_pixels`、atlas bounds、Linux EGL unavailable、真 AMD headless Sway/Screenshots、Fcitx5、workspace 同 Windows library target。
+  - **Status review 2026-11-30:** 使用者批准核對並更新狀態；已核對 `47d9380` 實作及 `VERIFICATION.md` 原有 AMD／Sway／Fcitx5 驗證記錄，dependencies 全部 `[x]`。本次重跑雙平台 workspace／fmt／Clippy、Linux GLES／GL 共用像素比對通過；原有真機記錄沿用，唔聲稱今次重跑 Sway／Fcitx5。
 
 ## Linux / Windows 同時兼容（2026-11-30 規劃；實作逐項批准）
 
 以下原先只批准寫入 TASK 規劃；實作仍需逐項指定同 APPROVE。2026-11-30 使用者另行批准 TASK-225 實作，build job／test thread 及驗證程序 CPU affinity 限為 1；其他 TASK 未因此獲授權。目標係同一套 Rust core 同時支援 Linux 原生 Wayland 同 Windows 原生視窗，共用 OpenGL 繪圖；Windows 唔依賴 WSL、XWayland、GTK、Qt、Electron 或 WebView。Linux 保留 Sway/Fcitx5、Wayland Clipboard 同 Primary Selection。首個 Windows 驗收基線暫定 Windows 11 x64；其他版本／架構未驗收前唔宣稱支援。
 
-`TASK-224` 保留原有 Linux 交付邊界同未完成狀態；Windows context 另由 `TASK-227` 負責。既有 `[x]` 唔代表 Windows 已完成，亦唔代表 Linux 真機 gates 已全部通過。`SCOPE.md`／`AGENTS.md` 嘅平台定位由 `TASK-225` 同步。
+`TASK-224` 保留原有 Linux 交付邊界，經使用者批准核對後已更新完成狀態；Windows context 另由 `TASK-227` 負責。既有 `[x]` 唔代表 Windows app 已完成，亦唔代表 Linux 真機 gates 已全部通過。`SCOPE.md`／`AGENTS.md` 嘅平台定位由 `TASK-225` 同步。
 
 | 類別 | 工作邊界 |
 |---|---|
@@ -979,10 +980,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Headless:** Windows 預設 workspace regression 包含獨立、非 input Win32 desktop 嘅原生視窗 lifecycle 測試；不切換使用者畫面，測試後釋放 desktop。可見視窗同實體跨螢幕 DPI 結果另行記錄。
   - **Execution 2026-11-30:** 共用 fake sequence、Windows native headless、可見原生視窗移動／最小化驗收通過；Windows／Linux workspace、fmt、all-targets／all-features Clippy 通過，全程單 CPU／job／test thread。實體跨螢幕 DPI 未驗；OpenGL／完整 runtime 接線留畀後續 TASK。詳見 `VERIFICATION.md` TASK-226；使用者已批准完成後標記 [x]、git commit 同 push。
 
-- [ ] **TASK-227 — Windows Only：接通共用 OpenGL renderer**
+- [x] **TASK-227 — Windows Only：接通共用 OpenGL renderer**
   - **Dependencies:** `TASK-224`, `TASK-226` | **Unit Test:** `windows_gl_context_preserves_renderer_lifecycle`
   - **Done:** Windows 建立符合共用 desktop OpenGL 3.3 路徑嘅 context，處理 current thread、resize、swap 同釋放；沿用共用 glyph atlas／batch／overlay／graphics，唔重寫 draw code。無 dirty state 或視窗最小化時唔持續繪圖；context／driver 不可用時清楚報錯，唔靜默換 CPU backend。失敗途中釋放已建立資源。
   - **Source / verification:** `src/renderer/opengl.rs` 同 Windows context adapter；fake lifecycle／failure injection 加真 Windows GPU 畫面驗收。Linux GLES 3.0 同 Windows GL 3.3 使用相同 scene fixtures；唔以 context 建立成功代替像素正確性。
+  - **Execution 2026-11-30:** WGL 3.3 core 接通共用 renderer；Intel UHD 630 隱藏原生視窗 headless 像素／resize／swap／context 還原／部分失敗清理通過，納入 Windows 預設 workspace。Fake 驗證 idle／最小化抑制及失敗鎖定；Linux GLES／GL 共用 fixture、雙平台 workspace／fmt／Clippy 通過，全程單 CPU／job／test thread。此驅動喺非 input desktop 嘅 WGL make-current 失敗，GPU fixture 改用完全隱藏 HWND；真機可見畫面、長時間 soak 同完整 Windows runtime 不作完成聲稱。詳見 `VERIFICATION.md`；使用者已批准完成後標記 [x]、commit／push。
 
 - [ ] **TASK-228 — Windows Only：載入系統字型及 CJK fallback**
   - **Dependencies:** `TASK-225`, `TASK-032`, `TASK-033`, `TASK-034`, `TASK-168` | **Unit Test:** `windows_font_discovery_preserves_coverage_and_limits`

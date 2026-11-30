@@ -1,5 +1,40 @@
 # Runtime task verification
 
+## TASK-227：Windows WGL／共用 renderer／headless GPU（2026-11-30）
+
+使用者批准本 TASK 實作、headless test、完成後標記 `[x]`、commit／push，另批准核對及更新 TASK-224 狀態。全部 build／tests 順序執行：Windows process 單 CPU affinity；Linux `taskset` CPU `0`；`CARGO_BUILD_JOBS=1`、`-j 1`、`RUST_TEST_THREADS=1`、`--test-threads=1`。Base commit `6bc9877`；環境沿用 TASK-226。
+
+```text
+TASK: TASK-227
+Status: DONE
+Dependencies: satisfied (TASK-224 經批准核對並更新；TASK-226 已完成)
+Changed files: Cargo.toml, src/policy_tests.rs, src/renderer.rs,
+  src/renderer/opengl.rs, src/renderer/opengl/gpu_tests.rs,
+  src/renderer/windows.rs, src/renderer/windows/native.rs,
+  src/window/windows/native.rs, tests/opengl_render.rs（移至共用 unit fixture）,
+  TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_gl_context_preserves_renderer_lifecycle -- --test-threads=1
+Result: PASS — Windows／Linux；test-first 缺少實作時編譯失敗，實作後通過
+Workspace tests: PASS — Windows 204 unit、1 integration、2 doc；Linux 350 unit、18 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: Windows 真 GPU 隱藏 HWND 像素及 swap PASS；Linux EGL GLES／GL 像素 PASS
+Security / Privacy impact: WGL FFI 限 thread-bound adapter；資源有界；無 CPU fallback、payload log 或背景連線
+Known limitations: 未驗可見 compositor 畫面、實體跨螢幕 DPI、其他 GPU／driver、長時間 soak；完整 Windows runtime 屬 TASK-233
+Ready for [x]: YES — 使用者已批准標記、commit／push
+```
+
+Windows `windows_gl_headless_pixels_and_cleanup` 喺預設 workspace 執行：不呼叫 ShowWindow、不 activation，前後核對 `IsWindowVisible == 0`。實際 driver 回報 `Intel(R) UHD Graphics 630`、`3.3.0 - Build 31.0.101.2115`，核對 core profile；硬件 fixture 拒絕 GDI Generic／llvmpipe／softpipe。比對真正 GPU framebuffer 嘅 CJK、combining、SGR、cursor、solid overlay／invert、RGBA 圖片及 GPU-local frozen selection；scale `1/1/2/1`、client `192×96`／`256×128`。每次畫完成功 swap；idle 不執行 draw closure。六個建立階段注入失敗，驗 owned HWND 已銷毀、原有另一個 context／DC 已還原；draw 失敗鎖定、不重試。最小化／restore 抑制由共用 fake lifecycle 驗證，真 OS 最小化由既有 `windows_native_window_headless` 在非 input desktop 驗證，兩者唔冒充 GPU 最小化畫面驗收。
+
+初次嘗試喺獨立非 input desktop 跑 GPU：`wglCreateContext` 成功，但 `wglMakeCurrent` 回傳 `0`，`GetLastError == 0`；sandbox 外亦失敗。同一 adapter 喺原 desktop 嘅完全隱藏 HWND 像素通過，故 GPU fixture 採後者。此 headless 方法仍需要可用 Windows 圖形 session／OpenGL driver，無 display session 嘅 service／CI 未驗；唔改用軟件 backend 或 skip 冒充 PASS。
+
+Linux 原 `tests/opengl_render.rs` 移入 `src/renderer/opengl/gpu_tests.rs`，兩平台使用同一 fixture，無擴大 renderer public API。明確執行 `LIBGL_ALWAYS_SOFTWARE=1 cargo test --lib --locked --offline -j 1 opengl_profiles_match_cpu_terminal_pixels -- --ignored --test-threads=1 --nocapture`：GLES 3.0／desktop GL 3.3 core PASS。這係 Mesa software EGL correctness 比對，唔當作 Linux 硬件效能結果。Windows 可見 lifecycle probe、本次 Linux owned SSH／fish probes 保持 ignored、未重跑；Linux EGL 預設 ignored 已另跑。Log：`target/task227-windows-{target,workspace,clippy}.log`、`target/task227-linux-{target,pixels,workspace,clippy}.log`。
+
+FFI ownership：`Window` 擁有 `NativeWindow`，沿用其不可跨 thread 移動嘅限制；`CS_OWNDC`／clip styles 及每 HWND 一次 pixel format。建立 bootstrap 後要求 WGL 3.3 core，缺 driver／extension 清楚失敗。Drop 先在 own context 釋放 GL objects，再刪 contexts、釋放 DC borrow，最後銷毀 HWND；每個建立失敗點同樣經 RAII 回收。若 own context 無法 current，放棄 GL IDs，由 context destruction 回收，避免喺另一個 context 刪錯 object。借用嘅原 current context 由 guard 還原；不公開 raw HWND／HGLRC。
+
+Dependency：只開啟既有 Windows-only `windows-sys 0.61.2` 嘅 `Win32_Graphics_OpenGL`，無新增 crate／version，`Cargo.lock` 不變；用途係系統 `opengl32.dll` WGL bindings。授權、維護來源及同日 RustSec review 沿用下方 TASK-226 記錄。API 依據：[SetPixelFormat](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setpixelformat)、[wglCreateContext](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-wglcreatecontext)、[wglGetProcAddress](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-wglgetprocaddress)。無安裝 driver、系統套件或修改全域設定。
+
+TASK-224 狀態核對：`47d9380` 已實作 Linux mandatory EGL、共用 GL draw、GPU selection snapshot 及明確 EGL unavailable；依賴 TASK-030／126／167／196／197 全部 `[x]`。下方原有記錄涵蓋 AMD RX 6600 headless Sway、Fcitx5、EGL unavailable；本次核對並沿用該證據，另重跑當前 workspace、fmt／Clippy、擴充共用 EGL 像素 fixture。使用者已明確批准更新 checkbox；本次無重跑真 Sway／Fcitx5，無新增 Linux runtime 改動。
+
 ## TASK-226：Windows 原生視窗／DPI／headless（2026-11-30）
 
 使用者已批准實作、完成後標記 `[x]`、commit／push，並補充 Windows 亦須 headless test。Build／tests 順序執行：Windows process affinity `1`；Linux `taskset` CPU `0`；兩邊 `CARGO_BUILD_JOBS=1`、`-j 1`、`RUST_TEST_THREADS=1`、`--test-threads=1`。喚醒測試嘅 helper thread 亦受同一 process CPU affinity 限制。

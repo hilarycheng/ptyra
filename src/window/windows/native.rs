@@ -78,6 +78,7 @@ impl NativeWindow {
             static CLASS_RESULT: OnceLock<Result<u16, u32>> = OnceLock::new();
             let class = CLASS_RESULT.get_or_init(|| {
                 let definition = WNDCLASSW {
+                    style: CS_OWNDC,
                     lpfnWndProc: Some(window_proc),
                     hInstance: GetModuleHandleW(null()),
                     lpszClassName: CLASS,
@@ -109,7 +110,7 @@ impl NativeWindow {
                 0,
                 CLASS,
                 w!("Ptyra"),
-                WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 100,
@@ -187,7 +188,7 @@ impl NativeWindow {
         self.check_error()
     }
 
-    fn live_hwnd(&self) -> io::Result<HWND> {
+    pub(crate) fn live_hwnd(&self) -> io::Result<HWND> {
         let hwnd = self.state.borrow().hwnd;
         if hwnd.is_null() {
             Err(io::ErrorKind::BrokenPipe.into())
