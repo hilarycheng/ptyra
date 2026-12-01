@@ -9,6 +9,27 @@ const MAX_EVENTS: usize = 256;
 // Same surface budget as the Linux runtime; no framebuffer is allocated here.
 const MAX_PIXELS: u64 = 4 * 1024 * 1024;
 
+#[cfg(any(target_os = "windows", test))]
+fn dark_title_bar(light: Option<u32>, high_contrast: Option<bool>) -> bool {
+    light == Some(0) && high_contrast == Some(false)
+}
+
+#[test]
+fn windows_title_bar_theme_respects_system_preferences() {
+    for (light, contrast, expected) in [
+        (Some(0), Some(false), true),
+        (Some(1), Some(false), false),
+        (Some(0), Some(true), false),
+        (Some(1), Some(true), false),
+        (None, Some(false), false),
+        (Some(2), Some(false), false),
+        (Some(0), None, false),
+        (None, None, false),
+    ] {
+        assert_eq!(dark_title_bar(light, contrast), expected);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Geometry {
     /// None suspends rendering (minimized or either client dimension is zero).

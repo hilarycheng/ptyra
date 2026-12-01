@@ -17,13 +17,69 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::*,
-        System::{LibraryLoader::GetModuleHandleW, Threading::*},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::*},
+        UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            HiDpi::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::w,
 };
 
 const CLASS: *const u16 = w!("Ptyra.NativeWindow");
+
+fn system_dark_title_bar() -> bool {
+    let mut light = 1u32;
+    let mut bytes = std::mem::size_of_val(&light) as u32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: 唯讀固定 registry DWORD 及系統設定；同步寫入有界 stack buffers，無保留指標。
+    unsafe {
+        let theme = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut light as *mut u32).cast(),
+            &mut bytes,
+        );
+        let accessible = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        );
+        dark_title_bar(
+            (theme == ERROR_SUCCESS).then_some(light),
+            (accessible != 0).then_some(contrast.dwFlags & HCF_HIGHCONTRASTON != 0),
+        )
+    }
+}
+
+fn apply_theme(hwnd: HWND) {
+    let dark = i32::from(system_dark_title_bar());
+    // SAFETY: 呼叫者提供同 thread 嘅有效 HWND；DWM 同步讀取一個 BOOL，無保留指標。
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&dark as *const i32).cast(),
+            std::mem::size_of_val(&dark) as u32,
+        )
+    };
+    if result < 0 {
+        // 外觀功能不可用時保留原生視窗，唔阻止 Shell 啟動。
+        eprintln!(
+            "Ptyra: Windows title bar theme unavailable (0x{:08X})",
+            result as u32
+        );
+    }
+}
 
 struct DpiGuard(DPI_AWARENESS_CONTEXT);
 impl DpiGuard {
@@ -136,6 +192,7 @@ impl NativeWindow {
                 wake,
                 _thread: PhantomData,
             };
+            apply_theme(hwnd);
             let dpi = GetDpiForWindow(hwnd);
             native.state.borrow_mut().dpi = dpi;
             let width = logical
@@ -403,6 +460,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
         }
         let state = &*pointer;
         match message {
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOMPOSITIONCHANGED => apply_theme(hwnd),
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                 // Unicode input methods use VK_PACKET -> TranslateMessage -> WM_CHAR.
                 if wp == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_PACKET as usize {
@@ -549,6 +607,47 @@ mod tests {
     use windows_sys::Win32::System::StationsAndDesktops::*;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
+    fn verify_title_bar(window: &NativeWindow) {
+        use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+        let hwnd = window.live_hwnd().unwrap();
+        let expected = i32::from(system_dark_title_bar());
+        // SAFETY: fixture 自己嘅 HWND，同步讀寫固定 BOOL；只改呢個視窗，唔改系統設定。
+        unsafe {
+            let read = || {
+                let mut dark = -1i32;
+                assert!(
+                    DwmGetWindowAttribute(
+                        hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                        (&mut dark as *mut i32).cast(),
+                        std::mem::size_of_val(&dark) as u32,
+                    ) >= 0
+                );
+                dark
+            };
+            assert_eq!(read(), expected);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            assert_eq!(style as u32 & WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
+            let geometry = window.geometry();
+            for message in [WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED] {
+                let opposite = 1 - expected;
+                assert!(
+                    DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                        (&opposite as *const i32).cast(),
+                        std::mem::size_of_val(&opposite) as u32,
+                    ) >= 0
+                );
+                assert_eq!(read(), opposite);
+                SendMessageW(hwnd, message, 0, 0);
+                assert_eq!(read(), expected);
+                assert_eq!(GetWindowLongPtrW(hwnd, GWL_STYLE), style);
+                assert_eq!(window.geometry(), geometry);
+            }
+        }
+    }
+
     fn drain(window: &mut NativeWindow) -> Vec<WindowEvent> {
         let mut events = Vec::new();
         for _ in 0..1024 {
@@ -619,6 +718,64 @@ mod tests {
         exercise_native_window();
     }
 
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; previews two title bars for 60 seconds"]
+    fn windows_native_title_bar_preview() {
+        let mut windows = Vec::new();
+        for (index, title) in ["Ptyra — 原有淺色標題列", "Ptyra — 系統主題標題列"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut window = NativeWindow::new(
+                WindowId(index as u64 + 1),
+                TabId(1),
+                WindowSize::new(480, 240).unwrap(),
+            )
+            .unwrap();
+            window.set_title(title).unwrap();
+            let hwnd = window.live_hwnd().unwrap();
+            // SAFETY: 只定位及設定 fixture 自己嘅 HWND，唔改系統主題或其他 app。
+            unsafe {
+                assert_ne!(
+                    SetWindowPos(
+                        hwnd,
+                        null_mut(),
+                        80 + index as i32 * 520,
+                        100,
+                        500,
+                        280,
+                        SWP_NOZORDER | SWP_NOACTIVATE
+                    ),
+                    0
+                );
+                if index == 0 {
+                    let light = 0i32;
+                    assert!(
+                        DwmSetWindowAttribute(
+                            hwnd,
+                            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                            (&light as *const i32).cast(),
+                            std::mem::size_of_val(&light) as u32
+                        ) >= 0
+                    );
+                }
+            }
+            window.show().unwrap();
+            windows.push(window);
+        }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
+            if windows.iter_mut().any(|window| {
+                drain(window)
+                    .iter()
+                    .any(|event| matches!(event.kind, EventKind::Close | EventKind::Destroyed))
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     fn exercise_native_window() {
         // SAFETY: this probe touches only its own windows, on their creating thread.
         unsafe {
@@ -639,6 +796,7 @@ mod tests {
                 0
             );
             let hwnd = window.live_hwnd().unwrap();
+            verify_title_bar(&window);
             assert_ne!(
                 AreDpiAwarenessContextsEqual(
                     GetWindowDpiAwarenessContext(hwnd),

@@ -1200,6 +1200,14 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Follow-up 2026-12-01（使用者 APPROVE）:** 處理再次回報嘅 `stage Validate: pty: InvalidInput`；Windows 環境不再拒絕大小寫重複名稱或移除 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS，保留全部名稱同值，維持格式／容量檢查。範圍為 `src/pty/windows{.rs,_tests.rs,_native.rs,_native_tests.rs}` 同必要文件；先 RED 測試 `windows_spawn_preserves_environment`，再跑真 ConPTY 同雙平台回歸。原 Bash 場景仍待使用者驗收。
   - **Follow-up result:** 兩個新測試先 RED 後 PASS；真 ConPTY 重複 env／Terminal 變數傳遞、雙平台 workspace／fmt／Clippy 同 release MSYS2 Bash login／鍵盤測試通過。已更新 root `ptyra.exe`，舊版保留 `target/task246-env-before.exe`；完整報告見 `VERIFICATION.md` 最新 TASK-246。原始 WezTerm → Bash 場景未獨立重現，狀態保持 `[ ]`，未提交 Git／push。
 
+## Windows 原生標題列外觀（2026-12-01 使用者 APPROVE）
+
+- [ ] **TASK-247 — Windows Only：原生標題列跟隨系統深淺色**
+  - **Dependencies:** `TASK-226`, `TASK-233` | **Unit Test:** `windows_title_bar_theme_respects_system_preferences`
+  - **Done:** 參考 WezTerm，使用 Windows DWM 原生標題列／外框主題；建立視窗及系統主題變更時同步深淺色，高對比模式保留系統外觀。保留原生標題列、拖曳、縮放、最小化／最大化／關閉同 Application Tab Bar；不修改系統設定。主題 API 不可用時保留原生外觀並回報 metadata，唔阻止 Terminal 啟動。
+  - **Source / verification:** `src/window/windows{.rs,/native.rs}`、`src/policy_tests.rs`、`Cargo.toml` 及必要文件；先 RED 測純選擇邏輯，再用真 HWND 驗 DWM 屬性、主題訊息及視窗 lifecycle，執行雙平台 workspace／fmt／Clippy。桌面外觀與跨螢幕 DPI 驗收獨立記錄；狀態更新另待批准。
+  - **Execution 2026-12-01:** 指定測試先 RED 後 PASS；真 HWND 主題屬性／三種更新訊息／原生 style 及 geometry、headless lifecycle 通過。獨立桌面外觀預覽通過，使用者確認「個UI 係 OK」。Windows 271／Linux 409 項 workspace tests、兩平台 fmt／Clippy、Windows release build 通過；已更新 root `ptyra.exe`，舊版保留 `target/task247-before.exe`。未改系統設定；實體跨螢幕 DPI／高對比切換未驗。使用者已批准完成後 commit／push；checkbox 保持 `[ ]`，詳見 `VERIFICATION.md`。
+
 ## Integration / Acceptance Matrix（唔當作 Unit TASK）
 
 呢啲係真機 Gate，需人工或系統整合測試。對應 TASK 完成及 unit test 通過只係前提，唔代表 Gate 已通過。只按該 Gate 要求嘅平台同場景 evidence 更新；headless PASS 唔代替實際 App、compositor 或硬件驗收。每次記錄實際 OS/compositor/IME/GPU 版本、commit、步驟同 PASS / FAIL / NOT RUN。

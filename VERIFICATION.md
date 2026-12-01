@@ -1,5 +1,35 @@
 # Runtime task verification
 
+## TASK-247：Windows 原生標題列跟隨系統主題（2026-12-01）
+
+```text
+TASK: TASK-247
+Status: TODO（實作、自動檢查及使用者外觀驗收完成；checkbox 更新未批准）
+Dependencies: satisfied — TASK-226、233 均為 [x]
+Changed files: Cargo.toml, src/policy_tests.rs, src/window/windows{.rs,/native.rs},
+  README.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md；本機產物 ptyra.exe
+Unit test: cargo test --workspace --locked --offline -j 1 windows_title_bar_theme_respects_system_preferences -- --test-threads=1
+Result: PASS — 先 RED；Windows／Linux 通過
+Workspace tests: PASS — Windows 267 unit、2 integration、2 doc；Linux 383 unit、24 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: PASS — 真 HWND headless 主題／lifecycle；獨立桌面預覽及使用者外觀確認
+Security / Privacy impact: 唯讀系統外觀；DWM 只修改 owned HWND；無全域設定、網絡或 payload log
+Known limitations: 實體跨螢幕 DPI、高對比／系統主題切換及舊版 Windows 桌面未驗
+Ready for [x]: YES（檢查及外觀驗收通過，狀態更新另待批准）
+```
+
+沿用 `windows-sys =0.61.2`，新增兩項既有 bindings features 並同步 dependency allowlist，無新 crate 或 lockfile 變更。唯讀 `AppsUseLightTheme` 及高對比狀態，以 documented `DwmSetWindowAttribute` 設定原生標題列；建立視窗及 `WM_SETTINGCHANGE`／`WM_THEMECHANGED`／`WM_DWMCOMPOSITIONCHANGED` 更新。未知／讀取失敗／高對比不強制深色，DWM 失敗只報 HRESULT metadata，保留可用視窗。原生 style、視窗操作及 Application Tab Bar 保持不變；FFI 邊界見 `DEPENDENCIES.md`。
+
+純測試涵蓋深／淺色、高對比、缺值、未知值及查詢失敗，首次因 helper 尚未實作而 RED。Native fixture 讀回真 DWM 屬性，逐項先反轉自己 HWND 嘅值，再送三種更新訊息，確認恢復系統值而 style／geometry 不變。沿用 isolated desktop lifecycle，resize／move／focus／minimize／restore／合成 DPI／close 均通過；無改系統主題或其他 app。
+
+Windows build 26100，現有 App 深色設定。`windows_native_title_bar_preview` 建立兩個無 Shell／PTY 嘅原生 fixture，比較舊淺色及新系統主題，60 秒後正常關閉；預覽測試 PASS，使用者看過兩張桌面截圖後確認「個UI 係 OK」。最初將預覽混入既有互動 lifecycle，預期 `Focus(false)` 卻收到額外 `Input`，該次 FAIL 保留於 `target/task247-visible.log`；之後將外觀預覽獨立，未放寬 lifecycle assertions，headless lifecycle PASS。不把預覽當成實體 DPI／高對比切換驗收。
+
+兩平台完整 workspace、fmt、Clippy 通過；`--locked --offline`、Cargo job／test thread 各 1，Windows process affinity 及 Linux taskset 各一個 CPU。Windows 預設 4 個、Linux 3 個 opt-in tests ignored，唔算 PASS；Windows 外觀預覽另行明確執行。首次 Linux 回歸因 feature allowlist 未同步而 FAIL，補齊兩個實際使用 features 後完整重跑通過；未放寬未知 feature 拒絕。Windows release build 及 `git diff --check` 通過；無安裝依賴或改 Linux runtime。
+
+已原子更新 root `ptyra.exe`，SHA-256 `8aef7753f2a3ca118aebb8848252816a2377cced6348ec27eeed35d9c4df58bd`，與 `target/release/ptyra.exe` 一致。舊版保留 `target/task247-before.exe`，SHA-256 `fd95ac9e90683fc413eece99f1f0d2c6a1793edc6be1bc12c9d1e849b65a19f4`；替換前確認無 Ptyra process，sandbox 拒絕後於批准嘅 sandbox 外完成。使用者已批准完成後 commit／push；執行檔及 `target/` logs 為本機產物，不納入 source commit。TASK checkbox 保持 `[ ]`。
+
+Logs：`target/task247-{red,unit,native,preview,visible}.log`、`target/task247-windows-{workspace,fmt,clippy,build}.log`、`target/task247-linux-{final-workspace,fmt,clippy}.log`；首次 Linux 失敗保留於 `target/task247-linux-workspace.log`。
+
 ## TASK-246：Windows 完整繼承環境修正（2026-12-01）
 
 ```text

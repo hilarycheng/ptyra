@@ -1,5 +1,11 @@
 # Dependency review — TASK-012 (2026-10-29)
 
+## Windows 原生標題列 — TASK-247（2026-12-01）
+
+- 沿用 `windows-sys =0.61.2`，只啟用 `Win32_Graphics_Dwm` 同 `Win32_UI_Accessibility` bindings，無新 crate／version／lockfile 變更；同步既有 feature allowlist，維持拒絕未審閱 features。前者設定 DWM 原生外框深淺色，後者只提供 HIGHCONTRASTW 結構及旗標；無網絡功能。沿用既有 Microsoft 維護／MIT OR Apache-2.0 授權紀錄，本次未重跑完整漏洞審計。
+- 參考 [WezTerm 系統外觀讀取](https://github.com/wezterm/wezterm/blob/main/window/src/os/windows/connection.rs) 及 [Microsoft 原生標題列主題指引](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-windows-themes)。`RegGetValueW` 唯讀 AppsUseLightTheme，限定 DWORD／4-byte buffer；`SystemParametersInfoW(SPI_GETHIGHCONTRAST)` 唯讀高對比狀態，失敗／未知值保留系統預設外觀。
+- `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 只作用於本程序同 UI thread 嘅有效 HWND，讀取固定大小 BOOL，無保留 stack pointer；初始化持有 RAII window，callback 無 RefCell borrow 跨 API。失敗只報 HRESULT metadata 並保留可用原生視窗。由建立及設定／主題／DWM 訊息觸發，無 polling／worker／全域設定修改。高對比模式不強制深色；無自繪標題列或 undocumented theme API。
+
 ## Windows runtime 接線 — TASK-233（2026-11-30）
 
 - 無新 crate／version／Cargo.lock 變更。沿用 Windows／OpenGL／字型 dependencies；本次未重做完整漏洞審計。Linux entry point 同 Wayland adapters 保留，抽離既有 session helpers、preedit geometry／painting、selection GL commands；Tab bar、notice、cursor、sync deadline 共用原 source。
