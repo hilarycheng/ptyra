@@ -3,6 +3,8 @@
 mod bar;
 #[path = "cursor.rs"]
 mod cursor;
+#[path = "windows_keyboard.rs"]
+mod keyboard;
 #[path = "notice.rs"]
 mod notice;
 #[path = "sync.rs"]
@@ -49,6 +51,7 @@ struct Runtime {
     tabs: TabRegistry<PtySession>,
     raster: Raster,
     focus: crate::input::KeyboardFocus,
+    keyboard: crate::input::windows::Keyboard,
     cursor: cursor::State,
     clock: MonotonicClock,
     closing: Vec<(PtySession, Deadline)>,
@@ -70,6 +73,7 @@ impl Runtime {
                 .map_err(|_| "Windows window creation failed")?,
         )?;
         Ok(Self {
+            keyboard: crate::input::windows::Keyboard::new(config.bindings),
             shell: config.shell,
             window,
             tabs,
@@ -134,12 +138,17 @@ impl Runtime {
         Ok(id)
     }
     fn activate_tab(&mut self, id: TabId) -> bool {
-        if !self.tabs.activate(id) {
+        if self.tabs.get(id).is_none() {
             return false;
         }
+        // Creating/closing a Tab can already change the registry's active ID; always synchronize native focus.
+        let changed = self.tabs.activate(id);
         self.window.select_tab(id);
-        if self.focus.target().is_some() {
-            self.focus.enter(WindowId(1), id);
+        if changed || self.focus.target().is_some_and(|target| target.tab != id) {
+            self.keyboard.clear();
+            if self.focus.target().is_some() {
+                self.focus.enter(WindowId(1), id);
+            }
         }
         self.dirty = true;
         true
@@ -156,6 +165,7 @@ impl Runtime {
             self.activate_tab(active);
         } else {
             self.focus.clear();
+            self.keyboard.clear();
         }
         self.dirty = true;
         true
@@ -229,8 +239,15 @@ impl Runtime {
     fn event(&mut self, event: WindowEvent) {
         match event.kind {
             EventKind::Close | EventKind::Destroyed => self.quit = true,
-            EventKind::Geometry(_) => self.geometry(),
+            EventKind::Geometry(geometry) => {
+                if geometry.minimized {
+                    self.focus.clear();
+                    self.keyboard.clear();
+                }
+                self.geometry();
+            }
             EventKind::Focus(focused) => {
+                self.keyboard.clear();
                 if let Some(id) = self.tabs.active().filter(|_| focused) {
                     self.focus.enter(WindowId(1), id);
                 } else {
@@ -239,6 +256,8 @@ impl Runtime {
                 self.dirty = true;
             }
             EventKind::Wake => {}
+            EventKind::Input(input) => self.keyboard_event(input),
+            EventKind::InputReset => self.keyboard.clear(),
         }
     }
     fn pump(&mut self) -> Result<()> {

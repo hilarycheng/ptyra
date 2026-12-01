@@ -68,7 +68,6 @@ pub struct Window {
 }
 
 impl Window {
-    #[cfg(test)]
     pub(crate) fn native_window(&self) -> &NativeWindow {
         &self.window
     }

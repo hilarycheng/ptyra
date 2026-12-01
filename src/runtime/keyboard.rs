@@ -107,7 +107,6 @@ impl KeyboardInput {
         flags: KeyboardFlags,
         clock: &impl Clock,
     ) -> Result<Option<Vec<u8>>> {
-        use crate::config::bindings::BindingAction;
         use crate::keymap::KeyState;
         if !self.focus.matches(key.target, &key.focus_epoch)
             || self
@@ -123,48 +122,15 @@ impl KeyboardInput {
             }
             return Ok(None);
         }
-        if key.state == KeyState::Pressed {
-            let actions = [
-                BindingAction::Copy,
-                BindingAction::Paste,
-                BindingAction::NewTab,
-                BindingAction::CloseTab,
-                BindingAction::NextTab,
-                BindingAction::PreviousTab,
-                BindingAction::ScrollPageUp,
-                BindingAction::ScrollPageDown,
-                BindingAction::ScrollTop,
-                BindingAction::ScrollBottom,
-            ];
-            let matches = |action, symbols: &[u32]| {
-                symbols
-                    .iter()
-                    .any(|symbol| self.bindings.get(action).matches(key.modifiers, *symbol))
-            };
-            // The compositor owns IME toggles. For other aliases, an explicit translated
-            // symbol wins before falling back to the physical key's base symbol.
-            let ime_toggle = matches(BindingAction::ImeToggle, &key.keysyms)
-                || matches(BindingAction::ImeToggle, &key.unshifted_keysyms);
-            let action = if ime_toggle {
-                None
-            } else {
-                actions
-                    .iter()
-                    .copied()
-                    .find(|action| matches(*action, &key.keysyms))
-                    .or_else(|| {
-                        actions
-                            .iter()
-                            .copied()
-                            .find(|action| matches(*action, &key.unshifted_keysyms))
-                    })
-            };
-            if let Some(action) = action {
-                self.repeat.cancel();
-                self.consumed.insert(key.physical_code);
-                self.action = Some(action);
-                return Ok(None);
-            }
+        if key.state == KeyState::Pressed
+            && let Some(action) =
+                self.bindings
+                    .action(key.modifiers, &key.keysyms, &key.unshifted_keysyms)
+        {
+            self.repeat.cancel();
+            self.consumed.insert(key.physical_code);
+            self.action = Some(action);
+            return Ok(None);
         }
         let encoder = KeyEncoder {
             flags,

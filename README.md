@@ -31,7 +31,7 @@ The Linux runtime requires a Wayland compositor with `xdg-shell`, a working EGL/
 
 Ptyra uses OpenGL for the terminal, tabs, selection, preedit, menus and Kitty images. The renderer caches character masks, batches draw calls, and does not upload a CPU-composited frame. The shared glyph/grid drawing supports desktop OpenGL 3.3 core as well as GLES 3.0; Linux uses Wayland/EGL.
 
-Windows runtime 接線由 TASK-233 提供：原生視窗、WGL、ConPTY、共用 Tabs／Terminal 同字型 renderer，預設啟動系統 `cmd.exe /d`。支援 `ptyra.exe --config PATH`；預設讀 `%LOCALAPPDATA%\ptyra\config.toml`（不存在就用預設設定）。真鍵鼠、Clipboard、IME 尚待 TASK-234–239，現階段唔係可日常互動嘅完整 Windows Terminal；驗證採隱藏視窗 headless fixtures。無 WSL runtime 依賴。
+Windows runtime 接線由 TASK-233 提供：原生視窗、WGL、ConPTY、共用 Tabs／Terminal 同字型 renderer，預設啟動系統 `cmd.exe /d`。支援 `ptyra.exe --config PATH`；預設讀 `%LOCALAPPDATA%\ptyra\config.toml`（不存在就用預設設定）。TASK-234 已接入原生鍵盤、文字輸入及可設定嘅 Tabs／scroll shortcuts；Copy／Paste shortcut 會顯示 unavailable。滑鼠、Clipboard、中文 IME 尚待 TASK-235–239，現階段仍未完成日常 Windows Terminal 驗收。自動驗證採隱藏視窗、真 ConPTY／Shell；唔代表實體鍵盤／IME 驗收。無 WSL runtime 依賴。
 
 Windows 啟動 Shell 時保留父程序全部環境名稱和值，包括大小寫重複名稱及 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS；Ptyra 不合併、刪除或改寫。格式／容量檢查仍然適用；繼承嘅 Terminal 宣告唔代表 Ptyra 已驗證該能力。
 
@@ -75,7 +75,7 @@ program = 'C:\msys64\usr\bin\bash.exe'
 args = ['--login']
 ```
 
-`program` 必須係絕對路徑；Windows 只接受 `.exe`。`args` 係原樣傳入嘅字串列表，省略時為空，唔經額外 Shell 解讀。Linux 可用 `/bin/bash`。省略整個 `[shell]` 時，Windows 保留系統 `cmd.exe /d`，Linux 保留 `$SHELL`／`/bin/sh`。不提供自動安裝 Shell；Windows 鍵鼠／Clipboard／IME 仍待 TASK-234–239。Windows PTY 啟動錯誤會顯示失敗階段及可取得嘅 OS error code，唔輸出參數或環境內容。
+`program` 必須係絕對路徑；Windows 只接受 `.exe`。`args` 係原樣傳入嘅字串列表，省略時為空，唔經額外 Shell 解讀。Linux 可用 `/bin/bash`。省略整個 `[shell]` 時，Windows 保留系統 `cmd.exe /d`，Linux 保留 `$SHELL`／`/bin/sh`。不提供自動安裝 Shell；Windows 滑鼠／Clipboard／IME 仍待 TASK-235–239。Windows PTY 啟動錯誤會顯示失敗階段及可取得嘅 OS error code，唔輸出參數或環境內容。
 
 | Setting | Default | Range or purpose |
 |---|---:|---|

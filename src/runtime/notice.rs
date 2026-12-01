@@ -17,6 +17,8 @@ pub(super) enum Notice {
     OwnerChanged,
     TransferFailed,
     Unavailable,
+    #[cfg(target_os = "windows")]
+    ClipboardUnavailable,
     NoSelection,
     Selecting,
     SelectionSaved,
@@ -93,6 +95,8 @@ impl Notice {
             Self::OwnerChanged => "Clipboard owner changed.",
             Self::TransferFailed => "Clipboard transfer failed.",
             Self::Unavailable => "Selection unavailable.",
+            #[cfg(target_os = "windows")]
+            Self::ClipboardUnavailable => "Clipboard is not available on Windows yet.",
             Self::NoSelection => "Nothing selected.",
             Self::Selecting => "Selecting. View paused; output continues.",
             Self::SelectionSaved => "Selection saved. Ctrl+Shift+C to copy.",

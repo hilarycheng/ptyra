@@ -1119,6 +1119,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-233`, `TASK-130`, `TASK-164`, `TASK-183` | **Unit Test:** `windows_keyboard_preserves_shortcuts_and_text_ownership`
   - **Done:** Windows key／text events 映射現有 modifiers、shortcuts、legacy／Kitty encoder，區分 press／repeat／release、實體鍵同文字。支援 keyboard layout、AltGr、dead keys 同 UTF-16 supplementary characters，唔重複發送 key 同 text；失焦釋放 ownership，menu／paste prompt 消耗嘅輸入唔漏入 PTY。為 TASK-238 保留 IME consumption 路徑，唔虛報未驗證 Kitty flags。
   - **Verification:** Fake key／text sequences 驗 Ctrl／Alt／Shift、repeat、layout、surrogate、shortcut 同 focus；真 PowerShell／cmd 編輯、Ctrl+C、navigation 同中文 IME 回歸另驗。
+  - **Execution 2026-12-01:** 使用者已 APPROVE 實作；Dependencies 均為 `[x]`。已完成 Windows window／keyboard adapter、純輸入 router、共用 bindings matcher 同 runtime 接線；目標測試先 RED 後 PASS。Windows／Linux 序列 workspace 分別 268／406 項通過，兩平台 fmt／Clippy 通過；隱藏視窗 cmd／PowerShell debug、release 各連續五次及 MSYS2 Bash release 通過，已更新 `ptyra.exe`。實體鍵盤、多 layout／dead-key／AltGr 同中文 IME 桌面驗收未跑；維持 `[ ]`，狀態更新另待批准。詳見 `VERIFICATION.md`。
 
 - [ ] **TASK-235 — Windows Only：滑鼠事件接入選取及 Tabs**
   - **Dependencies:** `TASK-233`, `TASK-138`, `TASK-141`, `TASK-142`, `TASK-157`, `TASK-162`, `TASK-203` | **Unit Test:** `windows_pointer_routes_selection_tabs_and_mouse_reports`

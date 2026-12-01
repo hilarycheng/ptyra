@@ -6,6 +6,9 @@ use std::{
 };
 use windows_sys::Win32::{System::Threading::*, UI::WindowsAndMessaging::*};
 
+#[path = "windows_keyboard_tests.rs"]
+mod keyboard;
+
 fn until(app: &mut Runtime, mut done: impl FnMut(&Runtime) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !done(app) {
@@ -21,12 +24,18 @@ fn until(app: &mut Runtime, mut done: impl FnMut(&Runtime) -> bool) {
 fn text(app: &Runtime, id: TabId) -> String {
     app.tabs
         .get(id)
-        .unwrap()
+        .unwrap_or_else(|| panic!("fixture Tab {id:?} exited: {:?}", app.history.0))
         .terminal()
         .snapshot()
         .unwrap()
         .content
         .display_iter
+        .filter(|c| {
+            !c.cell.flags.intersects(
+                alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER
+                    | alacritty_terminal::term::cell::Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+        })
         .map(|c| c.cell.c)
         .collect()
 }

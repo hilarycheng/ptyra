@@ -30,6 +30,44 @@ Windows／Linux workspace 序列執行，全程 `--locked --offline`、Cargo job
 
 Logs：`target/task246-env-{red,unit,native}.log`、`target/task246-env-windows-{workspace,fmt,clippy,build,bash}.log`、`target/task246-env-linux-{workspace,fmt,clippy}.log`。以下舊 TASK 記錄保留當時驗證結果；環境行為以本次修正為準。
 
+## TASK-234：Windows 鍵盤接入共用輸入路由（2026-12-01）
+
+```text
+TASK: TASK-234
+Status: TODO（使用者已批准實作；桌面驗收及 checkbox 更新尚未完成）
+Dependencies: satisfied — TASK-233、130、164、183 均為 [x]
+Changed files: src/input{.rs,/windows.rs,/windows_tests.rs}, src/config/bindings.rs,
+  src/window/windows{.rs,/native.rs,/keyboard.rs}, src/renderer/windows/native.rs,
+  src/runtime/{keyboard,windows,windows_keyboard,windows_tests,windows_keyboard_tests,notice}.rs,
+  src/terminal.rs, README.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 windows_keyboard_preserves_shortcuts_and_text_ownership -- --test-threads=1
+Result: PASS — Windows／Linux；先確認缺少實作而失敗，再完成最小實作
+Workspace tests: PASS — 序列執行；Windows 264 unit、2 integration、2 doc；Linux 380 unit、24 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: PASS — 隱藏視窗 cmd／PowerShell debug、release 各連續五次；MSYS2 Bash release；桌面實體輸入 NOT RUN
+Security / Privacy impact: 有界 Win32 keyboard／UTF-16 adapter；無新 dependency、網絡或正式 input／PTY payload log
+Known limitations: 實體鍵盤、其他 layout／AltGr／dead keys、中文 IME 桌面驗收未跑；IME commit 屬 TASK-238
+Ready for [x]: NO
+```
+
+Win32 adapter 取得 thread keyboard state／layout，將 physical key、modifiers、press／repeat／release 同文字交予純邏輯 router。文字使用有界 `ToUnicodeEx`／UTF-16 路徑；保留 AltGr、dead-key 組字、supplementary characters。一般實體按鍵唔再經 `TranslateMessage` 重複翻譯；`VK_PACKET` 保留系統文字路徑。Functional／Ctrl／Alt keys 重用既有 legacy／Kitty encoder，宣告仍限既有 `DISAMBIGUATE_ESC_CODES`，無擴充 Kitty flags。
+
+Shortcuts 重用共用 bindings matcher；Linux caller 同步改用同一 matcher。Windows 接上新增／切換／關閉 Tab 同 scroll actions；Copy／Paste 消耗 shortcut 並顯示 unavailable，原生 Clipboard 仍依 TASK-236／237。Pure UI-blocked／IME owner 路徑保護 press／repeat／release；Windows menu／paste prompt 尚未交付，真 IME preedit／commit 仍屬 TASK-238。失焦、layout／Tab 變更清除舊 ownership、pending surrogate／dead key；stale focus epoch 不寫入新 Tab。
+
+Native fixture 揭示首次 Tab 已由 registry 設為 active，但舊 `activate_tab` 提早返回，令 native keyboard target 留喺 Tab 0；現在每次同步有效 Tab。另以 RED regression 證明關閉背景 Tab 會清除前景 held-key state，再修成只有實際 target 改變先清除。Pure tests 覆蓋 shortcut 消耗、repeat／release、Ctrl／Alt、UTF-16 錯誤與上限、組字文字、UI／IME ownership、focus 隔離及 Kitty mode；native translation test 驗 AltGr modifiers 同 extended／keypad 區分。
+
+隱藏 HWND fixture 同步送入已知 key／text events，經正式 window procedure、runtime、真 ConPTY 同 cmd／PowerShell，驗 Left／Delete 編輯、Ctrl+C 中斷、下一指令、Tabs shortcuts；cmd 另驗 `繁😀`。MSYS2 Bash 以 opt-in test 明確執行。呢啲係注入事件嘅原生 integration，唔係實體鍵盤／桌面 IME 驗收。
+
+初版 fixture 用 `PostMessage` 配合合成 modifiers，曾出現間歇取消／shortcut／Shell 退出失敗；改為同 thread 固定 keyboard state、同步 callback，避開 queue 重新同步合成狀態，debug、release 各連續五次通過。`set /p` 驗證亦改等自身提示，取消後等新 prompt。測試結束還原 thread state，唔向 foreground 注入鍵盤輸入。Microsoft 說明 [PostMessage 並不模擬鍵盤狀態](https://devblogs.microsoft.com/oldnewthing/20050530-11/?p=35513)；[SetKeyboardState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate) 只影響呼叫 thread。
+
+新增 unsafe 邊界限 Win32 adapter：固定 256-byte state、最多 16 個 UTF-16 code units、檢查 API 結果；只使用當前 thread 嘅 layout、UI-thread HWND，同步 stack buffers 不跨 callback 保存。`ToUnicodeEx` flag 4 用於不改組字狀態嘅預覽，真正文字只翻譯一次；focus／Tab 失效只清除自己未完成嘅 dead key。[API 行為依 Microsoft 文件](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-tounicodeex)。未載入／切換全域 keyboard layout，未修改其他 Terminal／系統設定。
+
+Windows 最終回歸曾漏傳單 test thread，既有 shutdown fixture 比較 process-wide handle 數時受並行測試干擾（415／470）；恢復 `--test-threads=1` 後完整通過，未放寬 assertion。Windows native tests／WSL 於 sandbox 外執行；使用 `--locked --offline`、Cargo jobs 1，無安裝 dependency。Linux 沿用既有 `target/task225-tools/unpacked/usr/bin` 提供 packaging fixture 所需工具。兩平台共保留各 3 個預設 ignored gates，唔當成 PASS；Bash keyboard fixture 另行明確執行。
+
+Windows release build、Linux executable build 均通過。已原子更新 workspace `ptyra.exe`，SHA-256 `7f83e0ba1b88f57029708f69cd2d357674fb1b0a126ea5da1e96757f184cde1d`，與 `target/release/ptyra.exe` 一致；舊版保留 `target/task234-before.exe`（SHA-256 `17a58387d90c075cd003f1efe9ed478a310386eb80aff6f8ec7c99c43da41371`）。未改使用者 `[shell]` 設定。原子替換因 sandbox 拒絕而在批准後於 sandbox 外執行。
+
+Logs：`target/task234-red.log`、`target/task234-{sync,release}-repeat-*.log`、`target/task234-windows-{workspace,fmt,clippy,release,bash,build}.log`、`target/task234-linux-{workspace,fmt,clippy,build}.log`；並行失敗另存 `target/task234-windows-parallel-failure.log`。未修改 TASK checkbox，未提交 Git／push。Windows 標題列／白色外框不屬本 TASK。
+
 ## TASK-246：同一份 TOML 指定 Shell 及 Windows 啟動診斷（2026-12-01）
 
 ```text

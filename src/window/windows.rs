@@ -62,16 +62,18 @@ impl Geometry {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventKind {
     Focus(bool),
     Geometry(Geometry),
     Close,
     Destroyed,
     Wake,
+    Input(crate::input::windows::Event),
+    InputReset,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowEvent {
     pub window: WindowId,
     pub kind: EventKind,
@@ -87,6 +89,8 @@ pub enum Message {
     },
     Close,
     Destroyed,
+    Input(crate::input::windows::Kind),
+    InputReset,
 }
 
 pub struct WindowState {
@@ -140,6 +144,18 @@ impl WindowState {
             return Ok(());
         }
         let kind = match message {
+            Message::Input(input) => {
+                let Some(event) = crate::input::windows::Event::new(&self.focus, input) else {
+                    return Ok(());
+                };
+                EventKind::Input(event)
+            }
+            Message::InputReset => {
+                if self.focus.target().is_some() {
+                    self.focus.enter(self.window, self.tab);
+                }
+                EventKind::InputReset
+            }
             Message::Focus(focused) => {
                 if focused == self.focus.target().is_some() {
                     return Ok(());
@@ -284,7 +300,7 @@ mod tests {
         assert!(events.iter().all(|event| event.window == WindowId(8)));
         for event in &events {
             assert_eq!(
-                crate::reduce(&crate::AppEvent::WindowsWindow(*event)),
+                crate::reduce(&crate::AppEvent::WindowsWindow(event.clone())),
                 crate::AppEffect::Route(crate::EventSource::WindowsWindow)
             );
         }

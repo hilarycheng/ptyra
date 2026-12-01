@@ -5,6 +5,12 @@ use crate::{
 };
 use std::{io, sync::Arc};
 
+pub mod windows;
+
+#[cfg(test)]
+#[path = "input/windows_tests.rs"]
+mod windows_tests;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FocusTarget {
     pub window: WindowId,

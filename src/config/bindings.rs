@@ -119,6 +119,44 @@ impl Default for Bindings {
 }
 
 impl Bindings {
+    pub(crate) fn action(
+        &self,
+        modifiers: Modifiers,
+        symbols: &[u32],
+        base: &[u32],
+    ) -> Option<BindingAction> {
+        let matches = |action, symbols: &[u32]| {
+            symbols
+                .iter()
+                .any(|symbol| self.get(action).matches(modifiers, *symbol))
+        };
+        if matches(BindingAction::ImeToggle, symbols) || matches(BindingAction::ImeToggle, base) {
+            return None;
+        }
+        let actions = [
+            BindingAction::Copy,
+            BindingAction::Paste,
+            BindingAction::NewTab,
+            BindingAction::CloseTab,
+            BindingAction::NextTab,
+            BindingAction::PreviousTab,
+            BindingAction::ScrollPageUp,
+            BindingAction::ScrollPageDown,
+            BindingAction::ScrollTop,
+            BindingAction::ScrollBottom,
+        ];
+        actions
+            .iter()
+            .copied()
+            .find(|action| matches(*action, symbols))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .copied()
+                    .find(|action| matches(*action, base))
+            })
+    }
+
     pub fn get(&self, action: BindingAction) -> Shortcut {
         self.0[action as usize]
     }

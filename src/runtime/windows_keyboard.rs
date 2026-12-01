@@ -1,0 +1,97 @@
+use super::{Runtime, notice::Notice};
+use crate::{
+    config::bindings::BindingAction,
+    input::windows::{Event, Output},
+    kitty::encode::KeyEncoder,
+};
+use alacritty_terminal::{grid::Scroll, term::TermMode};
+
+impl Runtime {
+    pub(super) fn keyboard_event(&mut self, event: Event) {
+        let target = event.target.tab;
+        if self.quit || self.tabs.active() != Some(target) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(target) else {
+            return;
+        };
+        let mode = tab.terminal().mode().copied().unwrap_or_default();
+        let encoder = KeyEncoder {
+            flags: tab.terminal().keyboard_flags().unwrap_or_default(),
+            application_cursor: mode.contains(TermMode::APP_CURSOR),
+            application_keypad: mode.contains(TermMode::APP_KEYPAD),
+        };
+        let outcome = self.keyboard.route(
+            event,
+            &self.window.native_window().keyboard_focus(),
+            false,
+            &encoder,
+        );
+        match outcome {
+            Ok(Output::None) => {}
+            Ok(Output::Action(action)) => self.keyboard_action(action),
+            Ok(Output::Bytes(bytes)) => {
+                let accepted = self
+                    .tabs
+                    .get_mut(target)
+                    .and_then(|tab| tab.pty_mut())
+                    .is_some_and(|pty| pty.enqueue_write(&bytes).is_ok());
+                if accepted {
+                    self.notice = None;
+                    self.keyboard_scroll(Scroll::Bottom);
+                } else {
+                    self.notice = Some(Notice::InputRejected);
+                }
+                self.dirty = true;
+            }
+            Err(_) => {
+                self.notice = Some(Notice::InputRejected);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn keyboard_action(&mut self, action: BindingAction) {
+        self.window.native_window().discard_dead_key();
+        match action {
+            BindingAction::NewTab => {
+                if let Err(error) = self.new_tab() {
+                    eprintln!("Ptyra: {error}");
+                    self.notice = Some(Notice::InputRejected);
+                }
+            }
+            BindingAction::CloseTab => {
+                if let Some(id) = self.tabs.active() {
+                    self.close_tab(id);
+                }
+            }
+            BindingAction::NextTab | BindingAction::PreviousTab => {
+                let ids: Vec<_> = self.tabs.ids().collect();
+                if let Some(index) = ids.iter().position(|id| Some(*id) == self.tabs.active()) {
+                    let next = if action == BindingAction::NextTab {
+                        (index + 1) % ids.len()
+                    } else {
+                        (index + ids.len() - 1) % ids.len()
+                    };
+                    self.activate_tab(ids[next]);
+                }
+            }
+            BindingAction::ScrollPageUp => self.keyboard_scroll(Scroll::PageUp),
+            BindingAction::ScrollPageDown => self.keyboard_scroll(Scroll::PageDown),
+            BindingAction::ScrollTop => self.keyboard_scroll(Scroll::Top),
+            BindingAction::ScrollBottom => self.keyboard_scroll(Scroll::Bottom),
+            BindingAction::Copy | BindingAction::Paste => {
+                // Consume reserved shortcuts even before TASK-236/237 supplies the native clipboard.
+                self.notice = Some(Notice::ClipboardUnavailable);
+            }
+            BindingAction::ImeToggle => {}
+        }
+        self.dirty = true;
+    }
+
+    fn keyboard_scroll(&mut self, scroll: Scroll) {
+        if let Some(tab) = self.tabs.active().and_then(|id| self.tabs.get_mut(id)) {
+            self.dirty |= tab.terminal_mut().scroll_viewport(scroll).unwrap_or(false);
+        }
+    }
+}

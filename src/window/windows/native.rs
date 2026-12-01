@@ -1,6 +1,10 @@
 //! Win32 ownership: one UI thread owns the HWND and boxed callback state.
 //! No RefCell borrow crosses a Win32 call that can re-enter the window procedure.
 use super::*;
+#[path = "keyboard.rs"]
+mod keyboard;
+use crate::ime::key::KeyOwner;
+use crate::input::windows::Kind as InputKind;
 use std::{
     cell::RefCell,
     marker::PhantomData,
@@ -61,6 +65,8 @@ struct NativeState {
     model: WindowState,
     error: Option<io::Error>,
     dpi: u32,
+    dead_layout: Option<windows_sys::Win32::UI::Input::KeyboardAndMouse::HKL>,
+    ime_active: bool,
 }
 
 /// Thread-bound window adapter. Close requests are delivered before explicit destruction.
@@ -105,6 +111,8 @@ impl NativeWindow {
                 model: WindowState::new(window, tab),
                 error: None,
                 dpi: 96,
+                dead_layout: None,
+                ime_active: false,
             }));
             let hwnd = CreateWindowExW(
                 0,
@@ -175,7 +183,18 @@ impl NativeWindow {
         self.state.borrow().model.geometry()
     }
     pub fn select_tab(&mut self, tab: TabId) {
+        if self.state.borrow().model.tab != tab {
+            clear_keyboard(&self.state);
+        }
         self.state.borrow_mut().model.select_tab(tab);
+    }
+
+    pub(crate) fn keyboard_focus(&self) -> std::cell::Ref<'_, crate::input::KeyboardFocus> {
+        std::cell::Ref::map(self.state.borrow(), |state| &state.model.focus)
+    }
+
+    pub(crate) fn discard_dead_key(&self) {
+        clear_keyboard(&self.state);
     }
 
     pub fn show(&mut self) -> io::Result<()> {
@@ -224,7 +243,17 @@ impl NativeWindow {
                 if message.message == WM_QUIT {
                     record(&self.state, Message::Close);
                 } else {
-                    TranslateMessage(&message);
+                    // Our key adapter calls ToUnicodeEx once; translating again duplicates text/dead keys.
+                    if message.hwnd != self.state.borrow().hwnd
+                        || message.wParam
+                            == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_PACKET as usize
+                        || !matches!(
+                            message.message,
+                            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+                        )
+                    {
+                        TranslateMessage(&message);
+                    }
                     DispatchMessageW(&message);
                 }
                 self.check_error()?;
@@ -288,6 +317,7 @@ impl NativeWindow {
     }
 
     pub fn close(&mut self) -> io::Result<()> {
+        clear_keyboard(&self.state);
         let hwnd = self.state.borrow().hwnd;
         // SAFETY: destruction and WM_NCDESTROY complete before boxed state is freed.
         if !hwnd.is_null() && unsafe { DestroyWindow(hwnd) } == 0 {
@@ -319,6 +349,13 @@ fn record(state: &RefCell<NativeState>, message: Message) {
     }
 }
 
+fn clear_keyboard(state: &RefCell<NativeState>) {
+    let layout = state.borrow_mut().dead_layout.take();
+    if let Some(layout) = layout {
+        keyboard::clear_dead(layout);
+    }
+}
+
 fn fail(state: &RefCell<NativeState>, error: io::Error) {
     let mut state = state.borrow_mut();
     state.model.focus.clear();
@@ -334,13 +371,17 @@ fn sync_geometry(hwnd: HWND, state: &RefCell<NativeState>) {
             return;
         }
         let dpi = state.borrow().dpi;
+        let minimized = IsIconic(hwnd) != 0;
+        if minimized {
+            clear_keyboard(state);
+        }
         record(
             state,
             Message::Geometry {
                 width: rect.right as u32,
                 height: rect.bottom as u32,
                 dpi,
-                minimized: IsIconic(hwnd) != 0,
+                minimized,
             },
         );
     }
@@ -362,12 +403,99 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
         }
         let state = &*pointer;
         match message {
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
+                // Unicode input methods use VK_PACKET -> TranslateMessage -> WM_CHAR.
+                if wp == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_PACKET as usize {
+                    return 0;
+                }
+                // Preserve native window-management shortcuts, including Alt+F4 and Alt+Space.
+                if matches!(message, WM_SYSKEYDOWN | WM_SYSKEYUP) && matches!(wp, 0x73 | 0x20) {
+                    return DefWindowProcW(hwnd, message, wp, lp);
+                }
+                if state.borrow().model.focus.target().is_none() {
+                    return 0;
+                }
+                let ime = state.borrow().ime_active;
+                match keyboard::read(wp, lp, matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN), ime) {
+                    Ok((key, dead, layout)) => {
+                        if let Some(dead) = dead {
+                            state.borrow_mut().dead_layout = dead.then_some(layout);
+                        }
+                        record(state, Message::Input(InputKind::Key(key)));
+                    }
+                    Err(error) => fail(state, error),
+                }
+                return 0;
+            }
+            WM_CHAR | WM_SYSCHAR => {
+                if let Ok(unit) = u16::try_from(wp) {
+                    let owner = if state.borrow().ime_active {
+                        KeyOwner::Ime
+                    } else {
+                        KeyOwner::Terminal
+                    };
+                    record(
+                        state,
+                        Message::Input(InputKind::Text {
+                            unit,
+                            repeats: (lp as u16).max(1),
+                            alt: message == WM_SYSCHAR,
+                            owner,
+                        }),
+                    );
+                } else {
+                    fail(state, io::ErrorKind::InvalidData.into());
+                }
+                return 0;
+            }
+            WM_UNICHAR => {
+                if wp == 0xffff {
+                    return 1;
+                }
+                if let Some(ch) = u32::try_from(wp).ok().and_then(char::from_u32) {
+                    let owner = if state.borrow().ime_active {
+                        KeyOwner::Ime
+                    } else {
+                        KeyOwner::Terminal
+                    };
+                    for unit in ch.encode_utf16(&mut [0; 2]) {
+                        record(
+                            state,
+                            Message::Input(InputKind::Text {
+                                unit: *unit,
+                                repeats: (lp as u16).max(1),
+                                alt: false,
+                                owner,
+                            }),
+                        );
+                    }
+                } else {
+                    fail(state, io::ErrorKind::InvalidData.into());
+                }
+                return 0;
+            }
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+                clear_keyboard(state);
+                state.borrow_mut().ime_active = message == WM_IME_STARTCOMPOSITION;
+                record(state, Message::InputReset);
+            }
+            // TASK-238 owns IME results; DefWindowProc would turn these into unowned WM_CHAR input.
+            WM_IME_CHAR | WM_DEADCHAR | WM_SYSDEADCHAR => return 0,
+            WM_INPUTLANGCHANGE => {
+                clear_keyboard(state);
+                record(state, Message::InputReset);
+            }
             WM_CLOSE => {
+                clear_keyboard(state);
                 record(state, Message::Close);
                 return 0;
             }
             WM_SETFOCUS => record(state, Message::Focus(true)),
-            WM_KILLFOCUS => record(state, Message::Focus(false)),
+            WM_KILLFOCUS => {
+                clear_keyboard(state);
+                state.borrow_mut().ime_active = false;
+                record(state, Message::Focus(false));
+            }
             WM_SIZE => sync_geometry(hwnd, state),
             WM_DPICHANGED => {
                 let dpi = (wp & 0xffff) as u32;

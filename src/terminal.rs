@@ -341,10 +341,6 @@ impl Terminal {
             })
     }
 
-    #[cfg_attr(
-        target_os = "windows",
-        allow(dead_code, reason = "Windows key adapter is TASK-234")
-    )]
     pub(crate) fn keyboard_flags(&self) -> Option<crate::kitty::KeyboardFlags> {
         self.core.as_ref().map(|core| core.keyboard.flags())
     }
