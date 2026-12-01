@@ -14,6 +14,26 @@ fn compare(a: &[u16], b: &[u16]) -> Ordering {
     };
     a.iter().map(fold).cmp(b.iter().map(fold))
 }
+
+#[test]
+fn windows_spawn_diagnostic_keeps_stage_and_os_code_without_payload() {
+    let error = failure(TabId(7), SpawnStage::Spawn, io::Error::from_raw_os_error(2));
+    assert_eq!(error.raw_os_error, Some(2));
+    let message = error.to_string();
+    assert!(message.contains("stage Spawn"));
+    assert!(message.contains("OS error 2 (0x00000002)"));
+    let error = failure(
+        TabId(7),
+        SpawnStage::Validate,
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "SECRET path, argv, environment",
+        ),
+    );
+    assert_eq!(error.raw_os_error, None);
+    assert_eq!(error.to_string(), "stage Validate: pty: InvalidInput");
+    assert!(!format!("{error:?}").contains("SECRET"));
+}
 fn request(tab: u64) -> Request {
     Request {
         tab: TabId(tab),
@@ -32,6 +52,38 @@ fn request(tab: u64) -> Request {
             columns: 80,
         },
     }
+}
+
+#[test]
+fn windows_spawn_preserves_environment_terminal_variables() {
+    let mut input = request(21);
+    input
+        .environment
+        .push((wide("TERMINFO_DIRS"), wide("/one:/two")));
+    assert_eq!(
+        prepare(input, compare).unwrap().environment,
+        wide(
+            "COLORTERM=truecolor\0Path=one;two\0term=xterm-kitty\0TERMINFO=/unix\0TERMINFO_DIRS=/one:/two\0Z=繁體中文\0\0"
+        )
+    );
+}
+
+#[test]
+fn windows_spawn_preserves_environment_duplicate_names_and_values() {
+    let mut input = request(22);
+    input.environment = vec![
+        (wide("ALL_PROXY"), wide("upper = value")),
+        (wide("all_proxy"), wide("lower")),
+        (wide("ALL_PROXY"), wide("third")),
+        (wide("EMPTY"), vec![]),
+        (wide("=C:"), wide(r"C:\工作 folder")),
+        (vec![0xd800], vec![0xdc00]),
+    ];
+    let mut expected = wide(
+        "=C:=C:\\工作 folder\0ALL_PROXY=upper = value\0all_proxy=lower\0ALL_PROXY=third\0EMPTY=\0",
+    );
+    expected.extend([0xd800, 61, 0xdc00, 0, 0]);
+    assert_eq!(prepare(input, compare).unwrap().environment, expected);
 }
 
 struct Handle(&'static str, Rc<RefCell<Vec<&'static str>>>);
@@ -94,7 +146,12 @@ impl Backend for Fake {
             [wide(r"C:\工具 folder\shell.exe"), vec![0]].concat()
         );
         assert_eq!(plan.cwd, [wide(r"C:\工作 folder"), vec![0]].concat());
-        assert_eq!(plan.environment, wide("Path=one;two\0Z=繁體中文\0\0"));
+        assert_eq!(
+            plan.environment,
+            wide(
+                "COLORTERM=truecolor\0Path=one;two\0term=xterm-kitty\0TERMINFO=/unix\0Z=繁體中文\0\0"
+            )
+        );
         assert_eq!(
             String::from_utf16(&plan.command_line).unwrap(),
             "\"C:\\工具 folder\\shell.exe\" \"\" \"繁體中文 & ; $()\" \"quote\\\"tail\\\\\"\0"
@@ -169,13 +226,13 @@ fn windows_conpty_spawn_is_tab_owned() {
             3 => input.args = vec![vec![]; 257],
             4 => input.args = vec![vec![65; 32767]],
             5 => input.environment.push((wide("bad=name"), wide("value"))),
-            6 => input.environment.push((wide("Path"), wide("duplicate"))),
+            6 => input.environment.push((wide("bad\0name"), wide("value"))),
             7 => input.size.rows = 0,
             8 => input.size.columns = 32768,
             9 => input
                 .environment
                 .push((wide("huge"), vec![65; MAX_ENV_UNITS])),
-            10 => input.environment.push((wide("PATH"), wide("duplicate"))),
+            10 => input.environment.push((wide("=C:="), wide("value"))),
             11 => input.environment.push((vec![], vec![])),
             12 => input.environment.push((wide("="), wide("value"))),
             13 => input.environment.push((wide("NULL"), vec![0])),

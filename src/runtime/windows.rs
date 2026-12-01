@@ -32,18 +32,19 @@ use std::{
 };
 type Result<T> = std::result::Result<T, &'static str>;
 
-pub fn run(config: Config) -> Result<()> {
+pub fn run(config: Config) -> std::result::Result<(), String> {
     let mut app = Runtime::new(config)?;
     app.new_tab()?;
     app.window.show()?;
     let result = app.event_loop();
     app.close_all();
     let cleanup = app.finish_shutdown();
-    result.and(cleanup)
+    result.and(cleanup).map_err(str::to_owned)
 }
 
 /// Constructed hidden for native headless fixtures; run() shows the interactive window.
 struct Runtime {
+    shell: Option<crate::config::shell::Shell>,
     window: Window,
     tabs: TabRegistry<PtySession>,
     raster: Raster,
@@ -69,6 +70,7 @@ impl Runtime {
                 .map_err(|_| "Windows window creation failed")?,
         )?;
         Ok(Self {
+            shell: config.shell,
             window,
             tabs,
             raster,
@@ -84,14 +86,19 @@ impl Runtime {
             notice: None,
         })
     }
-    fn new_tab(&mut self) -> Result<TabId> {
-        let (program, args) =
-            crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
+    fn new_tab(&mut self) -> std::result::Result<TabId, String> {
+        let (program, args) = if let Some(shell) = &self.shell {
+            shell.command()
+        } else {
+            let (program, args) =
+                crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
+            (program.into_os_string(), args)
+        };
         self.spawn(program.as_os_str(), &args)
     }
-    fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> Result<TabId> {
+    fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
-            return Err("Tab session limit reached");
+            return Err("Tab session limit reached".into());
         }
         let cwd = std::env::current_dir().map_err(|_| "Shell working directory unavailable")?;
         let environment: Vec<_> = std::env::vars_os().collect();
@@ -102,6 +109,7 @@ impl Runtime {
             let (rows, columns) = self.tabs.initial_size(rows, columns);
             crate::pty::PtySize { rows, columns }
         });
+        let mut spawn_error = None;
         let id = sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |r| {
             PtySession::spawn(PtySpawnRequest {
                 tab: r.tab,
@@ -111,7 +119,14 @@ impl Runtime {
                 environment: &environment,
                 size,
             })
-            .map_err(|_| "cannot start Windows Shell PTY")
+            .map_err(|error| {
+                spawn_error = Some(error);
+                "cannot start Windows Shell PTY"
+            })
+        })
+        .map_err(|message| match spawn_error {
+            Some(error) => format!("{message}: {error}"),
+            None => message.to_owned(),
         })?;
         self.tabs
             .set_cell_pixels((self.raster.cell_width, self.raster.cell_height));

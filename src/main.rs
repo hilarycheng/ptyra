@@ -25,7 +25,7 @@ fn main() -> ExitCode {
         .map(|p| ptyra::config::load::load_config(&p))
         .transpose()
         .map_err(|e| e.to_string())
-        .and_then(|config| ptyra::runtime::run(config.unwrap_or_default()).map_err(str::to_owned));
+        .and_then(|config| ptyra::runtime::run(config.unwrap_or_default()));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

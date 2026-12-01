@@ -8,3 +8,9 @@ new_tab = "Ctrl+Alt+t"
 
 [colors]
 background = "#101820"
+
+# 自訂 Shell 可放喺同一檔案；移除註解後生效。
+# Windows MSYS2；Linux 可用 program = '/bin/bash'。
+# [shell]
+# program = 'C:\msys64\usr\bin\bash.exe'
+# args = ['--login']

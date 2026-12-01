@@ -1,5 +1,70 @@
 # Runtime task verification
 
+## TASK-246：Windows 完整繼承環境修正（2026-12-01）
+
+```text
+TASK: TASK-246
+Status: TODO（修正及自動驗證完成；原始 Bash 場景及 checkbox 更新待使用者確認）
+Dependencies: satisfied — TASK-098、229、233 均為 [x]
+Changed files: src/pty/windows{.rs,_tests.rs,_native.rs,_native_tests.rs},
+  README.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md, ptyra.exe
+Unit test: cargo test --workspace --locked --offline -j 1 windows_spawn_preserves_environment -- --test-threads=1
+Result: PASS — 兩個新測試先 RED；修正後 Windows／Linux 通過
+Workspace tests: PASS — Windows 266 unit、2 integration、2 doc；Linux 382 unit、24 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: PASS — 真 ConPTY 重複名稱／環境傳遞；release MSYS2 Bash login 雙 Tab 及鍵盤輸入
+Security / Privacy impact: 無新增 dependency／unsafe／網絡／正式 payload log；格式及容量檢查保留；無全域環境修改
+Known limitations: 使用者退出 Codex 後原始 WezTerm → Bash 場景未獨立重現；Windows 處理子程序同名變數查詢
+Ready for [x]: NO
+```
+
+使用者再次回報 `stage Validate: pty: InvalidInput`。唯讀探針透過 `GetEnvironmentStringsW` 喺當時工具子程序環境發現 `ALL_PROXY/all_proxy`、`HTTPS_PROXY/https_proxy`、`NO_PROXY/no_proxy`，總長 10,171 UTF-16 units，低於 32,767 上限；只比較名稱、長度及值是否相同，無輸出環境值。呢個證據確認現有拒絕重複名稱嘅條件可以觸發，唔證明使用者原 Bash 環境相同，亦未證明早前啟動成功嘅環境差異。
+
+使用者明確批准保留所有 env。正式邏輯移除 18 行：大小寫重複名稱不再拒絕，TERM／COLORTERM／TERMINFO／TERMINFO_DIRS 不再刪除。保持 Windows ordinal case-insensitive 穩定排序，所有名稱／值原樣交予 `CreateProcessW`；唔自行合併或改寫。既有格式、NUL、容量、命令列及尺寸檢查不變。繼承嘅 Terminal 宣告唔代表 Ptyra 已驗證該能力。
+
+Pure tests 比對完整 UTF-16 block，涵蓋相同及不同大小寫名稱、不同值、空值、Unicode、孤立 surrogate、隱藏項目及四個 Terminal 變數；舊有兩個重複名稱拒絕案例改為壞 key 驗證，其餘拒絕案例保留。Native fixture 同時傳入大小寫重複名稱及不同值，確認真 ConPTY／cmd／PowerShell 啟動及正常回收，child 實際收到四個 Terminal 變數；無斷言 Windows 必須保留兩份同名值。既有兩個 MSYS2 Bash opt-in fixture 喺 release 明確執行通過，涵蓋 `--login`、雙 Tab、鍵盤輸入及快捷鍵。
+
+Windows／Linux workspace 序列執行，全程 `--locked --offline`、Cargo jobs 1；各 3 個預設 ignored tests 保持如實標示，Windows 兩個 Bash tests 另行執行。Windows native tests／WSL 於 sandbox 外執行；無新增依賴或安裝系統工具。Windows release build 通過；無改 Linux runtime，未另建 Linux release。`git diff --check` 通過。
+
+已原子更新 root `ptyra.exe`，SHA-256 `fd95ac9e90683fc413eece99f1f0d2c6a1793edc6be1bc12c9d1e849b65a19f4`，與 `target/release/ptyra.exe` 相同；舊版保留 `target/task246-env-before.exe`（SHA-256 `7f83e0ba1b88f57029708f69cd2d357674fb1b0a126ea5da1e96757f184cde1d`）。替換前確認無 Ptyra process；sandbox 拒絕替換後，於批准嘅 sandbox 外操作完成。未改使用者 config、TASK checkbox，未提交 Git／push。
+
+Logs：`target/task246-env-{red,unit,native}.log`、`target/task246-env-windows-{workspace,fmt,clippy,build,bash}.log`、`target/task246-env-linux-{workspace,fmt,clippy}.log`。以下舊 TASK 記錄保留當時驗證結果；環境行為以本次修正為準。
+
+## TASK-246：同一份 TOML 指定 Shell 及 Windows 啟動診斷（2026-12-01）
+
+```text
+TASK: TASK-246
+Status: TODO（實作及驗證完成；使用者確認啟動錯誤已消失，狀態更新未批准）
+Dependencies: satisfied — TASK-098、229、233 均為 [x]
+Changed files: src/config{.rs,/shell.rs,/document.rs}, src/main.rs,
+  src/pty/windows{.rs,_native.rs,_tests.rs}, src/runtime{.rs,/windows.rs,/windows_tests.rs},
+  tests/config_startup.rs, assets/config.{default,example}.toml, README.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline -j 1 shell_config_preserves_program_and_arguments -- --test-threads=1
+Result: PASS — 先確認 unknown field 失敗，再實作；Windows／Linux 通過
+Workspace tests: PASS — Windows 259 unit、2 integration、2 doc；Linux 378 unit、24 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets／all-features Clippy（-D warnings）
+Manual / Integration checks: PASS — release cmd／MSYS2 Bash login 雙 Tab；更新後 ./ptyra 自動讀取設定啟動 Bash
+Security / Privacy impact: 無新 dependency／production unsafe／網絡；參數不拼接解讀，錯誤僅保留 stage／kind／OS code
+Known limitations: 原先 PTY 啟動錯誤未重現，不能宣稱根因已修復；Windows 鍵鼠／IME 仍依 TASK-234–239
+Ready for [x]: NO
+```
+
+同一份 TOML 新增可選 `[shell]`，`program` 為絕對執行檔路徑，`args` 為原樣傳入嘅字串列表；省略參數為空。Windows 限 `.exe`；拒絕未知欄位、錯誤類型、NUL、超過 256 個參數及超額 UTF-16 長度，底層 PTY 仍執行最終尺寸／command-line／environment 驗證。首次及新增 Tab 使用啟動時載入嘅設定；省略整個區段則保留 Windows `cmd.exe /d` 同 Linux `$SHELL`／`/bin/sh`。Linux Settings 儲存其他欄位時保留 Shell 區段及註解。
+
+後續使用者補充原場景為 WezTerm GUI → Bash → `./ptyra`。以現有 WezTerm CLI 建立獨立測試分頁，由 MSYS2 Bash `--login -ic` 啟動新版，觀察到 Ptyra process，測試分頁最終回報 `PtyraExit=0` 並自行結束。使用者其後確認「依家無左error」；原錯誤根因仍未有重現證據。另回報打字無反應及雙重標題／白色外框：原生 window procedure 尚無 key／text 事件處理，屬未實作 TASK-234；Tab bar 與標準 Win32 caption 同時存在，外觀變更另待批准。以上未作鍵盤、外框或 TASK checkbox 修改。
+
+Windows 保留原有 transactional spawn／rollback，將 `PtySpawnError` 嘅 stage、error kind 同可用 OS code 傳到入口。測試確認不存在 executable 回報 `stage Spawn`／OS error 2，而且不顯示路徑、參數或環境內容；失敗不移除另外兩個活躍 Tabs。HRESULT 非 Win32 facility 嘅數值亦保留供診斷。
+
+原有 root release（SHA-256 `f2c59cbae90ca8d620c52a83ca99e32fb6fe28610b14ff710102533dafd983ea`）由 PowerShell 及 MSYS2 Bash 啟動均保持運行八秒並正常關閉，未重現使用者報錯。Debugger MCP 不可用；以上係真 process 行為，唔以靜態推論作根因。既有 sandbox named-pipe 限制不能直接當成使用者嗰次失敗原因。
+
+`windows_shell_config_starts_tabs_and_reports_spawn_errors` 喺 debug／release 核對兩個真 cmd process、各自 marker、失敗 rollback、預設 Shell 同隱藏 HWND。`windows_msys_bash_login_uses_configured_shell` 需要外部 MSYS2，預設明確 ignored；今次以 `PTYRA_TEST_BASH=C:\msys64\usr\bin\bash.exe` 喺 release 明確執行通過，兩個 Bash `--login` 經各自 ConPTY 接收輸入並產生指定 marker。其餘既有 Windows 可見視窗測試及 Linux EGL／SSH／fish opt-in gates 未另跑。
+
+Windows／Linux 使用 Rust 1.97.1，編譯及測試採單 CPU／job／test thread、`--locked --offline`。Windows release build、Linux executable build 通過。Linux 首輪因環境缺少 `desktop-file-validate` 喺 packaging fixture 失敗；沿用 `target/task225-tools/unpacked/usr/bin` 加入測試程序 PATH 後，完整 workspace 重跑通過，無系統套件安裝或測試放寬。Windows native tests 及 WSL 在 sandbox 外執行。
+
+已建立 `%LOCALAPPDATA%\ptyra\config.toml`，內容為 `program = 'C:\msys64\usr\bin\bash.exe'`、`args = ['--login']` 嘅 `[shell]` 區段；原檔不存在，使用禁止覆寫嘅建立操作。已原子更新 workspace `ptyra.exe`，新版 SHA-256 `17a58387d90c075cd003f1efe9ed478a310386eb80aff6f8ec7c99c43da41371`，原版保留喺 `target/task246-before.exe`。由互動 MSYS2 Shell 執行 `./ptyra`，無額外 config 參數，核對真 Ptyra process 及其指定 Bash child，之後正常關閉；無 `Ptyra:` 啟動錯誤。未提交 Git／push，未改 TASK checkbox。
+
+Logs：`target/task246-{red,config}.log`、`target/task246-windows-{workspace,release,bash,fmt,clippy,build}.log`、`target/task246-linux-{workspace,workspace-missing-tool,fmt,clippy,build}.log`、`target/task246-{baseline,msys-baseline,final-launch}.{out,err}`。
+
 ## TASK-233：Windows runtime 接通共用 Tabs／Terminal／OpenGL（2026-11-30）
 
 ```text

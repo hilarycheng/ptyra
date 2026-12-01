@@ -73,5 +73,11 @@ mod tests {
         let new = update_document(None, &chosen).unwrap();
         assert_eq!(Config::from_toml(Some(&new)).unwrap(), chosen);
         assert!(!new.contains("osc52_write"));
+        let source = "font_size=14\n[shell] # custom shell\nprogram='/bin/sh'\nargs=['-l']\n";
+        let mut chosen = Config::from_toml(Some(source)).unwrap();
+        chosen.font_size = 18.;
+        let saved = update_document(Some(source), &chosen).unwrap();
+        assert!(saved.contains("[shell] # custom shell\nprogram='/bin/sh'\nargs=['-l']"));
+        assert_eq!(Config::from_toml(Some(&saved)).unwrap(), chosen);
     }
 }

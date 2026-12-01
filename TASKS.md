@@ -1189,6 +1189,16 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 - [ ] **Linux 保持兼容：** Windows 共用改動後，重跑原生 Sway／Fcitx5、EGL/GLES、Clipboard／Primary、Tabs／selection、鍵鼠、已支援 Kitty、安裝及資源回歸；唔以 Windows 結果代替 Linux 原有 gates。
 - [ ] **雙平台交付及穩定性：** TASK-243／244 後，各 native CI 同乾淨環境 artifact 啟動有證據；固定 workload／soak 分開報告效能同資源趨勢。未執行場景仍標 NOT RUN，唔宣稱 full compatibility。
 
+## Shell 設定及啟動診斷（2026-12-01 使用者 APPROVE）
+
+- [ ] **TASK-246 — 同一份 TOML 指定 Shell 路徑及參數**
+  - **Dependencies:** `TASK-098`, `TASK-229`, `TASK-233` | **Unit Test:** `shell_config_preserves_program_and_arguments`
+  - **Done:** 現有 `config.toml` 以 `[shell]` 指定執行檔及參數列表，首次／新增 Tab 一致使用；省略時保留平台預設。驗證類型、絕對路徑、NUL 及限額，唔拼 shell command。Windows 啟動失敗保留階段及 OS error code，唔記錄參數／環境／PTY 內容。調查原有 release 啟動錯誤，按實際重現證據處理。
+  - **Source / verification:** `src/config{.rs,/shell.rs}`, `src/runtime{.rs,/windows.rs,/windows_tests.rs}`, `src/pty/windows{.rs,_tests.rs}`, `src/main.rs`、設定例子及必要回歸。先 RED 後實作；驗設定／參數／失敗 rollback、cmd／MSYS2 Bash release 啟動及雙平台 workspace／fmt／Clippy。未重現嘅原有錯誤明確記錄，完成狀態另待批准。
+  - **Execution 2026-12-01:** 同一 TOML Shell 設定及 stage／OS code 診斷已實作；雙平台 workspace／fmt／Clippy、Windows release cmd／Bash 雙 Tab 及實際 `./ptyra` 啟動通過。預設 config 同 root Windows binary 已更新，原版有備份。後續 WezTerm → Bash → 新版測試退出碼為 0，使用者確認啟動錯誤已消失；原錯誤未重現，未聲稱修復根因。狀態保持 `[ ]`，詳見 `VERIFICATION.md` TASK-246。
+  - **Follow-up 2026-12-01（使用者 APPROVE）:** 處理再次回報嘅 `stage Validate: pty: InvalidInput`；Windows 環境不再拒絕大小寫重複名稱或移除 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS，保留全部名稱同值，維持格式／容量檢查。範圍為 `src/pty/windows{.rs,_tests.rs,_native.rs,_native_tests.rs}` 同必要文件；先 RED 測試 `windows_spawn_preserves_environment`，再跑真 ConPTY 同雙平台回歸。原 Bash 場景仍待使用者驗收。
+  - **Follow-up result:** 兩個新測試先 RED 後 PASS；真 ConPTY 重複 env／Terminal 變數傳遞、雙平台 workspace／fmt／Clippy 同 release MSYS2 Bash login／鍵盤測試通過。已更新 root `ptyra.exe`，舊版保留 `target/task246-env-before.exe`；完整報告見 `VERIFICATION.md` 最新 TASK-246。原始 WezTerm → Bash 場景未獨立重現，狀態保持 `[ ]`，未提交 Git／push。
+
 ## Integration / Acceptance Matrix（唔當作 Unit TASK）
 
 呢啲係真機 Gate，需人工或系統整合測試。對應 TASK 完成及 unit test 通過只係前提，唔代表 Gate 已通過。只按該 Gate 要求嘅平台同場景 evidence 更新；headless PASS 唔代替實際 App、compositor 或硬件驗收。每次記錄實際 OS/compositor/IME/GPU 版本、commit、步驟同 PASS / FAIL / NOT RUN。

@@ -31,6 +31,75 @@ fn text(app: &Runtime, id: TabId) -> String {
         .collect()
 }
 
+#[test]
+fn windows_shell_config_starts_tabs_and_reports_spawn_errors() {
+    let (cmd, _) = crate::pty::default_shell().unwrap();
+    let config = Config::from_toml(Some(&format!(
+        "[shell]\nprogram='{}'\nargs=['/d', '/c', 'echo configured-shell-marker&pause >nul']",
+        cmd.display()
+    )))
+    .unwrap();
+    let mut app = Runtime::new(config).unwrap();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    let first = app.new_tab().unwrap();
+    let second = app.new_tab().unwrap();
+    until(&mut app, |app| {
+        [first, second]
+            .iter()
+            .all(|id| text(app, *id).contains("configured-shell-marker"))
+    });
+    assert_ne!(
+        app.tabs.get(first).unwrap().pty().unwrap().child_id(),
+        app.tabs.get(second).unwrap().pty().unwrap().child_id()
+    );
+    app.shell.as_mut().unwrap().program = cmd
+        .parent()
+        .unwrap()
+        .join("ptyra-missing-SECRET-shell.exe")
+        .to_string_lossy()
+        .into_owned();
+    let error = app.new_tab().unwrap_err();
+    assert!(error.contains("stage Spawn"), "{error}");
+    assert!(error.contains("OS error 2"), "{error}");
+    assert!(!error.contains("SECRET"));
+    assert_eq!(app.tabs.ids().count(), 2);
+    assert_eq!(app.tabs.active(), Some(second));
+    app.close_all();
+    app.finish_shutdown().unwrap();
+    app.shell = None;
+    let default = app.new_tab().unwrap();
+    assert!(app.tabs.get(default).unwrap().pty().is_some());
+    app.close_all();
+    app.finish_shutdown().unwrap();
+    // SAFETY: the fixture owns this hidden HWND throughout the query.
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
+}
+
+#[test]
+#[ignore = "requires installed MSYS2 Bash; set PTYRA_TEST_BASH to its absolute path"]
+fn windows_msys_bash_login_uses_configured_shell() {
+    let bash = std::env::var("PTYRA_TEST_BASH").expect("PTYRA_TEST_BASH is required");
+    let config = Config::from_toml(Some(&format!(
+        "[shell]\nprogram='{bash}'\nargs=['--login']"
+    )))
+    .unwrap();
+    let mut app = Runtime::new(config).unwrap();
+    let first = app.new_tab().unwrap();
+    let second = app.new_tab().unwrap();
+    for id in [first, second] {
+        app.tabs.get_mut(id).unwrap().pty_mut().unwrap().enqueue_write(
+            b"printf '\\160\\164\\171\\162\\141\\055\\142\\141\\163\\150\\055\\157\\153\\012'; read -r more\r"
+        ).unwrap();
+    }
+    until(&mut app, |app| {
+        [first, second]
+            .iter()
+            .all(|id| text(app, *id).contains("ptyra-bash-ok"))
+    });
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}
+
 fn visible_state(app: &Runtime) -> impl PartialEq + use<> {
     (
         app.tabs.active(),

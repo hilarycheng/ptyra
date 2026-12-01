@@ -33,6 +33,8 @@ Ptyra uses OpenGL for the terminal, tabs, selection, preedit, menus and Kitty im
 
 Windows runtime 接線由 TASK-233 提供：原生視窗、WGL、ConPTY、共用 Tabs／Terminal 同字型 renderer，預設啟動系統 `cmd.exe /d`。支援 `ptyra.exe --config PATH`；預設讀 `%LOCALAPPDATA%\ptyra\config.toml`（不存在就用預設設定）。真鍵鼠、Clipboard、IME 尚待 TASK-234–239，現階段唔係可日常互動嘅完整 Windows Terminal；驗證採隱藏視窗 headless fixtures。無 WSL runtime 依賴。
 
+Windows 啟動 Shell 時保留父程序全部環境名稱和值，包括大小寫重複名稱及 TERM／COLORTERM／TERMINFO／TERMINFO_DIRS；Ptyra 不合併、刪除或改寫。格式／容量檢查仍然適用；繼承嘅 Terminal 宣告唔代表 Ptyra 已驗證該能力。
+
 If EGL or the required GL context is unavailable, Ptyra reports the failure and exits. There is no CPU fallback. A software GL driver can still provide a context, but can be slower and use more CPU than a hardware driver.
 
 To compare against an older Ptyra CPU build in a private headless Sway session:
@@ -64,6 +66,16 @@ Pass a config file directly with `--config`:
 Without `--config`, Ptyra reads `$XDG_CONFIG_HOME/ptyra/config.toml` when `XDG_CONFIG_HOME` is absolute. Otherwise, it reads `$HOME/.config/ptyra/config.toml`. Missing files and omitted fields use defaults. Settings load at startup and do not live-reload.
 
 Configuration files must be UTF-8 TOML and no larger than 64 KiB. Unknown fields, invalid types, out-of-range values, and duplicate shortcuts prevent startup. Errors report path, field, and reason metadata without printing config values or rewriting the file. See the [default configuration](assets/config.default.toml) and [example configuration](assets/config.example.toml).
+
+Windows 預設設定檔係 `%LOCALAPPDATA%\ptyra\config.toml`。自訂 Shell 放喺同一份 TOML，程式重開後首次及新增 Tab 都會使用：
+
+```toml
+[shell]
+program = 'C:\msys64\usr\bin\bash.exe'
+args = ['--login']
+```
+
+`program` 必須係絕對路徑；Windows 只接受 `.exe`。`args` 係原樣傳入嘅字串列表，省略時為空，唔經額外 Shell 解讀。Linux 可用 `/bin/bash`。省略整個 `[shell]` 時，Windows 保留系統 `cmd.exe /d`，Linux 保留 `$SHELL`／`/bin/sh`。不提供自動安裝 Shell；Windows 鍵鼠／Clipboard／IME 仍待 TASK-234–239。Windows PTY 啟動錯誤會顯示失敗階段及可取得嘅 OS error code，唔輸出參數或環境內容。
 
 | Setting | Default | Range or purpose |
 |---|---:|---|

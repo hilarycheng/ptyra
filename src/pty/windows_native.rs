@@ -37,7 +37,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// Explicit full environment snapshot; spawn strips Unix terminal advertisements.
+/// 完整環境快照；保留所有名稱和值，由 Windows 處理重複名稱。
 /// Args follow MS C runtime quoting. Interpreter switches such as /c and -Command
 /// still evaluate code: only callers may explicitly supply trusted scripts.
 /// Only absolute .exe programs are accepted, never implicit cmd /c or batch files.
@@ -362,7 +362,7 @@ fn hresult(result: i32) -> io::Result<()> {
     Err(if (result as u32 & 0xffff0000) == 0x80070000 {
         io::Error::from_raw_os_error(result & 0xffff)
     } else {
-        io::ErrorKind::Other.into()
+        io::Error::from_raw_os_error(result)
     })
 }
 struct Console {

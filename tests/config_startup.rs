@@ -28,6 +28,7 @@ fn windows_startup_rejects_bad_arguments_and_config_without_a_window() {
         ("font_size = 'SECRET'\n", "font_size"),
         ("[colors]\nforeground = 'SECRET'\n", "colors.foreground"),
         ("[colors.ansi]\nred = 'SECRET'\n", "colors.ansi"),
+        ("[shell]\nprogram = 'SECRET'\n", "shell.program"),
     ] {
         fs::write(&path, original).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_ptyra"))

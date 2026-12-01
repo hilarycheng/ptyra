@@ -704,16 +704,26 @@ impl Runtime {
         Ok(())
     }
     fn new_tab(&mut self, size: PtySize) -> Result<crate::TabId> {
-        let program = std::env::var_os("SHELL")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/bin/sh".into());
+        let (program, args) = self
+            .runtime_config
+            .shell
+            .as_ref()
+            .map(|shell| shell.command())
+            .unwrap_or_else(|| {
+                (
+                    std::env::var_os("SHELL")
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "/bin/sh".into()),
+                    Vec::new(),
+                )
+            });
         let cwd = std::env::current_dir().map_err(|_| "working directory unavailable")?;
         sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |request| {
             PtySession::spawn(PtySpawnRequest {
                 palette: self.raster.palette,
                 tab: request.tab,
                 program: &program,
-                args: &[],
+                args: &args,
                 cwd: &cwd,
                 size,
             })

@@ -87,12 +87,24 @@ pub struct PtySpawnError {
     pub tab: TabId,
     pub stage: SpawnStage,
     pub error: AppError,
+    pub raw_os_error: Option<i32>,
 }
 fn failure(tab: TabId, stage: SpawnStage, error: io::Error) -> PtySpawnError {
     PtySpawnError {
         tab,
         stage,
+        raw_os_error: error.raw_os_error(),
         error: AppError::from_io(Component::Pty, error),
+    }
+}
+
+impl std::fmt::Display for PtySpawnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "stage {:?}: {}", self.stage, self.error)?;
+        if let Some(code) = self.raw_os_error {
+            write!(f, "; OS error {code} (0x{:08X})", code as u32)?;
+        }
+        Ok(())
     }
 }
 
@@ -176,26 +188,8 @@ fn prepare(
         }
     }
     input.environment.sort_by(|a, b| compare(&a.0, &b.0));
-    if input
-        .environment
-        .windows(2)
-        .any(|pair| compare(&pair[0].0, &pair[1].0) == Ordering::Equal)
-    {
-        return Err(invalid());
-    }
     let mut environment = Vec::new();
     for (key, value) in input.environment {
-        if [
-            b"TERM".as_slice(),
-            b"COLORTERM",
-            b"TERMINFO",
-            b"TERMINFO_DIRS",
-        ]
-        .iter()
-        .any(|name| ascii_eq(&key, name))
-        {
-            continue;
-        }
         environment.extend(key);
         environment.push(61);
         environment.extend(value);

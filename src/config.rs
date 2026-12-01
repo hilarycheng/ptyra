@@ -10,10 +10,12 @@ pub mod palette;
 pub(crate) mod save;
 #[cfg(target_os = "linux")]
 pub(crate) mod settings;
+pub mod shell;
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub shell: Option<shell::Shell>,
     pub bindings: bindings::Bindings,
     pub colors: palette::Palette,
     pub font_family: String,
@@ -44,6 +46,7 @@ fn error(field: &'static str, reason: &'static str) -> ConfigError {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            shell: None,
             bindings: bindings::Bindings::default(),
             colors: palette::Palette::default(),
             font_family: "monospace".into(),
@@ -88,6 +91,9 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(shell) = &self.shell {
+            shell.validate()?;
+        }
         self.bindings.validate()?;
         self.colors.validate()?;
         self.image_limits().map_err(|_| {
@@ -138,6 +144,7 @@ impl Config {
         let mut config = Self::default();
         for (key, value) in table {
             match key.as_str() {
+                "shell" => config.shell = Some(shell::Shell::from_value(&value)?),
                 "bindings" => config.bindings = bindings::Bindings::from_value(&value)?,
                 "colors" => config.colors = palette::Palette::from_value(&value)?,
                 "font_family" => {
@@ -184,6 +191,62 @@ fn integer(value: &toml::Value, field: &'static str) -> Result<usize, ConfigErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_config_preserves_program_and_arguments() {
+        let program = if cfg!(windows) {
+            r"C:\工具 folder\bash.exe"
+        } else {
+            "/opt/工具 folder/bash"
+        };
+        let source = format!(
+            "font_size = 18\n[shell]\nprogram = '{program}'\nargs = ['--login', '', '繁體中文 & ; $(literal)', 'quote\"tail\\']"
+        );
+        let config = Config::from_toml(Some(&source)).unwrap();
+        assert_eq!(config.font_size, 18.0);
+        assert!(Config::default().shell.is_none());
+        let shell = config.shell.as_ref().unwrap();
+        assert_eq!(shell.program, program);
+        assert_eq!(
+            shell.args,
+            ["--login", "", "繁體中文 & ; $(literal)", "quote\"tail\\"]
+        );
+        let (actual_program, actual_args) = shell.command();
+        assert_eq!(actual_program, std::ffi::OsStr::new(program));
+        assert_eq!(
+            actual_args,
+            shell
+                .args
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        );
+        Config::from_toml(Some(&format!("[shell]\nprogram='{program}'"))).unwrap();
+        for value in [
+            "shell = 'SECRET'".to_owned(),
+            "[shell]".to_owned(),
+            "[shell]\nargs=['--login']".to_owned(),
+            "[shell]\nprogram=1".to_owned(),
+            "[shell]\nprogram=''".to_owned(),
+            "[shell]\nprogram='relative.exe'".to_owned(),
+            format!("[shell]\nprogram='{program}'\nargs='--login'"),
+            format!("[shell]\nprogram='{program}'\nargs=[1]"),
+            format!("[shell]\nprogram='{program}'\nunknown='SECRET'"),
+            format!("[shell]\nprogram='{program}'\nargs=[\"SECRET\\u0000\"]"),
+            format!(
+                "[shell]\nprogram='{program}'\nargs=[{}]",
+                vec!["''"; 257].join(",")
+            ),
+            format!(
+                "[shell]\nprogram='{program}'\nargs=['{}']",
+                "x".repeat(32767)
+            ),
+        ] {
+            let error = Config::from_toml(Some(&value)).unwrap_err();
+            assert!(error.field.starts_with("shell"), "{error:?}");
+            assert!(!format!("{error:?}").contains("SECRET"));
+        }
+    }
+
     #[test]
     fn documented_config_examples_parse_with_defaults() {
         use bindings::BindingAction;

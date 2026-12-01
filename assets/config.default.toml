@@ -8,6 +8,8 @@ glyph_cache_bytes = 16777216
 image_bytes = 16777216
 image_pixels = 4194304
 
+# 省略 [shell] 時使用平台預設；自訂執行檔及參數見 config.example.toml。
+
 [bindings]
 copy = "Ctrl+Shift+c"
 paste = "Ctrl+Shift+v"

@@ -472,9 +472,15 @@ fn windows_conpty_child_fixture() {
         "繁體中文 = spaced"
     );
     assert_eq!(std::env::var("測試").unwrap(), "Unicode key");
-    for key in ["TERM", "COLORTERM", "TERMINFO", "TERMINFO_DIRS"] {
-        assert!(std::env::var_os(key).is_none());
+    for (key, value) in [
+        ("TERM", "xterm-kitty"),
+        ("COLORTERM", "truecolor"),
+        ("TERMINFO", "/unix"),
+        ("TERMINFO_DIRS", "/unix"),
+    ] {
+        assert_eq!(std::env::var(key).unwrap(), value);
     }
+    assert!(std::env::var_os("PTYRA_246_DUPLICATE").is_some());
     let mut mode = 0;
     // SAFETY: borrowed console handle; writes one initialized mode slot.
     assert_ne!(
@@ -499,6 +505,7 @@ fn windows_conpty_headless_shells_and_cleanup() {
                 "TERMINFO_DIRS",
                 "PTYRA_229_RESULT",
                 "PTYRA_229_VALUE",
+                "PTYRA_246_DUPLICATE",
                 "測試",
             ]
             .iter()
@@ -510,6 +517,8 @@ fn windows_conpty_headless_shells_and_cleanup() {
         ("COLORTERM".into(), "truecolor".into()),
         ("TERMINFO".into(), "/unix".into()),
         ("TERMINFO_DIRS".into(), "/unix".into()),
+        ("PTYRA_246_DUPLICATE".into(), "upper".into()),
+        ("ptyra_246_duplicate".into(), "lower".into()),
         (
             "PTYRA_229_RESULT".into(),
             root.join("result").into_os_string(),
