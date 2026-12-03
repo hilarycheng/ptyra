@@ -44,6 +44,19 @@ pub struct Event {
 }
 
 impl Event {
+    #[cfg(target_os = "windows")]
+    pub(crate) fn current(&self, focus: &KeyboardFocus) -> bool {
+        focus.matches(self.target, &self.epoch)
+    }
+    #[cfg(target_os = "windows")]
+    pub(crate) fn key(&self) -> Option<&Key> {
+        if let Kind::Key(key) = &self.kind {
+            Some(key)
+        } else {
+            None
+        }
+    }
+
     pub fn new(focus: &KeyboardFocus, kind: Kind) -> Option<Self> {
         Some(Self {
             target: focus.target()?,

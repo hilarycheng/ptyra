@@ -1,8 +1,7 @@
 //! Active-only history input. Keyboard bytes follow bottom; output preserves a scrolled view.
-use crate::{
-    TabId,
-    tabs::{TabPty, TabRegistry},
-};
+use crate::TabId;
+#[cfg(any(target_os = "linux", test))]
+use crate::tabs::{TabPty, TabRegistry};
 use alacritty_terminal::{grid::Scroll, term::TermMode};
 
 #[derive(Default)]
@@ -40,6 +39,7 @@ impl Wheel {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn apply<P: TabPty>(
     tabs: &mut TabRegistry<P>,
     target: TabId,
@@ -54,6 +54,7 @@ fn apply<P: TabPty>(
         .scroll_viewport(scroll)
         .map_err(|_| "viewport unavailable")
 }
+#[cfg(target_os = "linux")]
 impl super::Runtime {
     pub(super) fn scroll_active(&mut self, scroll: Scroll) {
         let Some(id) = self.tabs.active() else {

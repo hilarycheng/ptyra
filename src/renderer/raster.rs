@@ -361,7 +361,7 @@ impl Raster {
     }
 
     // shortcut: history selection renders text only; add image history anchors before retaining graphics.
-    #[cfg(all(target_os = "linux", test))]
+    #[cfg(test)]
     pub(crate) fn draw_selection(
         &mut self,
         snapshot: &crate::terminal::SelectionSnapshot,
@@ -417,7 +417,6 @@ impl Raster {
         )
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn draw_gl_history(
         &mut self,
         snapshot: &crate::terminal::SelectionSnapshot,

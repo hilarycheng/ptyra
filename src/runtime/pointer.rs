@@ -8,25 +8,7 @@ use crate::{
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, protocol::wl_pointer};
 
-pub(super) enum Kind {
-    Enter,
-    Leave,
-    Motion,
-    Button {
-        button: u32,
-        pressed: bool,
-        serial: u32,
-    },
-    Axis {
-        axis: u32,
-        value: f64,
-    },
-}
-pub(super) struct Routed {
-    pub target: FocusTarget,
-    pub position: Point,
-    pub kind: Kind,
-}
+pub(super) use crate::input::pointer::{Kind, Routed};
 impl Routed {
     fn opens_menu(&self, origin: u32, size: (u32, u32), reporting: bool, shift: bool) -> bool {
         matches!(

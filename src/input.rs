@@ -5,6 +5,7 @@ use crate::{
 };
 use std::{io, sync::Arc};
 
+pub mod pointer;
 pub mod windows;
 
 #[cfg(test)]

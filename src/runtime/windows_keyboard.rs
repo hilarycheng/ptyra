@@ -21,10 +21,20 @@ impl Runtime {
             application_cursor: mode.contains(TermMode::APP_CURSOR),
             application_keypad: mode.contains(TermMode::APP_KEYPAD),
         };
+        let blocked = self.menu.is_some();
+        if event.current(&self.window.native_window().keyboard_focus())
+            && let Some(menu) = self.menu.as_mut()
+            && let Some(key) = event.key()
+        {
+            if menu.key(key) {
+                self.menu = None;
+            }
+            self.dirty = true;
+        }
         let outcome = self.keyboard.route(
             event,
             &self.window.native_window().keyboard_focus(),
-            false,
+            blocked,
             &encoder,
         );
         match outcome {
@@ -80,8 +90,8 @@ impl Runtime {
             BindingAction::ScrollPageDown => self.keyboard_scroll(Scroll::PageDown),
             BindingAction::ScrollTop => self.keyboard_scroll(Scroll::Top),
             BindingAction::ScrollBottom => self.keyboard_scroll(Scroll::Bottom),
-            BindingAction::Copy | BindingAction::Paste => {
-                // Consume reserved shortcuts even before TASK-236/237 supplies the native clipboard.
+            BindingAction::Copy => self.copy_selection(),
+            BindingAction::Paste => {
                 self.notice = Some(Notice::ClipboardUnavailable);
             }
             BindingAction::ImeToggle => {}
@@ -89,7 +99,8 @@ impl Runtime {
         self.dirty = true;
     }
 
-    fn keyboard_scroll(&mut self, scroll: Scroll) {
+    pub(super) fn keyboard_scroll(&mut self, scroll: Scroll) {
+        self.dirty |= self.selection_input.cancel(&mut self.tabs);
         if let Some(tab) = self.tabs.active().and_then(|id| self.tabs.get_mut(id)) {
             self.dirty |= tab.terminal_mut().scroll_viewport(scroll).unwrap_or(false);
         }

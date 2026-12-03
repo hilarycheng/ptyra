@@ -9,7 +9,6 @@ pub use resize::TabPtyResize;
 mod routing;
 mod selection;
 pub use routing::ImeRouteError;
-#[cfg(any(test, target_os = "linux"))]
 pub(crate) use selection::SelectionAction;
 mod title;
 use crate::{

@@ -738,3 +738,12 @@ upload/decoder integration or untrusted-font hardening is added by this task.
   live sibling input/output/resize, repeated close/reopen, exact non-frame descriptor
   and child cleanup, bounded idle work, and final explicit close. These are isolated
   headless Sway fixtures, not user-desktop acceptance or a long soak.
+
+## Windows Unicode Clipboard — TASK-236
+
+- 沿用 windows-sys 0.61.2，新增 `Win32_System_DataExchange`、`Win32_System_Memory` features；無新 dependency 或版本變更。
+- `src/clipboard/windows/native.rs` 嘅 FFI 只使用 UI thread 上仍存活嘅 HWND；UTF-8 limit 最多 16 MiB，UTF-16 包括 NUL 最多 `2 × (limit + 1)` bytes。先驗證及配置，再 Open／Empty／Set／Close。
+- HGLOBAL 用 GMEM_MOVEABLE 配置，寫入後解鎖；SetClipboardData 成功先移交 ownership，失敗由 Drop 釋放。Close 失敗回報錯誤並只重試一次；不記錄 payload。
+- [Microsoft SetClipboardData](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata) 定義移交 ownership；[GlobalUnlock](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalunlock) 嘅 zero＋NO_ERROR 視為成功。
+- EmptyClipboard 成功後 SetClipboardData 若失敗，舊 Clipboard 可能已清空；無跨任意格式嘅原子 rollback。驗證、配置及 Open 失敗不清空 Clipboard。
+- Native regression 喺獨立子 process 建立私人 window station／desktop，Clipboard 跟 station 隔離；不讀寫使用者 WinSta0 Clipboard。見 [SetProcessWindowStation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setprocesswindowstation)。

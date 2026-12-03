@@ -1,5 +1,34 @@
 # Runtime task verification
 
+## TASK-235：Windows 滑鼠、選取及 Tabs（2026-12-03）
+
+```text
+TASK: TASK-235
+Status: TODO（實作及自動檢查完成，桌面驗收未完成）
+Dependencies: satisfied — TASK-233、138、141、142、157、162、203 均為 [x]
+Changed files: src/input{.rs,/pointer.rs,/windows.rs}, src/window/windows{.rs,/native.rs,/pointer.rs},
+  src/runtime/{pointer,scroll,selection,selection_overlay,windows,windows_keyboard,windows_menu,windows_pointer,windows_pointer_tests}.rs,
+  src/renderer/raster.rs, src/tabs.rs, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace windows_pointer_routes_selection_tabs_and_mouse_reports --locked --offline -j 1 -- --test-threads=1
+Result: PASS — 先 RED；Windows／Linux focus epoch／Tab 隔離通過
+Workspace tests: PASS — Windows 284 unit、2 integration、2 doc；Linux 384 unit、24 integration、2 doc
+Format / Clippy: PASS — 兩平台 fmt、all-targets Clippy（-D warnings）
+Manual / Integration checks: PASS — 獨立 Win32 desktop pointer/capture、隱藏 WGL runtime；實體桌面 NOT RUN
+Security / Privacy impact: 無新依賴／網絡／payload log；系統設定只讀；Win32 FFI 限 owned HWND／UI thread／有界 stack buffers
+Known limitations: 真滑鼠、跨螢幕 DPI、互動 TUI 未驗；Windows Clipboard／IME 仍屬後續 TASK
+Ready for [x]: NO
+```
+
+- 共用選取、雙／三擊、CJK／combining、soft wrap、history、autoscroll、mouse reporting byte encoding 同 Tab ownership tests 兩平台執行。只保留 Wayland Clipboard serial assertion 嘅 Linux 邊界，唔跳過整個 selection test。
+- `windows_pointer_hidden_runtime_selection_menu_and_tabs` 使用隱藏視窗及無 child 嘅 Tabs，驗中文拖曳、取消、細幅 wheel 累積、stale Tab、失焦、中鍵唔 Paste、右鍵 TUI 路由、Shift+右鍵、選單方向鍵／Enter／Escape 消耗。冇 PTY 嘅 TUI 分支預期回報 MouseRejected；實際 bytes 由共用 MouseInput fake sink 測試驗證。
+- 現有 `windows_native_window_headless` 加入真正 Win32 按鍵／負座標 motion／WM_CANCELMODE／capture lost 驗證，使用不切換至畫面嘅獨立 desktop。原有 synthetic DPI 測試保留，唔當作實體多螢幕驗收。
+- Windows 選單沿用 Settings、SSH Session、Help、About 入口，目前全部清楚標示 unavailable，唔執行 placeholder；冇偷做 Clipboard、IME、SSH 或 Settings。
+- Windows drag 使用已有 selection snapshot 繪製，輸出繼續處理；沿用 history snapshot 只保留文字嘅限制，未擴展 graphics history。現有整數字型 scale 限制保留，命中使用實際 framebuffer pixels。
+- 初次完整 Windows 回歸受 sandbox ConPTY pipe OS error 5 阻擋，sandbox 外重跑。新增第二個獨立 desktop fixture 曾令其後既有 fixture 清理回報 OS error 170；最小兩測試組合重現，合併到原有 fixture 後完整回歸通過，無放寬 assertion 或 skip 測試。
+- Windows 預設 4 個 ignored、Linux 3 個 ignored（包含 integration）均唔算 PASS。原始 workspace logs：`target/task235-windows-tests.log`、`target/task235-linux-tests.log`。最後補充右鍵／中鍵 assertions 後，Windows pointer 目標測試及 Clippy 再通過。
+- Windows release build PASS；已更新根目錄 `ptyra.exe`，與 `target/release/ptyra.exe` SHA-256 一致：`E85B823C015EA3EE3312D754FDF19DD270F668B15EF427A557EA039CD4D30A1F`。未 commit／push，TASK checkbox 未更改。
+
+
 ## TASK-247：Windows 原生標題列跟隨系統主題（2026-12-01）
 
 ```text
@@ -1421,3 +1450,38 @@ Ubuntu 24.04.4、Xeon E3-1230 v3、RX 6600／Mesa 26.2.4、Sway 1.10.1 headless 
 - 重跑一組：`python3 target/profiles/20261130-cat-wgymggd8/run_profile.py --case NEW_CASE --mib 64 --binary target/task245/after-ptyra`。原版改用 `before-ptyra`；ANSI／中文加 `--kind ansi-cjk`。需要真 GPU device access；每次使用新 case 名稱。
 
 上述 `target/` 資料係本機 ignored artifacts，唔會隨 source commit 保存。實體桌面手感、使用者原有 log、Windows native 同 soak 結果保持 NOT RUN。
+
+## TASK-236 — Windows Unicode Copy（2026-12-03）
+
+```text
+TASK: TASK-236
+Status: BLOCKED（實作完成；原生 Clipboard 驗證及桌面驗收未完成）
+Dependencies: not satisfied（TASK-234／235 尚未 [x]；使用者明確 APPROVE TASK-236 後接續實作）
+Changed files: Cargo.toml, src/policy_tests.rs, src/clipboard.rs,
+  src/clipboard/windows.rs, src/clipboard/windows/native.rs,
+  src/clipboard/windows/native/tests.rs, src/runtime/windows.rs,
+  src/runtime/windows_keyboard.rs, src/runtime/windows_clipboard.rs,
+  src/runtime/notice.rs, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline windows_clipboard_copy_preserves_text_and_ownership -j 1
+Result: PASS
+Workspace tests: Linux PASS（385 unit、24 integration、2 doc；3 ignored）；
+  Windows FAIL（286 unit PASS、1 FAIL、4 ignored）；失敗係私人 station 建立 OS error 5。
+  Windows 額外執行 2 integration、2 doc tests：PASS。
+Format / Clippy: Windows／Linux PASS（all-targets、-D warnings）
+Manual / Integration checks: 原生 Clipboard fixture 已寫但環境拒絕建立 station；
+  Ptyra → Firefox／記事本：NOT RUN。
+Security / Privacy impact: OSC 52 write 預設拒絕，opt-in 後只接受 active／focused source；
+  Primary 不映射至 Clipboard；讀取政策不變。payload 有界，NUL 拒絕，無 payload logging。
+Known limitations: EmptyClipboard 成功後發布若失敗，舊內容可能已清空；
+  Paste 留待 TASK-237，IME 留待 TASK-238／239。
+Ready for [x]: NO
+```
+
+- 測試先加入、未實作時編譯失敗；其後 fake 測試驗 Unicode／supplementary characters、原有 CRLF／LF、空格／tab、NUL／超限拒絕、無 selection、空文字、配置／busy／清空／發布／關閉失敗同 ownership。
+- Copy 沿用 `copy_selection_text`，包括已保存 selection；無 selection 不呼叫系統 Clipboard。共用 selection／soft wrap／hard wrap 回歸包含喺兩平台 workspace tests。
+- 原生測試使用獨立 process、私人 window station／desktop，預期核對 CF_UNICODETEXT 及無 selection／非法文字不覆寫。一般及提升執行、最小 station 權限皆喺 CreateWindowStationW 失敗（OS error 5）；未跳過測試或冒充 PASS，亦無改用使用者剪貼簿。
+- Windows 全套測試 log：`target/task236-windows-tests.log`；Linux：`target/task236-linux-tests.log`。
+
+- `cargo build --release --locked --offline -j 1`：PASS；repo `ptyra.exe` 已更新，重新啟動後可測試選取文字 → Ctrl+Shift+C → Firefox／記事本貼上。原生發布仍未驗證，無 commit／push，TASK checkbox 未變。
+
+- 使用者驗收補充：使用者確認「236，Copy & Paste 係 OK」，並授權 commit／push。未提供逐方向及 edge-case 明細；此確認不代表 TASK-237 原生 Paste 已實作，亦不消除上述 headless OS error 5 阻擋。

@@ -13,6 +13,7 @@ pub(super) fn draw<P>(
     draw_rows(tab, size, cell, pixels, 0..size.1)
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn bounds<P>(tab: &Tab<P>, cell_height: u32) -> Option<super::damage::Band> {
     let snapshot = tab.selection_overlay_snapshot()?;
     let selection = snapshot.content.selection?;
@@ -24,6 +25,7 @@ pub(super) fn bounds<P>(tab: &Tab<P>, cell_height: u32) -> Option<super::damage:
 
 #[cfg(test)]
 use crate::renderer::selection::commands;
+#[cfg(target_os = "linux")]
 pub(super) use crate::renderer::selection::draw_gl;
 
 #[cfg(test)]

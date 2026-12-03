@@ -17,6 +17,8 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                             "Win32_Foundation",
                             "Win32_Globalization",
                             "Win32_System_Console",
+                            "Win32_System_DataExchange",
+                            "Win32_System_Memory",
                             "Win32_System_Pipes",
                             "Win32_System_IO",
                             "Win32_Graphics_Dwm",

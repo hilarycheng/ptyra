@@ -163,6 +163,7 @@ impl SelectionInput {
     pub(super) fn needs_capture(&self) -> bool {
         self.drag.is_some() && (self.frame_size.is_none() || self.capture_dirty)
     }
+    #[cfg(target_os = "linux")]
     pub(super) fn scrolled(&self) -> bool {
         self.scrolled
     }
@@ -756,7 +757,11 @@ mod tests {
             input.set_scale(scale);
             for (x, count) in [(12., 1), (15., 2), (18., 3), (23., 1)] {
                 let point = crate::input::Point::new(x, 25.).unwrap();
-                let point = super::super::scale::buffer_point(point, scale).unwrap();
+                let point = crate::input::Point::new(
+                    point.x() * f64::from(scale),
+                    point.y() * f64::from(scale),
+                )
+                .unwrap();
                 input.route(
                     &mut tabs,
                     &event(1, point.x(), point.y(), Kind::Motion),
@@ -784,7 +789,9 @@ mod tests {
     }
     #[test]
     fn runtime_selection_snapshot_survives_output() {
+        #[cfg(target_os = "linux")]
         use super::super::clipboard::{Binding, prepare_copy};
+        #[cfg(target_os = "linux")]
         use crate::clipboard::{InputSerialEvent, SeatId};
         let mut tabs = TabRegistry::<Fake>::with_scrollback(0).unwrap();
         tabs.insert(TabId(1), 3, 8).unwrap();
@@ -870,29 +877,32 @@ mod tests {
                 .0
                 .is_empty()
         );
-        let target = FocusTarget {
-            window: WindowId(1),
-            tab: TabId(1),
-        };
-        let seat = SeatId(1);
-        let mut binding = Binding::default();
-        binding.sync(Some((1, seat)));
-        let tab = tabs.get_mut(TabId(1)).unwrap();
-        assert_eq!(
-            prepare_copy(tab, &mut binding, seat, target, 1024).err(),
-            Some("no valid input serial")
-        );
-        binding.record(seat, target, 3, InputSerialEvent::KeyPress);
-        assert_eq!(
-            prepare_copy(tab, &mut binding, seat, target, 2).err(),
-            Some("selection exceeds clipboard limit")
-        );
-        assert_eq!(
-            prepare_copy(tab, &mut binding, seat, target, 1024)
-                .unwrap()
-                .text,
-            expected
-        );
+        #[cfg(target_os = "linux")]
+        {
+            let target = FocusTarget {
+                window: WindowId(1),
+                tab: TabId(1),
+            };
+            let seat = SeatId(1);
+            let mut binding = Binding::default();
+            binding.sync(Some((1, seat)));
+            let tab = tabs.get_mut(TabId(1)).unwrap();
+            assert_eq!(
+                prepare_copy(tab, &mut binding, seat, target, 1024).err(),
+                Some("no valid input serial")
+            );
+            binding.record(seat, target, 3, InputSerialEvent::KeyPress);
+            assert_eq!(
+                prepare_copy(tab, &mut binding, seat, target, 2).err(),
+                Some("selection exceeds clipboard limit")
+            );
+            assert_eq!(
+                prepare_copy(tab, &mut binding, seat, target, 1024)
+                    .unwrap()
+                    .text,
+                expected
+            );
+        }
         assert!(tabs.activate(TabId(2)));
         assert_eq!(
             tabs.get_mut(TabId(2)).unwrap().copy_selection_text(1024),

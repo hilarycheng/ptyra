@@ -1,6 +1,34 @@
 //! Native Windows presentation and ConPTY event loop; reducers retain all Tab ownership.
 #[path = "bar.rs"]
 mod bar;
+#[path = "windows_menu.rs"]
+mod menu;
+#[path = "mouse.rs"]
+mod mouse;
+#[path = "windows_pointer.rs"]
+mod pointer;
+#[path = "scroll.rs"]
+mod scroll;
+#[path = "selection.rs"]
+mod selection;
+#[cfg(test)]
+#[path = "selection_overlay.rs"]
+mod selection_overlay;
+#[cfg(test)]
+const MAX_PIXELS: usize = 4 * 1024 * 1024;
+#[cfg(test)]
+fn resize_frame_pixels(pixels: &mut Vec<u8>, bytes: usize) -> Result<()> {
+    if bytes > MAX_PIXELS * 4 {
+        return Err("frame exceeds pixel limit");
+    }
+    pixels
+        .try_reserve_exact(bytes.saturating_sub(pixels.len()))
+        .map_err(|_| "frame allocation failed")?;
+    pixels.resize(bytes, 0);
+    Ok(())
+}
+#[path = "windows_clipboard.rs"]
+mod clipboard;
 #[path = "cursor.rs"]
 mod cursor;
 #[path = "windows_keyboard.rs"]
@@ -61,6 +89,12 @@ struct Runtime {
     dirty: bool,
     quit: bool,
     notice: Option<notice::Notice>,
+    selection_input: selection::SelectionInput,
+    mouse: mouse::MouseInput,
+    wheel: scroll::Wheel,
+    menu: Option<menu::Menu>,
+    presented_bar: Option<bar::Layout>,
+    clipboard_limit: usize,
 }
 impl Runtime {
     fn new(config: Config) -> Result<Self> {
@@ -88,6 +122,12 @@ impl Runtime {
             dirty: true,
             quit: false,
             notice: None,
+            selection_input: selection::SelectionInput::with_limit(config.clipboard_bytes),
+            mouse: Default::default(),
+            wheel: Default::default(),
+            menu: None,
+            presented_bar: None,
+            clipboard_limit: config.clipboard_bytes,
         })
     }
     fn new_tab(&mut self) -> std::result::Result<TabId, String> {
@@ -142,6 +182,8 @@ impl Runtime {
             return false;
         }
         // Creating/closing a Tab can already change the registry's active ID; always synchronize native focus.
+        self.cancel_pointer();
+        self.presented_bar = None;
         let changed = self.tabs.activate(id);
         self.window.select_tab(id);
         if changed || self.focus.target().is_some_and(|target| target.tab != id) {
@@ -154,6 +196,7 @@ impl Runtime {
         true
     }
     fn close_tab(&mut self, id: TabId) -> bool {
+        self.cancel_pointer();
         let Some(closed) = self.tabs.close(id) else {
             return false;
         };
@@ -202,6 +245,10 @@ impl Runtime {
         )
     }
     fn geometry(&mut self) {
+        self.cancel_pointer();
+        self.presented_bar = None;
+        self.selection_input
+            .set_scale(self.window.geometry().dpi.div_ceil(96));
         if self.window.geometry().physical.is_none() {
             return;
         }
@@ -247,6 +294,7 @@ impl Runtime {
                 self.geometry();
             }
             EventKind::Focus(focused) => {
+                self.cancel_pointer();
                 self.keyboard.clear();
                 if let Some(id) = self.tabs.active().filter(|_| focused) {
                     self.focus.enter(WindowId(1), id);
@@ -257,7 +305,11 @@ impl Runtime {
             }
             EventKind::Wake => {}
             EventKind::Input(input) => self.keyboard_event(input),
-            EventKind::InputReset => self.keyboard.clear(),
+            EventKind::Pointer(event) => self.pointer_event(event),
+            EventKind::InputReset => {
+                self.keyboard.clear();
+                self.cancel_pointer();
+            }
         }
     }
     fn pump(&mut self) -> Result<()> {
@@ -284,6 +336,7 @@ impl Runtime {
             match self.tabs.drain_output(id, &mut buffer) {
                 Ok(result) => match result.status {
                     PtyReadStatus::Data(_) => {
+                        self.publish_osc52(id);
                         if self.tabs.enqueue_terminal_replies(id).is_err() {
                             self.notice = Some(notice::Notice::ReplyRejected);
                             self.dirty = true;
@@ -370,6 +423,8 @@ impl Runtime {
         if self.dirty {
             self.window.damage();
         }
+        let geometry = self.pointer_geometry();
+        self.selection_input.validate(&mut self.tabs, geometry.size);
         let tab = self.tabs.get(self.tabs.active().unwrap()).unwrap();
         let layout = self.layout();
         let focused = cursor::focused(&self.tabs, &self.focus);
@@ -386,13 +441,26 @@ impl Runtime {
         let drawn = self
             .window
             .render(self.raster.glyph_generation(), |draw, size| {
-                self.raster.draw_gl(
-                    tab.terminal(),
-                    layout.content,
-                    layout.height,
-                    draw,
-                    (focused, self.cursor.visible()),
-                )?;
+                if let Some(snapshot) = tab.frozen_selection() {
+                    self.raster.draw_gl_history(
+                        snapshot,
+                        tab.id(),
+                        layout.content,
+                        layout.height,
+                        draw,
+                    )?;
+                } else {
+                    self.raster.draw_gl(
+                        tab.terminal(),
+                        layout.content,
+                        layout.height,
+                        draw,
+                        (focused, self.cursor.visible()),
+                    )?;
+                }
+                if self.selection_input.needs_capture() {
+                    self.selection_input.mark_captured(layout.content);
+                }
                 crate::renderer::selection::draw_gl(
                     tab,
                     layout.content,
@@ -404,11 +472,15 @@ impl Runtime {
                 if let Some(notice) = notice {
                     notice::draw_gl(&mut self.raster, size, draw, notice)?;
                 }
+                if let Some(menu) = &self.menu {
+                    menu.draw(&mut self.raster, draw)?;
+                }
                 Ok(())
             })?;
         if drawn {
             self.dirty = false;
             self.tabs.sync_presented();
+            self.presented_bar = Some(layout);
         }
         Ok(drawn)
     }
@@ -436,6 +508,7 @@ impl Runtime {
             .map(|(_, d)| *d)
             .chain(self.exiting.iter().map(|(_, d)| *d))
             .chain(sync)
+            .chain(self.selection_input.deadline())
             .chain(
                 self.cursor
                     .deadline()
@@ -457,6 +530,10 @@ impl Runtime {
             if self.quit || self.tabs.active().is_none() {
                 return Ok(());
             }
+            let geometry = self.pointer_geometry();
+            self.dirty |= self
+                .selection_input
+                .tick(&mut self.tabs, geometry, &self.clock);
             let sync = sync::refresh(&mut self.tabs, &self.clock);
             self.dirty |= self.cursor.refresh(
                 &self.tabs,
@@ -484,6 +561,9 @@ impl Runtime {
     }
 }
 
+#[cfg(test)]
+#[path = "windows_pointer_tests.rs"]
+mod pointer_tests;
 #[cfg(test)]
 #[path = "windows_tests.rs"]
 mod tests;

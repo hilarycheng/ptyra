@@ -17,6 +17,7 @@ use alacritty_terminal::{
 use std::io::ErrorKind;
 
 pub mod read;
+pub mod windows;
 pub mod write;
 
 /// Owned Paste bytes; no normalization, trimming, or payload Debug/logging.

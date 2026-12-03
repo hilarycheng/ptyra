@@ -3,6 +3,8 @@
 use super::*;
 #[path = "keyboard.rs"]
 mod keyboard;
+#[path = "pointer.rs"]
+mod pointer;
 use crate::ime::key::KeyOwner;
 use crate::input::windows::Kind as InputKind;
 use std::{
@@ -123,6 +125,7 @@ struct NativeState {
     dpi: u32,
     dead_layout: Option<windows_sys::Win32::UI::Input::KeyboardAndMouse::HKL>,
     ime_active: bool,
+    pointer_buttons: u8,
 }
 
 /// Thread-bound window adapter. Close requests are delivered before explicit destruction.
@@ -169,6 +172,7 @@ impl NativeWindow {
                 dpi: 96,
                 dead_layout: None,
                 ime_active: false,
+                pointer_buttons: 0,
             }));
             let hwnd = CreateWindowExW(
                 0,
@@ -459,6 +463,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             return DefWindowProcW(hwnd, message, wp, lp);
         }
         let state = &*pointer;
+        if pointer::handle(hwnd, state, message, wp, lp) {
+            return 0;
+        }
         match message {
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOMPOSITIONCHANGED => apply_theme(hwnd),
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
@@ -705,7 +712,12 @@ mod tests {
             let restored = SetThreadDesktop(original);
             let closed = CloseDesktop(desktop);
             assert_ne!(restored, 0, "failed to restore test thread desktop");
-            assert_ne!(closed, 0, "failed to release headless desktop");
+            assert_ne!(
+                closed,
+                0,
+                "failed to release headless desktop: {}",
+                io::Error::last_os_error()
+            );
             if let Err(error) = result {
                 std::panic::resume_unwind(error);
             }
@@ -930,6 +942,7 @@ mod tests {
             assert!(start.elapsed() >= Duration::from_millis(100));
             assert!(start.elapsed() < Duration::from_secs(5));
             worker.join().unwrap();
+            pointer::exercise(&mut window);
             SendMessageW(hwnd, WM_CLOSE, 0, 0);
             SendMessageW(hwnd, WM_CLOSE, 0, 0);
             assert_eq!(

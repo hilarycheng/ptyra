@@ -1125,11 +1125,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-233`, `TASK-138`, `TASK-141`, `TASK-142`, `TASK-157`, `TASK-162`, `TASK-203` | **Unit Test:** `windows_pointer_routes_selection_tabs_and_mouse_reports`
   - **Done:** 將 Windows pointer／wheel／capture 事件接入共用選取、scroll、Tab bar、context menu 同 terminal mouse reporting；DPI 後命中位置一致，拖出視窗／capture lost／失焦唔留下 stuck drag。沿用右鍵／Shift+右鍵 ownership；Windows 無 Primary Selection 能力時明確停用該路徑，唔將 middle-click 偷換成普通 Clipboard Paste。
   - **Verification:** Fake pointer 驗拖曳、double／triple click、wheel、Tab switching、capture lost 同 TUI mouse mode；真 Windows selection／HiDPI 另驗。
+  - **Execution 2026-12-03:** 使用者 APPROVE 後接通 Win32 pointer／wheel／capture、共用 selection／mouse reporting／scroll、Tab bar 同 Windows unavailable 選單；原生 capture 測試納入現有獨立 desktop fixture，隱藏 runtime 驗中文選取、選單鍵盤 ownership、細幅滾輪及 stale Tab。Windows／Linux workspace、fmt／Clippy 通過；實體滑鼠、多螢幕 DPI 同互動 TUI 未驗，維持 `[ ]`。詳見 `VERIFICATION.md` TASK-235。
 
 - [ ] **TASK-236 — Windows Only：Copy 發佈 Unicode Clipboard**
   - **Dependencies:** `TASK-234`, `TASK-235`, `TASK-146`, `TASK-154`, `TASK-155`, `TASK-159` | **Unit Test:** `windows_clipboard_copy_preserves_text_and_ownership`
   - **Done:** Copy 使用共用 selection text，透過 Windows Unicode Clipboard 發佈；保留繁體中文、spaces／tabs、hard／soft wrap 同原本換行，唔 trim／normalize。UTF-8／UTF-16 轉換同 payload 有界；嵌入 NUL 等無法無損表示嘅內容明確報錯，唔靜默截斷。無 selection 唔清空外部 Clipboard；驗證／配置先於發佈，鎖定或 ownership 失敗可恢復；OSC 52 write 沿用 opt-in policy。
   - **Verification:** Fake Clipboard 驗 memory ownership transfer、失敗釋放、busy、empty selection 同 Unicode；真 Ptyra → Firefox／記事本逐方向核對文字，系統發佈失敗限制如實記錄。
+  - **2026-12-03 實作記錄：** 已接 Copy／Unicode Clipboard 及 OSC 52 opt-in；fake、Linux 回歸、兩平台 fmt／Clippy 通過。Windows unit 286 PASS、1 FAIL（私人 window station 建立被拒，OS error 5）、4 ignored；原生 Clipboard 同 Firefox／記事本驗收未完成，保持 `[ ]`。詳見 `VERIFICATION.md` TASK-236。
 
 - [ ] **TASK-237 — Windows Only：Paste 綁定原 Tab 同安全策略**
   - **Dependencies:** `TASK-236`, `TASK-150`, `TASK-151`, `TASK-152` | **Unit Test:** `windows_clipboard_paste_preserves_payload_and_original_tab`

@@ -19,6 +19,8 @@ pub(super) enum Notice {
     Unavailable,
     #[cfg(target_os = "windows")]
     ClipboardUnavailable,
+    #[cfg(target_os = "windows")]
+    ClipboardNul,
     NoSelection,
     Selecting,
     SelectionSaved,
@@ -96,7 +98,9 @@ impl Notice {
             Self::TransferFailed => "Clipboard transfer failed.",
             Self::Unavailable => "Selection unavailable.",
             #[cfg(target_os = "windows")]
-            Self::ClipboardUnavailable => "Clipboard is not available on Windows yet.",
+            Self::ClipboardUnavailable => "Paste is not available on Windows yet.",
+            #[cfg(target_os = "windows")]
+            Self::ClipboardNul => "Copy rejected: text contains NUL.",
             Self::NoSelection => "Nothing selected.",
             Self::Selecting => "Selecting. View paused; output continues.",
             Self::SelectionSaved => "Selection saved. Ctrl+Shift+C to copy.",

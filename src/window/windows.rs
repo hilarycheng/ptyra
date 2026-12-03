@@ -91,6 +91,7 @@ pub enum EventKind {
     Destroyed,
     Wake,
     Input(crate::input::windows::Event),
+    Pointer(crate::input::pointer::Event),
     InputReset,
 }
 
@@ -111,6 +112,7 @@ pub enum Message {
     Close,
     Destroyed,
     Input(crate::input::windows::Kind),
+    Pointer(crate::input::pointer::NativePointer),
     InputReset,
 }
 
@@ -165,6 +167,12 @@ impl WindowState {
             return Ok(());
         }
         let kind = match message {
+            Message::Pointer(input) => {
+                let Some(event) = crate::input::pointer::Event::new(&self.focus, input) else {
+                    return Ok(());
+                };
+                EventKind::Pointer(event)
+            }
             Message::Input(input) => {
                 let Some(event) = crate::input::windows::Event::new(&self.focus, input) else {
                     return Ok(());
@@ -230,6 +238,36 @@ impl WindowState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_pointer_routes_selection_tabs_and_mouse_reports() {
+        use crate::input::pointer::{NativeKind, NativePointer};
+        let mut state = WindowState::new(WindowId(1), TabId(1));
+        state.apply(Message::Focus(true)).unwrap();
+        state.pop_event();
+        state
+            .apply(Message::Pointer(NativePointer {
+                x: -12,
+                y: 80,
+                kind: NativeKind::Button {
+                    button: 272,
+                    pressed: true,
+                },
+                modifiers: Default::default(),
+            }))
+            .unwrap();
+        let EventKind::Pointer(event) = state.pop_event().unwrap().kind else {
+            panic!("pointer missing")
+        };
+        assert!(event.current(state.keyboard_focus()));
+        assert_eq!(event.input.x, -12);
+        state.select_tab(TabId(2));
+        assert!(!event.current(state.keyboard_focus()));
+        state.select_tab(TabId(1));
+        assert!(!event.current(state.keyboard_focus()));
+        state.apply(Message::Focus(false)).unwrap();
+        assert!(!event.current(state.keyboard_focus()));
+    }
 
     #[test]
     fn windows_window_events_preserve_focus_and_geometry() {
