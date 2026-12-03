@@ -1,6 +1,6 @@
 # Ptyra — TASKS.md
 
-> **原始規劃 v0.2 · 2026-10-27。** Checkbox 只代表列出嘅 TASK 範圍；整體產品狀態見 README 同下方 Acceptance Matrix。
+> **原始規劃 v0.2 · 2026-10-27；2026-12-03 整理雙平台 TASK。** Checkbox 只代表列出嘅 TASK 範圍；整體產品狀態見 README 同下方 Acceptance Matrix。
 
 ## Rules / 使用方法
 
@@ -11,9 +11,10 @@
 - Sway、Fcitx5、Firefox 互通必須另外進行真機 Integration / Acceptance Tests。Unit Test 不能代替真機測試。
 - 完成一項 TASK，必須提交 source、unit test、驗收證據；不得順手修改其他 TASK。
 - 每次只把經使用者明確 **APPROVE** 嘅 TASK 交畀 Coding Agent 實作。
-- 全部 `[ ]` 起始，表示尚未實作、未通過測試。
+- 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
+- 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 245 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 249 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -902,6 +903,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 ## Release automation
 
 - [ ] **TASK-202 — GitHub Actions build 同上載 Linux release artifact**
+  - **Platform:** Linux Only。Windows artifact 由 `TASK-243` 處理。
   - **Dependencies:** `TASK-193`, `TASK-194` | **Unit Test:** `release_workflow_config_is_valid`
   - **Done:** Push `v*` tag 後，Ubuntu 24.04 workflow 確認 tag 同 Cargo package version 一致，執行 fmt、Clippy、workspace tests 同 locked release build；全部通過先建立 draft Release，上載 Linux x86_64 tarball 同 SHA-256；Actions 使用 pinned commit，token 權限只限 `contents: write`，不加 Cargo dependency。
   - **Source / tests:** `.github/workflows/release.yml`, `tests/release_workflow.rs`
@@ -922,26 +924,31 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Pure draft tests 覆蓋有效／無效輸入、shortcut conflict、Apply／Cancel 同生效範圍；fake runtime 驗證只套用已確認設定。真 UI 驗證 keyboard／IME 編輯同錯誤顯示。
 
 - [ ] **TASK-205 — 明確 Save 後安全儲存 Settings**
+  - **Platform:** 雙平台共用。Windows 儲存路徑依 `TASK-240`；完成前 Windows Save 標示 unavailable，唔寫入猜測路徑。
   - **Dependencies:** `TASK-098`, `TASK-194`, `TASK-204` | **Unit Test:** `settings_save_preserves_unedited_config_and_original_on_failure`
   - **Done:** 只喺 user 按 Save 後寫入既有 config loader 使用嘅 user config 路徑；UI 顯示目的地。只更新已編輯欄位，保留其他設定同 comments；原檔無法安全解析、被外部修改或路徑係不安全 symlink 時報錯，唔靜默覆寫。使用同目錄暫存檔同 atomic replacement；失敗保留原檔，成功後 loader 可重新解析；唔寫 system-wide config。冇 config 時可建立 user config；清楚區分已套用、已儲存同待重開狀態。
   - **Verification:** Fake filesystem 注入 write／replace failure；臨時目錄測首次儲存、保留未編輯內容、外部修改、symlink 同 load round-trip。唔用真 user config 作測試。
 
 - [ ] **TASK-206 — User 主動查詢目前 SSH session 嘅 TERM entries**
+  - **Platform:** 雙平台共用 UI；驗收以 Linux 為準。Windows `ssh.exe` 經 ConPTY 未有證據前，Windows 入口標示 unavailable。
   - **Dependencies:** `TASK-006`, `TASK-132`, `TASK-133`, `TASK-134`, `TASK-135`, `TASK-160`, `TASK-193`, `TASK-203` | **Unit Test:** `ssh_term_query_is_explicit_bounded_and_tab_bound`
   - **Done:** SSH Session → Check TERM 顯示將執行嘅固定查詢同限制；user 確認目前係 remote POSIX-compatible shell prompt 後先發送。利用 remote 已有 `infocmp` 檢查固定候選 `ptyra`、`xterm-256color`、`xterm`、`vt100`，唔聲稱列出全部 TERM；唔安裝 software、寫 remote 檔案或修改 `.profile`。用每次查詢獨立 marker 同有界 parser 識別結果；區分 entry 存在、不存在、工具缺席、無法判定同 timeout。結果只代表 database entries，唔係 SSH 身份或 terminal compatibility 證明；唔自動選取或 Apply。
   - **Verification:** Fake PTY stream／clock 覆蓋 split chunks、echo／混合 output、舊 marker、malformed／超量結果、timeout 同重複操作；pending query 綁定原 Tab 同 lifecycle，切 Tab／失焦／關 Tab／child exit 取消待處理結果，唔向其他 session 發送內容或自動發送取消鍵。唔記錄 PTY 內容；真 SSH 另驗證有／無 infocmp、舊 Unix 同不支援 shell 嘅明確失敗行為。
 
 - [ ] **TASK-207 — User 選擇並 Apply TERM 到目前 remote shell**
+  - **Platform:** 雙平台共用 UI；驗收以 Linux 為準。Windows 同 `TASK-206` 限制。
   - **Dependencies:** `TASK-020`, `TASK-133`, `TASK-134`, `TASK-160`, `TASK-164`, `TASK-193`, `TASK-206` | **Unit Test:** `ssh_term_apply_requires_user_choice_and_matching_query`
   - **Done:** 列出查詢結果但唔預選；只容許 user 選擇已有 entry、且 Ptyra 已有對應 capabilities／key encoding fixtures 驗證嘅 TERM。未知或未驗證選項顯示原因並停用；唔為咗提供選項虛報 xterm／VT100 compatibility，發現需要新增 emulation 行為時另提 TASK，唔順手擴大實作。明確 Apply 同 shell prompt 確認後，先向原 session 發送由固定 allowlist 產生嘅 POSIX `export TERM=...` 指令；唔將 remote output 拼入 command。以有界 acknowledgment 區分完成、失敗同未知，唔只憑成功 enqueue 宣稱已套用。唔改 remote software／檔案／`.profile`，唔改本機預設 TERM 或儲存 host 設定；提示只影響目前 shell 同之後啟動嘅程式。
   - **Verification:** Fake adapters 覆蓋未選擇、未確認、不支援候選、stale query、重複 Apply、partial write、timeout 同 Tab／focus／child lifecycle；失去原 target 後禁止發送，唔自動重試或重連。Compatibility fixtures 核對宣告 capabilities 同實際行為；真 SSH 驗證 export、後續程式同既有程式嘅差別，另跑 Tabs／keyboard／IME regression。
 
 - [ ] **TASK-208 — Help UI 同簡單 User Guide**
+  - **Platform:** 雙平台共用。內容只列該平台實際可用 action，Windows 無 Primary Selection 要寫明。
   - **Dependencies:** `TASK-194`, `TASK-203`, `TASK-204`, `TASK-205`, `TASK-206`, `TASK-207` | **Unit Test:** `help_guide_covers_available_actions_and_limits`
   - **Done:** Help 開啟 bundled、離線可讀嘅簡單 User Guide，使用英文 UI 名稱同短步驟；涵蓋 Tabs、Copy/Paste、多行 Paste、selection、右鍵／Shift + right-click、Settings Apply／Save／生效範圍，同 SSH Query／Apply。明確寫出 shell prompt 前提、POSIX shell／infocmp 限制、Query 唔改設定、Apply 只改目前 shell、已開啟程式要重開，同 timeout／unsupported 排查；唔聲稱自動 SSH negotiation。支援 scrolling、keyboard navigation 同關閉，輸入唔漏入 PTY；guide 跟實際可用 action 同 default bindings 一致。
   - **Verification:** Deterministic content/action fixtures 檢查必要章節、限制同 shortcut 一致性；真 Sway 驗證長文閱讀、resize 同返回 terminal focus。
 
 - [ ] **TASK-209 — About UI 顯示實際版本同授權**
+  - **Platform:** 雙平台共用。
   - **Dependencies:** `TASK-165`, `TASK-194`, `TASK-203` | **Unit Test:** `about_uses_package_metadata_without_network_side_effects`
   - **Done:** About 顯示 Ptyra 名稱、由 build/package metadata 取得嘅實際版本、repo 現有授權資料同已核實 project link；唔虛構 license、build revision 或兼容聲明。內容隨 release metadata 更新，唔另寫死版本；開啟 About 唔連網。只有 user 明確按 project link 先沿用現有安全 opener；支援 keyboard 同 Escape，關閉後正確恢復 focus。
   - **Verification:** Metadata fixtures 同 fake opener 驗證版本／授權來源、開啟視窗零網絡副作用，同連結只喺明確操作後開啟；真 UI 驗證文字完整可讀。
@@ -1027,14 +1034,17 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 本輪使用者指定只用 headless 測試。桌面手感同實體顯示器驗收另外記錄。
 
 - [ ] **TASK-221 — Ptyra Copy 跨硬換行時排除未寫入嘅行尾空格**
+  - **Platform:** 雙平台共用 selection 邏輯；Windows Clipboard 端到端依 `TASK-236`。
   - **Dependencies:** `TASK-043`, `TASK-044`, `TASK-146` | **Unit Test:** `linear_copy_preserves_written_spaces_without_grid_padding`
   - **Done:** 普通跨行 selection 只喺中間硬行尾略過未寫入嘅空格。保留實際輸出嘅尾部空格、Tab、combining、CJK 同 soft wrap，支援 snapshot、history 同重畫。真 Firefox／Kitty 客戶端核對 UTF-8 bytes。
 
 - [ ] **TASK-222 — PTY window size 提供實際 terminal 像素尺寸**
+  - **Platform:** 雙平台共用語義；Linux 用 `TIOCGWINSZ`。ConPTY 無像素欄位，Windows 只同步 rows／columns，唔宣稱像素尺寸。
   - **Dependencies:** `TASK-021`, `TASK-024`, `TASK-167` | **Unit Test:** `pty_window_pixels_match_terminal_content`
   - **Done:** 建立／resize PTY 時更新 TIOCGWINSZ 嘅 grid 同 pixel 數值，沿用 terminal query 所報嘅完整 cell 範圍。測新舊 Tab、resize 同 Kitty 官方 direct image probe。
 
 - [ ] **TASK-223 — Direct Kitty Graphics 接收無 padding 嘅最後一個 base64 chunk**
+  - **Platform:** 雙平台共用 parser；Windows 端到端受 ConPTY 轉譯限制（見 `TASK-248`），唔宣稱 Windows Kitty Graphics 可用。
   - **Dependencies:** `TASK-185`, `TASK-187` | **Unit Test:** `graphics_final_chunk_accepts_canonical_unpadded_base64`
   - **Done:** 現有 byte/pixel 限額同輸入檢查繼續有效；最後 chunk 接受正確嘅有 padding／無 padding base64。驗證實際官方 `kitten icat` direct PNG 像素，另外記錄未支援嘅 RGB24 probe 同 file/SHM transport。
 
@@ -1057,6 +1067,8 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 | 雙平台共用 | Terminal core、TabId／Tabs、selection、Paste policy、IME target ownership、OpenGL draw code、config schema、資源上限 |
 | Windows Only | 原生視窗／事件／DPI、OpenGL context、ConPTY、Windows 鍵鼠／Clipboard／IME、字型來源、系統路徑／URL opener、Windows artifact |
 | Linux 保留 | Wayland/EGL、Unix PTY、Fontconfig、Fcitx5 text-input-v3、Wayland Clipboard／Primary、現有安裝路徑 |
+
+**狀態註記 2026-12-03：** `TASK-236`–`TASK-238` 實作時 `TASK-234`／`TASK-235` 仍係 `[ ]`；標記前述 TASK `[x]` 前，須先處理其 Dependencies 狀態，唔可跳過。ConPTY 唔再另設 VT 能力驗證 TASK，改按 WezTerm／Windows Terminal 做法自帶 OpenConsole（`TASK-248`）；ConPTY 已知轉譯限制照樣存在，Windows 只宣稱有證據嘅能力。
 
 只抽離兩邊實際需要共用嘅邏輯，沿用 `TabPty`、現有 reducers、renderer 同測試 fixtures；唔複製成兩套 Terminal／Tabs／安全策略，唔為移植建立通用插件框架。新 dependency／FFI 依既有授權、安全邊界同資源規則處理。以下測試名稱係驗收要求，實際執行結果見 `VERIFICATION.md`，唔因列出名稱就當成 PASS。
 
@@ -1137,11 +1149,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-236`, `TASK-150`, `TASK-151`, `TASK-152` | **Unit Test:** `windows_clipboard_paste_preserves_payload_and_original_tab`
   - **Done:** 有界讀取 Windows Unicode Clipboard，驗證格式、大小、UTF-16 同終止邊界，唔靜默替換壞字元／截斷／改換行。讀取及多行確認綁定原 TabId 同 lifecycle；切／關 Tab 後唔送到其他 Shell。沿用 bracketed framing、非 bracketed 多行確認、queue backpressure 同 cancellation；busy／格式不可用有 metadata 錯誤，唔讀取或記錄無關 Clipboard 格式。
   - **Verification:** Fake Clipboard／PTY 驗 malformed UTF-16、超量、busy、owner 變更、pending paste 切／關 Tab 同 partial write；真 Firefox／記事本 → Ptyra 同雙平台 Clipboard 回歸另驗。
+  - **2026-12-03 實作記錄：** 使用者 APPROVE 後接通 Ctrl+Shift+V、有界 Unicode 讀取、共用多行確認／bracketed framing、原 Tab cancellation 及 ConPTY pending-write 保護。目標測試、Linux 回歸及兩平台 fmt／Clippy 通過；Windows 保留私人 Clipboard station OS error 5 阻擋，真 Firefox／記事本 → Ptyra 未驗，保持 `[ ]`。詳見 `VERIFICATION.md` TASK-237。
 
 - [ ] **TASK-238 — Windows Only：中文 IME 組字及提交隔離**
   - **Dependencies:** `TASK-234`, `TASK-175`, `TASK-183` | **Unit Test:** `windows_ime_commits_once_to_matching_focus_epoch`
   - **Done:** 選定並記錄適合原生視窗嘅 Windows IME 接口及已驗證輸入法；composition 只更新共用 preedit overlay，結果文字只提交一次 UTF-8 到原 Tab。Windows callbacks 轉成共用 ownership 事件，唔套用 Wayland done serial 假設；處理 UTF-16、取消、focus／Tab epoch、key／text／IME 重複事件，唔盲目注入 Backspace 或改 grid。
   - **Verification:** Mock composition／result／key event sequence 驗重複、取消、stale event、快速切 Tab／focus／關閉；真 Windows 繁體中文輸入法驗收獨立於 Fcitx5。
+  - **2026-12-03 實作記錄：** 使用者 APPROVE 後接通 IMM32 Unicode composition/result、共用 preedit、原 Tab／focus epoch／取消 token 及單次 UTF-8 enqueue。目標測試、Linux 回歸及兩平台 fmt／Clippy 通過；Windows 保留既有私人 Clipboard station OS error 5。使用者指定 Microsoft 倉頡，真機驗收未完成；候選位置屬 TASK-239，保持 `[ ]`。詳見 `VERIFICATION.md` TASK-238。
 
 - [ ] **TASK-239 — Windows Only：IME 候選位置跟隨游標及 DPI**
   - **Dependencies:** `TASK-238`, `TASK-226`, `TASK-176` | **Unit Test:** `windows_ime_candidate_anchor_tracks_cursor_and_dpi`
@@ -1152,6 +1166,7 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-225`, `TASK-098` | **Unit Test:** `windows_config_path_preserves_explicit_override`
   - **Done:** 保留 `--config` 明確路徑優先；Windows 預設讀取使用者 application-data 下嘅 Ptyra config，唔依賴 Unix HOME／XDG 路徑或 cwd。共用現有 TOML schema、defaults、驗證及診斷；Unicode／空格路徑可用，缺檔使用 defaults，其他錯誤明確顯示。唔新增 Settings UI 或寫檔流程，唔改全域環境／使用者既有設定。
   - **Source / verification:** `src/main.rs`, `src/config/load.rs` 同平台路徑 adapter；fake environment／known-folder 結果驗 override、缺路徑、權限錯誤同 Linux XDG 路徑不變。
+  - **Note 2026-12-03:** `src/main.rs` 已有暫時 `%LOCALAPPDATA%\ptyra\config.toml` 路徑；本 TASK 須定案 `LOCALAPPDATA` 或 `APPDATA` 並記錄理由，納入現有路徑測試，唔重複實作。Windows 亦須提供 config source 畀 `TASK-205` 使用。
 
 - [ ] **TASK-241 — Windows Only：明確操作先開啟超連結**
   - **Dependencies:** `TASK-235`, `TASK-165` | **Unit Test:** `windows_hyperlink_opener_requires_validated_user_action`
@@ -1159,12 +1174,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Verification:** Fake opener 驗零自動呼叫、一次明確 click、惡意 URL 同失敗；真預設 browser 另驗。
 
 - [ ] **TASK-242 — Windows Only：提供可攜式執行包**
-  - **Dependencies:** `TASK-233`, `TASK-234`, `TASK-235`, `TASK-236`, `TASK-237`, `TASK-238`, `TASK-239`, `TASK-240`, `TASK-241` | **Unit Test:** `windows_package_manifest_matches_runtime_requirements`
-  - **Done:** 建立最小 Windows x64 portable artifact，包含 executable、必要 assets／native runtime 說明、授權及 checksum；由任意 cwd／中文路徑啟動，唔要求 Rust、WSL、fc-match 或 repo。Windows GUI 啟動唔附帶多餘 console，啟動錯誤仍可見；Linux `--install` 唔誤入 Windows。初版唔新增 MSI、自動更新、PATH／registry／全域安裝修改；列明 OS、OpenGL 同已驗證能力。
+  - **Dependencies:** `TASK-233`, `TASK-234`, `TASK-235`, `TASK-236`, `TASK-237`, `TASK-238`, `TASK-239`, `TASK-240`, `TASK-241`, `TASK-248` | **Unit Test:** `windows_package_manifest_matches_runtime_requirements`
+  - **Done:** 建立最小 Windows x64 portable artifact，包含 executable、`TASK-248` 自帶 OpenConsole 檔案、必要 assets／native runtime 說明、授權及 checksum；由任意 cwd／中文路徑啟動，唔要求 Rust、WSL、fc-match 或 repo。Windows GUI 啟動唔附帶多餘 console，啟動錯誤仍可見；Linux `--install` 唔誤入 Windows。初版唔新增 MSI、自動更新、PATH／registry／全域安裝修改；列明 OS、OpenGL 同已驗證能力。
   - **Verification:** Manifest fixtures 核對 metadata／檔案／依賴；乾淨 Windows 使用者環境解壓啟動，確認 config 同既有資料唔被覆寫；保留 Linux packaging checks。
 
 - [ ] **TASK-243 — 雙平台共用：建立 native CI 回歸及 artifact checks**
-  - **Dependencies:** `TASK-202`, `TASK-225`, `TASK-242` | **Unit Test:** `ci_matrix_requires_linux_and_windows_native_checks`
+  - **Dependencies:** `TASK-202`, `TASK-242`, `TASK-249` | **Unit Test:** `ci_matrix_requires_linux_and_windows_native_checks`
+  - **Scope 2026-12-03:** 基本雙平台 test／fmt／Clippy 已拆去 `TASK-249`；本 TASK 只負責 artifact、checksum 同 release 阻擋。
   - **Done:** 沿用 release workflow，Linux 同 Windows native runners 各自執行適用 workspace tests、fmt／Clippy 同 locked executable build；平台 fixtures 唔可靜默全部 skip。兩邊必要 checks 通過先產出對應 artifact／checksum；保留 pinned Actions、最小 token 權限同 draft release 規則。library-only／cross-compile PASS 唔代替 Windows executable；GPU／桌面 IME 未跑明確 NOT RUN。
   - **Source / verification:** `.github/workflows/release.yml` 同必要 fixtures；驗 matrix／失敗阻擋／artifact 名稱，實際 runner 結果另記；今次規劃唔觸發 workflow 或發布。
 
@@ -1173,9 +1189,20 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 沿用 workload／soak scenarios，加入 Windows process resource collector；CPU 用單核基準，分開記錄 Ptyra／child、working set、private bytes、handles／threads 同可用 GPU memory，唔將 Windows 指標冒充 Linux PSS。固定 window／font／tabs／輸出／時長，idle 無忙等；缺值標 NOT AVAILABLE，唔以短測宣稱長期穩定或跨機更快。
   - **Source / verification:** `tools/benchmark.py`, `tools/soak.py`, `tools/soak_session.py` 同平台 collector；fake clock／counter 驗採樣、退出、缺值；真 1／5／10 Tabs 同 repeated close、IME／Clipboard soak 分別記錄結果，Linux harness 保持可用。
 
+- [ ] **TASK-248 — Windows Only：自帶 OpenConsole 作 ConPTY 後端**
+  - **Dependencies:** `TASK-229`, `TASK-230`, `TASK-231`, `TASK-232` | **Unit Test:** `windows_conpty_loader_uses_bundled_openconsole`
+  - **Done:** 參考 WezTerm／Windows Terminal，從 executable 同目錄以完整路徑載入固定版本嘅 `conpty.dll` 同 `OpenConsole.exe`（Microsoft Terminal，MIT），唔經 DLL search path；沿用現有 ConPTY create／resize／close 路徑同 Tab ownership。缺檔、版本不符或載入失敗時明確報錯，唔靜默改用系統 conhost。唔另設 ConPTY VT 能力驗證 TASK；已知轉譯限制（Kitty Graphics／Keyboard、部分 mode／query）照樣記錄，唔因自帶 OpenConsole 宣稱完整 VT 透傳。新 native files 記錄版本、來源、授權、checksum 同 FFI 安全邊界。
+  - **Verification:** Fake loader 驗完整路徑、缺檔、版本不符同失敗回收；真 Windows 以自帶 OpenConsole 啟動 cmd／PowerShell，重跑 `TASK-229`–`TASK-232` native regression。
+
+- [ ] **TASK-249 — 雙平台共用：最小 native CI 回歸**
+  - **Dependencies:** `TASK-225` | **Unit Test:** `ci_runs_linux_and_windows_workspace_checks`
+  - **Done:** Pull request／push 時，Linux 同 Windows native runners 各自執行適用 workspace tests、fmt 同 all-targets Clippy；需要 GPU／桌面／私人 window station 嘅 fixtures 明確標 ignored 並列出，唔靜默全部 skip。唔產出 artifact、唔發布；沿用 pinned Actions 同最小 token 權限。
+  - **Verification:** Workflow fixture 驗 matrix 包含兩個 native OS 同失敗阻擋；實際 runner 結果另記，未觸發前標 NOT RUN。
+
 ## Profiling 修正（2026-11-30 使用者 APPROVE）
 
 - [ ] **TASK-245 — Kitty Graphics parser 空結果避免大型回傳 copy**
+  - **Platform:** 雙平台共用；Linux／Windows native regression 分開報告。
   - **Dependencies:** `TASK-115`, `TASK-184`, `TASK-195` | **Unit Test:** `kitty_graphics_plain_text_preserves_stream_state`
   - **Done:** 普通文字／未完成指令直接回傳空結果，避免逐 byte 複製包含完整 `GraphicsCommand` 嘅大型結果；保留 ASCII／UTF-8、ANSI／OSC／APC state、CAN／SUB、完成指令、錯誤 latch／recovery、payload limits 同 transport 拒絕策略。Unit／workspace／fmt／Clippy 通過；release copy-count／assembly 驗證空結果無原有 856-byte copy，同機同 workload 比較 CPU 時間同吞吐量，唔以 CPU 百分比必須下降作完成條件。
   - **Source / verification:** `src/kitty/graphics.rs` 同 parser／runtime graphics regressions；沿用 TASK-195 harness，真 RX 6600／headless Sway 測 64 MiB ASCII、ANSI／中文 log。Linux／Windows 檢查分開報告，唔以 cross-compile 冒充 Windows native execution；實體桌面、原有使用者 log 同輸入延遲另驗。
@@ -1190,11 +1217,12 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 - [ ] **Windows Clipboard／Selection：** TASK-236／237 後，Firefox／記事本 ↔ Ptyra 雙向測繁體中文、supplementary characters、spaces／tabs、soft／hard wrap、原有換行、empty／large／busy；多行確認及切／關 Tab 隔離逐項記錄。
 - [ ] **Windows 中文 IME：** TASK-238／239 後，記錄已測 Windows 繁體中文輸入法，驗切換、長組字、commit 只一次、candidate position、快速 focus／Tab 變更、DPI／多螢幕；mock PASS 唔代表真 IME PASS。
 - [ ] **Linux 保持兼容：** Windows 共用改動後，重跑原生 Sway／Fcitx5、EGL/GLES、Clipboard／Primary、Tabs／selection、鍵鼠、已支援 Kitty、安裝及資源回歸；唔以 Windows 結果代替 Linux 原有 gates。
-- [ ] **雙平台交付及穩定性：** TASK-243／244 後，各 native CI 同乾淨環境 artifact 啟動有證據；固定 workload／soak 分開報告效能同資源趨勢。未執行場景仍標 NOT RUN，唔宣稱 full compatibility。
+- [ ] **雙平台交付及穩定性：** TASK-243／244／249 後，各 native CI 同乾淨環境 artifact 啟動有證據；固定 workload／soak 分開報告效能同資源趨勢。未執行場景仍標 NOT RUN，唔宣稱 full compatibility。
 
 ## Shell 設定及啟動診斷（2026-12-01 使用者 APPROVE）
 
 - [ ] **TASK-246 — 同一份 TOML 指定 Shell 路徑及參數**
+  - **Platform:** 雙平台共用。
   - **Dependencies:** `TASK-098`, `TASK-229`, `TASK-233` | **Unit Test:** `shell_config_preserves_program_and_arguments`
   - **Done:** 現有 `config.toml` 以 `[shell]` 指定執行檔及參數列表，首次／新增 Tab 一致使用；省略時保留平台預設。驗證類型、絕對路徑、NUL 及限額，唔拼 shell command。Windows 啟動失敗保留階段及 OS error code，唔記錄參數／環境／PTY 內容。調查原有 release 啟動錯誤，按實際重現證據處理。
   - **Source / verification:** `src/config{.rs,/shell.rs}`, `src/runtime{.rs,/windows.rs,/windows_tests.rs}`, `src/pty/windows{.rs,_tests.rs}`, `src/main.rs`、設定例子及必要回歸。先 RED 後實作；驗設定／參數／失敗 rollback、cmd／MSYS2 Bash release 啟動及雙平台 workspace／fmt／Clippy。未重現嘅原有錯誤明確記錄，完成狀態另待批准。

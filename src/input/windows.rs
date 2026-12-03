@@ -110,6 +110,17 @@ impl Keyboard {
         self.surrogate = None;
     }
 
+    #[cfg(target_os = "windows")]
+    pub(crate) fn fresh_press(&self, event: &Event, focus: &KeyboardFocus) -> bool {
+        event.current(focus)
+            && event.key().is_some_and(|key| {
+                key.state == KeyState::Pressed
+                    && key.repeats == 1
+                    && key.owner != KeyOwner::Ime
+                    && !self.held.contains(&key.code)
+            })
+    }
+
     /// blocked is the UI ownership gate for a menu or paste confirmation.
     pub fn route(
         &mut self,

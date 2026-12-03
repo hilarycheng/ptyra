@@ -7,8 +7,12 @@ use std::ptr::null_mut;
 use windows_sys::Win32::{
     Foundation::{GetLastError, GlobalFree, HGLOBAL, SetLastError},
     System::{
-        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        DataExchange::{
+            CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
+            GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+            SetClipboardData,
+        },
+        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
     },
 };
 
@@ -20,6 +24,55 @@ impl Drop for Memory {
             unsafe {
                 GlobalFree(self.0);
             }
+        }
+    }
+}
+
+impl super::read::Reader for Clipboard<'_> {
+    fn identity(&self) -> (usize, u32) {
+        // SAFETY: scalar metadata only, no payload or borrowed memory escapes.
+        unsafe { (GetClipboardOwner() as usize, GetClipboardSequenceNumber()) }
+    }
+    fn open(&mut self) -> Result<(), Error> {
+        Adapter::open(self)
+    }
+    fn close(&mut self) -> Result<(), Error> {
+        Adapter::close(self)
+    }
+    fn unicode(&mut self, limit: usize) -> Result<String, Error> {
+        // SAFETY: Clipboard remains open throughout; borrowed HGLOBAL is never freed.
+        unsafe {
+            if IsClipboardFormatAvailable(13) == 0 {
+                return Err(Error::Unavailable);
+            }
+            // shortcut: delayed-render owners can stall this synchronous API; use a bounded worker if desktop testing exposes stalls.
+            let handle = GetClipboardData(13);
+            if handle.is_null() {
+                return Err(Error::Failed);
+            }
+            let size = GlobalSize(handle);
+            if size < 2 || !size.is_multiple_of(2) {
+                return Err(Error::InvalidText);
+            }
+            if limit > crate::clipboard::read::MAX_PASTE_BYTES {
+                return Err(Error::TooLarge);
+            }
+            let pointer = GlobalLock(handle).cast::<u16>();
+            if pointer.is_null() {
+                return Err(Error::Failed);
+            }
+            // GlobalSize may include allocator padding; scan at most limit + NUL units.
+            let units = std::slice::from_raw_parts(pointer, (size / 2).min(limit + 1));
+            let result = super::read::decode(units, limit);
+            SetLastError(0);
+            let unlocked = GlobalUnlock(handle) != 0 || GetLastError() == 0;
+            result.and_then(|text| {
+                if unlocked {
+                    Ok(text)
+                } else {
+                    Err(Error::Failed)
+                }
+            })
         }
     }
 }

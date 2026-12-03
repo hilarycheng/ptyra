@@ -182,9 +182,22 @@ fn windows_keyboard_native_cmd_and_powershell() {
         }
         eprintln!("keyboard fixture {ready}: shortcuts");
 
-        // Clipboard shortcuts are consumed while their native adapters are unavailable.
+        // Busy Paste is consumed without reading the user's real Clipboard.
+        app.tabs
+            .get_mut(id)
+            .unwrap()
+            .pty_mut()
+            .unwrap()
+            .reserve_paste()
+            .unwrap();
         press(&mut app, b'V' as u16, 3);
-        assert_eq!(app.notice, Some(notice::Notice::ClipboardUnavailable));
+        assert_eq!(app.notice, Some(notice::Notice::Busy));
+        app.tabs
+            .get_mut(id)
+            .unwrap()
+            .pty_mut()
+            .unwrap()
+            .cancel_paste();
         press(&mut app, b'T' as u16, 3);
         let second = app.tabs.active().unwrap();
         assert_ne!(id, second);

@@ -16,13 +16,6 @@ impl Raster {
         self.paint_preedit(terminal, size, &mut Canvas::Cpu(pixels), preedit)
     }
 
-    #[cfg_attr(
-        target_os = "windows",
-        allow(
-            dead_code,
-            reason = "Windows preedit producer is TASK-238; shared painting tests remain enabled"
-        )
-    )]
     pub(crate) fn paint_preedit(
         &mut self,
         terminal: &Terminal,

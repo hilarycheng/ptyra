@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "windows")]
 pub mod native;
+pub mod read;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -9,6 +10,8 @@ pub enum Error {
     InvalidText,
     Busy,
     Failed,
+    Unavailable,
+    Changed,
 }
 
 pub trait Adapter {

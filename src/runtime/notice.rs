@@ -18,7 +18,7 @@ pub(super) enum Notice {
     TransferFailed,
     Unavailable,
     #[cfg(target_os = "windows")]
-    ClipboardUnavailable,
+    ClipboardUtf16,
     #[cfg(target_os = "windows")]
     ClipboardNul,
     NoSelection,
@@ -98,7 +98,7 @@ impl Notice {
             Self::TransferFailed => "Clipboard transfer failed.",
             Self::Unavailable => "Selection unavailable.",
             #[cfg(target_os = "windows")]
-            Self::ClipboardUnavailable => "Paste is not available on Windows yet.",
+            Self::ClipboardUtf16 => "Paste rejected: invalid Unicode text or missing terminator.",
             #[cfg(target_os = "windows")]
             Self::ClipboardNul => "Copy rejected: text contains NUL.",
             Self::NoSelection => "Nothing selected.",

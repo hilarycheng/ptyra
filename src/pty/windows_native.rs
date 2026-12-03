@@ -246,10 +246,31 @@ impl PtySession {
         )
     }
     pub fn flush_write(&mut self) -> Result<PtyWriteResult, PtyWriteError> {
-        self.write_queue.flush(
+        super::transport::flush(&mut self.write_queue, self.writer.as_mut(), self.owned.tab)
+    }
+    pub(crate) fn reserve_paste(&mut self) -> Result<(), PtyWriteError> {
+        self.write_queue.reserve_paste(
             self.owned.tab,
-            self.writer.as_mut().filter(|writer| writer.open()),
+            self.writer.as_ref().is_some_and(Writer::open),
         )
+    }
+    pub(crate) fn enqueue_paste(
+        &mut self,
+        bytes: &mut Vec<u8>,
+        bracketed: bool,
+    ) -> Result<PtyEnqueueResult, PtyWriteError> {
+        self.write_queue.enqueue_paste(
+            self.owned.tab,
+            self.writer.as_ref().is_some_and(Writer::open),
+            bytes,
+            bracketed,
+        )
+    }
+    pub(crate) fn cancel_paste(&mut self) {
+        super::transport::cancel_paste(&mut self.write_queue, self.writer.as_mut());
+    }
+    pub(crate) fn has_paste(&self) -> bool {
+        self.write_queue.has_paste()
     }
     pub fn pending_write_bytes(&self) -> usize {
         self.write_queue.pending()

@@ -67,6 +67,10 @@ fn windows_clipboard_native_headless() {
                 super::super::publish(Some(text), 1024, &mut clipboard),
                 Ok(true)
             );
+            assert_eq!(
+                super::super::read::receive(1024, &mut clipboard).unwrap(),
+                text
+            );
             assert_eq!(super::super::publish(None, 1024, &mut clipboard), Ok(false));
             assert_eq!(
                 super::super::publish(Some("a\0b"), 1024, &mut clipboard),
@@ -84,6 +88,15 @@ fn windows_clipboard_native_headless() {
             );
             GlobalUnlock(handle);
             clipboard.close().unwrap();
+            let mut bad = clipboard.allocate(&[0xd800, 0]).unwrap();
+            clipboard.open().unwrap();
+            clipboard.empty().unwrap();
+            clipboard.set(&mut bad).unwrap();
+            clipboard.close().unwrap();
+            assert_eq!(
+                super::super::read::receive(1024, &mut clipboard),
+                Err(Error::InvalidText)
+            );
         }
         assert_ne!(SetThreadDesktop(previous_desktop), 0);
         assert_ne!(SetProcessWindowStation(previous_station), 0);

@@ -57,6 +57,31 @@ fn fake(data: &[u8], steps: impl IntoIterator<Item = Step>) -> Fake {
 }
 
 #[test]
+fn windows_paste_cancel_waits_for_inflight_prefix() {
+    let tab = crate::TabId(237);
+    let mut queue = WriteQueue::default();
+    let mut payload = b"\x1b[200~".to_vec();
+    payload.extend(vec![b'x'; 20000]);
+    payload.extend_from_slice(b"\x1b[201~");
+    queue.reserve_paste(tab, true).unwrap();
+    queue.enqueue_paste(tab, true, &mut payload, true).unwrap();
+    let mut writer = Writer::new(fake(
+        &[],
+        [Step::Pending, Step::Done(3), Step::Pending, Step::Done(9)],
+    ));
+    flush(&mut queue, Some(&mut writer), tab).unwrap();
+    let size = queue.pending();
+    cancel_paste(&mut queue, Some(&mut writer));
+    assert_eq!(queue.pending(), size);
+    flush(&mut queue, Some(&mut writer), tab).unwrap();
+    assert_eq!(writer.pipe.submitted.len(), 2);
+    assert_eq!(writer.pipe.submitted[1], b"00~\x1b[201~");
+    flush(&mut queue, Some(&mut writer), tab).unwrap();
+    assert!(!queue.has_paste());
+    assert_eq!(queue.pending(), 0);
+}
+
+#[test]
 fn windows_conpty_io_handles_partial_progress_and_backpressure() {
     let mut reader = Reader::new(fake(
         "繁體".as_bytes(),

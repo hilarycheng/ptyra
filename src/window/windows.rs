@@ -91,6 +91,8 @@ pub enum EventKind {
     Destroyed,
     Wake,
     Input(crate::input::windows::Event),
+    Ime(crate::ime::windows::Event),
+    ImeRejected,
     Pointer(crate::input::pointer::Event),
     InputReset,
 }
@@ -112,6 +114,8 @@ pub enum Message {
     Close,
     Destroyed,
     Input(crate::input::windows::Kind),
+    Ime(crate::ime::windows::Event),
+    ImeRejected,
     Pointer(crate::input::pointer::NativePointer),
     InputReset,
 }
@@ -167,6 +171,8 @@ impl WindowState {
             return Ok(());
         }
         let kind = match message {
+            Message::Ime(event) => EventKind::Ime(event),
+            Message::ImeRejected => EventKind::ImeRejected,
             Message::Pointer(input) => {
                 let Some(event) = crate::input::pointer::Event::new(&self.focus, input) else {
                     return Ok(());

@@ -114,6 +114,14 @@ impl Runtime {
             self.activate_tab(id);
             return;
         }
+        if self
+            .paste
+            .as_ref()
+            .and_then(|paste| paste.prompt_token(&self.window.native_window().keyboard_focus()))
+            .is_some()
+        {
+            return;
+        }
         let mode = self
             .tabs
             .get(event.target.tab)
@@ -137,7 +145,9 @@ impl Runtime {
         {
             self.selection_input.cancel(&mut self.tabs);
             self.wheel.reset();
-            self.menu = super::menu::Menu::new(position, layout.size, geometry.cell);
+            let menu = super::menu::Menu::new(position, layout.size, geometry.cell);
+            self.cancel_ime();
+            self.menu = menu;
             self.dirty = true;
             return;
         }

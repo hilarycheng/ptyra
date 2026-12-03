@@ -1,6 +1,8 @@
 //! Win32 ownership: one UI thread owns the HWND and boxed callback state.
 //! No RefCell borrow crosses a Win32 call that can re-enter the window procedure.
 use super::*;
+#[path = "ime.rs"]
+mod ime;
 #[path = "keyboard.rs"]
 mod keyboard;
 #[path = "pointer.rs"]
@@ -124,7 +126,7 @@ struct NativeState {
     error: Option<io::Error>,
     dpi: u32,
     dead_layout: Option<windows_sys::Win32::UI::Input::KeyboardAndMouse::HKL>,
-    ime_active: bool,
+    ime: crate::ime::windows::Source,
     pointer_buttons: u8,
 }
 
@@ -171,7 +173,7 @@ impl NativeWindow {
                 error: None,
                 dpi: 96,
                 dead_layout: None,
-                ime_active: false,
+                ime: Default::default(),
                 pointer_buttons: 0,
             }));
             let hwnd = CreateWindowExW(
@@ -245,6 +247,7 @@ impl NativeWindow {
     }
     pub fn select_tab(&mut self, tab: TabId) {
         if self.state.borrow().model.tab != tab {
+            ime::cancel(&self.state);
             clear_keyboard(&self.state);
         }
         self.state.borrow_mut().model.select_tab(tab);
@@ -252,6 +255,10 @@ impl NativeWindow {
 
     pub(crate) fn keyboard_focus(&self) -> std::cell::Ref<'_, crate::input::KeyboardFocus> {
         std::cell::Ref::map(self.state.borrow(), |state| &state.model.focus)
+    }
+
+    pub(crate) fn cancel_ime(&self) {
+        ime::cancel(&self.state);
     }
 
     pub(crate) fn discard_dead_key(&self) {
@@ -306,8 +313,7 @@ impl NativeWindow {
                 } else {
                     // Our key adapter calls ToUnicodeEx once; translating again duplicates text/dead keys.
                     if message.hwnd != self.state.borrow().hwnd
-                        || message.wParam
-                            == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_PACKET as usize
+                        || matches!(message.wParam, 0xe5 | 0xe7) // VK_PROCESSKEY / VK_PACKET
                         || !matches!(
                             message.message,
                             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
@@ -378,6 +384,7 @@ impl NativeWindow {
     }
 
     pub fn close(&mut self) -> io::Result<()> {
+        ime::cancel(&self.state);
         clear_keyboard(&self.state);
         let hwnd = self.state.borrow().hwnd;
         // SAFETY: destruction and WM_NCDESTROY complete before boxed state is freed.
@@ -434,6 +441,7 @@ fn sync_geometry(hwnd: HWND, state: &RefCell<NativeState>) {
         let dpi = state.borrow().dpi;
         let minimized = IsIconic(hwnd) != 0;
         if minimized {
+            ime::cancel(state);
             clear_keyboard(state);
         }
         record(
@@ -463,6 +471,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             return DefWindowProcW(hwnd, message, wp, lp);
         }
         let state = &*pointer;
+        if let Some(result) = ime::handle(hwnd, state, message, wp, lp) {
+            return result;
+        }
         if pointer::handle(hwnd, state, message, wp, lp) {
             return 0;
         }
@@ -480,7 +491,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
                 if state.borrow().model.focus.target().is_none() {
                     return 0;
                 }
-                let ime = state.borrow().ime_active;
+                let ime = state.borrow().ime.active();
                 match keyboard::read(wp, lp, matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN), ime) {
                     Ok((key, dead, layout)) => {
                         if let Some(dead) = dead {
@@ -494,7 +505,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             }
             WM_CHAR | WM_SYSCHAR => {
                 if let Ok(unit) = u16::try_from(wp) {
-                    let owner = if state.borrow().ime_active {
+                    let owner = if state.borrow().ime.active() {
                         KeyOwner::Ime
                     } else {
                         KeyOwner::Terminal
@@ -518,7 +529,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
                     return 1;
                 }
                 if let Some(ch) = u32::try_from(wp).ok().and_then(char::from_u32) {
-                    let owner = if state.borrow().ime_active {
+                    let owner = if state.borrow().ime.active() {
                         KeyOwner::Ime
                     } else {
                         KeyOwner::Terminal
@@ -539,18 +550,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
                 }
                 return 0;
             }
-            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
-                clear_keyboard(state);
-                state.borrow_mut().ime_active = message == WM_IME_STARTCOMPOSITION;
-                record(state, Message::InputReset);
-            }
-            // TASK-238 owns IME results; DefWindowProc would turn these into unowned WM_CHAR input.
-            WM_IME_CHAR | WM_DEADCHAR | WM_SYSDEADCHAR => return 0,
+            WM_DEADCHAR | WM_SYSDEADCHAR => return 0,
             WM_INPUTLANGCHANGE => {
+                ime::cancel(state);
                 clear_keyboard(state);
                 record(state, Message::InputReset);
             }
             WM_CLOSE => {
+                ime::cancel(state);
                 clear_keyboard(state);
                 record(state, Message::Close);
                 return 0;
@@ -558,7 +565,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: 
             WM_SETFOCUS => record(state, Message::Focus(true)),
             WM_KILLFOCUS => {
                 clear_keyboard(state);
-                state.borrow_mut().ime_active = false;
+                ime::cancel(state);
                 record(state, Message::Focus(false));
             }
             WM_SIZE => sync_geometry(hwnd, state),
@@ -809,6 +816,7 @@ mod tests {
             );
             let hwnd = window.live_hwnd().unwrap();
             verify_title_bar(&window);
+            ime::exercise(&mut window);
             assert_ne!(
                 AreDpiAwarenessContextsEqual(
                     GetWindowDpiAwarenessContext(hwnd),

@@ -32,6 +32,8 @@ impl Runtime {
                 Err(Error::InvalidText) => Notice::ClipboardNul,
                 Err(Error::Busy) => Notice::Busy,
                 Err(Error::Failed) => Notice::TransferFailed,
+                Err(Error::Unavailable) => Notice::NonText,
+                Err(Error::Changed) => Notice::OwnerChanged,
             },
         );
         self.dirty = true;

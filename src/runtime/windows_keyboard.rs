@@ -21,7 +21,15 @@ impl Runtime {
             application_cursor: mode.contains(TermMode::APP_CURSOR),
             application_keypad: mode.contains(TermMode::APP_KEYPAD),
         };
-        let blocked = self.menu.is_some();
+        let prompt = self
+            .paste
+            .as_ref()
+            .and_then(|paste| paste.prompt_token(&self.window.native_window().keyboard_focus()))
+            .is_some();
+        let blocked = self.menu.is_some() || prompt;
+        if prompt {
+            self.paste_prompt_event(&event);
+        }
         if event.current(&self.window.native_window().keyboard_focus())
             && let Some(menu) = self.menu.as_mut()
             && let Some(key) = event.key()
@@ -92,7 +100,7 @@ impl Runtime {
             BindingAction::ScrollBottom => self.keyboard_scroll(Scroll::Bottom),
             BindingAction::Copy => self.copy_selection(),
             BindingAction::Paste => {
-                self.notice = Some(Notice::ClipboardUnavailable);
+                self.receive_clipboard();
             }
             BindingAction::ImeToggle => {}
         }

@@ -102,6 +102,8 @@ pub(super) struct Writer<P> {
     pub(super) pipe: P,
     pending: usize,
     closed: bool,
+    // Keep the queue prefix intact until the outstanding OVERLAPPED write is acknowledged.
+    pause_for_cancel: bool,
 }
 impl<P: PipeIo> Writer<P> {
     pub(super) fn new(pipe: P) -> Self {
@@ -109,6 +111,7 @@ impl<P: PipeIo> Writer<P> {
             pipe,
             pending: 0,
             closed: false,
+            pause_for_cancel: false,
         }
     }
     pub(super) fn cancel(&mut self) -> io::Result<()> {
@@ -129,6 +132,9 @@ impl<P: PipeIo> io::Write for Writer<P> {
         }
         if bytes.is_empty() {
             return Ok(0);
+        }
+        if self.pause_for_cancel && self.pending == 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
         }
         let count = bytes.len().min(MAX_PTY_WRITE_BYTES);
         let result = if self.pending != 0 {
@@ -171,6 +177,49 @@ impl<P: PipeIo> io::Write for Writer<P> {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+pub(super) fn cancel_paste<P: PipeIo>(
+    queue: &mut super::write::WriteQueue,
+    writer: Option<&mut Writer<P>>,
+) {
+    if let Some(writer) = writer.filter(|w| w.open()) {
+        if writer.pending() {
+            writer.pause_for_cancel = true;
+        } else {
+            queue.cancel_paste(true);
+        }
+    } else {
+        queue.cancel_paste(false);
+    }
+}
+pub(super) fn flush<P: PipeIo>(
+    queue: &mut super::write::WriteQueue,
+    writer: Option<&mut Writer<P>>,
+    tab: crate::TabId,
+) -> Result<super::write::PtyWriteResult, super::write::PtyWriteError> {
+    use super::write::PtyWriteStatus;
+    let Some(writer) = writer.filter(|w| w.open()) else {
+        return queue.flush::<Writer<P>>(tab, None);
+    };
+    let first = queue.flush(tab, Some(&mut *writer))?;
+    if !writer.pause_for_cancel || writer.pending() {
+        return Ok(first);
+    }
+    queue.cancel_paste(true);
+    writer.pause_for_cancel = false;
+    // Submit required closing framing now, so the event loop has an actual completion to wait on.
+    let mut result = queue.flush(tab, Some(writer))?;
+    if let PtyWriteStatus::Written(n) = first.status {
+        result.status = PtyWriteStatus::Written(
+            n + if let PtyWriteStatus::Written(m) = result.status {
+                m
+            } else {
+                0
+            },
+        );
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

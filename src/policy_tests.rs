@@ -33,6 +33,7 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                             "Win32_System_Threading",
                             "Win32_UI_Accessibility",
                             "Win32_UI_HiDpi",
+                            "Win32_UI_Input_Ime",
                             "Win32_UI_Input_KeyboardAndMouse",
                             "Win32_UI_WindowsAndMessaging",
                         ],

@@ -5,6 +5,7 @@ pub mod cursor;
 mod focus;
 pub mod key;
 pub mod preedit;
+pub mod windows;
 pub use focus::ImeFocus;
 
 use crate::{
@@ -36,7 +37,7 @@ pub enum ImeEvent<'a> {
     },
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ImePreedit {
     pub text: String,
     pub cursor_begin: i32,

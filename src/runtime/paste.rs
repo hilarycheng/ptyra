@@ -87,11 +87,12 @@ fn prompt_geometry(size: (u32, u32), cell: (u32, u32)) -> Option<(u16, u16, u32)
     let height = rows.checked_mul(cell.1.max(1))?;
     (height <= size.1).then_some((rows as u16, columns as u16, height))
 }
+#[cfg(target_os = "linux")]
 pub(super) fn prompt_height(size: (u32, u32), cell: (u32, u32)) -> u32 {
     prompt_geometry(size, cell).map_or(0, |(_, _, height)| height)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn draw_prompt(
     raster: &mut super::raster::Raster,
     size: (u32, u32),
@@ -151,6 +152,7 @@ fn surface(rows: u16, columns: u16) -> super::Result<Terminal> {
     Ok(terminal)
 }
 
+#[cfg(target_os = "linux")]
 impl super::Runtime {
     /// Only a fresh key press against the currently presented prompt can accept it.
     pub(super) fn paste_prompt_key(&mut self, code: u32, pressed: bool) -> super::Result<bool> {
@@ -221,6 +223,46 @@ impl super::Runtime {
 mod tests {
     use super::*;
     use crate::{TabId, WindowId};
+    #[test]
+    fn windows_clipboard_paste_preserves_payload_and_original_tab() {
+        let mut focus = KeyboardFocus::default();
+        focus.enter(WindowId(1), TabId(1));
+        let mut terminal = Terminal::new(TabId(1), 2, 8).unwrap();
+        let text = " 繁體\t😀\r\n尾\n ";
+        let units: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
+        for bracketed in [false, true] {
+            if bracketed {
+                terminal.feed(TabId(1), b"\x1b[?2004h").unwrap();
+            }
+            let mut paste = Paste::capture(&focus).unwrap();
+            paste
+                .complete(
+                    &focus,
+                    &terminal,
+                    crate::clipboard::windows::read::decode(&units, 1024).unwrap(),
+                )
+                .unwrap();
+            if !bracketed {
+                assert!(paste.pending.as_mut().unwrap().ready_bytes().is_none());
+                let token = paste.prompt_token(&focus).unwrap();
+                assert!(paste.decide(&focus, &token, true));
+            }
+            let expected = if bracketed {
+                format!("\x1b[200~{text}\x1b[201~")
+            } else {
+                text.into()
+            };
+            assert_eq!(
+                paste.pending.as_mut().unwrap().ready_bytes().unwrap(),
+                expected.as_bytes()
+            );
+            assert_eq!(paste.target.tab, TabId(1));
+            focus.enter(WindowId(1), TabId(2));
+            assert!(!paste.valid(&focus));
+            focus.enter(WindowId(1), TabId(1));
+            assert!(!paste.valid(&focus));
+        }
+    }
     #[test]
     fn runtime_paste_preserves_payload_and_target() {
         let mut focus = KeyboardFocus::default();

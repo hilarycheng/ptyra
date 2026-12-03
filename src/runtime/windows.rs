@@ -35,10 +35,16 @@ mod cursor;
 mod keyboard;
 #[path = "notice.rs"]
 mod notice;
+#[path = "paste.rs"]
+mod paste;
 #[path = "sync.rs"]
 mod sync;
 #[path = "windows_wait.rs"]
 mod wait;
+#[path = "windows_ime.rs"]
+mod windows_ime;
+#[path = "windows_paste.rs"]
+mod windows_paste;
 mod raster {
     pub(super) use crate::renderer::raster::Raster;
 }
@@ -80,6 +86,7 @@ struct Runtime {
     raster: Raster,
     focus: crate::input::KeyboardFocus,
     keyboard: crate::input::windows::Keyboard,
+    ime: crate::ime::windows::State,
     cursor: cursor::State,
     clock: MonotonicClock,
     closing: Vec<(PtySession, Deadline)>,
@@ -95,6 +102,8 @@ struct Runtime {
     menu: Option<menu::Menu>,
     presented_bar: Option<bar::Layout>,
     clipboard_limit: usize,
+    paste: Option<paste::Paste>,
+    presented_paste: Option<std::sync::Arc<()>>,
 }
 impl Runtime {
     fn new(config: Config) -> Result<Self> {
@@ -108,6 +117,7 @@ impl Runtime {
         )?;
         Ok(Self {
             keyboard: crate::input::windows::Keyboard::new(config.bindings),
+            ime: Default::default(),
             shell: config.shell,
             window,
             tabs,
@@ -128,6 +138,8 @@ impl Runtime {
             menu: None,
             presented_bar: None,
             clipboard_limit: config.clipboard_bytes,
+            paste: None,
+            presented_paste: None,
         })
     }
     fn new_tab(&mut self) -> std::result::Result<TabId, String> {
@@ -182,6 +194,8 @@ impl Runtime {
             return false;
         }
         // Creating/closing a Tab can already change the registry's active ID; always synchronize native focus.
+        self.cancel_ime();
+        self.cancel_paste();
         self.cancel_pointer();
         self.presented_bar = None;
         let changed = self.tabs.activate(id);
@@ -196,6 +210,8 @@ impl Runtime {
         true
     }
     fn close_tab(&mut self, id: TabId) -> bool {
+        self.cancel_ime();
+        self.cancel_paste();
         self.cancel_pointer();
         let Some(closed) = self.tabs.close(id) else {
             return false;
@@ -223,6 +239,16 @@ impl Runtime {
         ));
     }
     fn stop(&mut self, id: TabId, failure: SessionFailure) {
+        if self.tabs.active() == Some(id) {
+            self.cancel_ime();
+        }
+        if self
+            .paste
+            .as_ref()
+            .is_some_and(|paste| paste.target.tab == id)
+        {
+            self.cancel_paste();
+        }
         if let Some(pty) = self.tabs.get_mut(id).and_then(|t| t.take_pty()) {
             self.retire(pty);
         }
@@ -245,6 +271,7 @@ impl Runtime {
         )
     }
     fn geometry(&mut self) {
+        self.presented_paste = None;
         self.cancel_pointer();
         self.presented_bar = None;
         self.selection_input
@@ -285,15 +312,23 @@ impl Runtime {
     }
     fn event(&mut self, event: WindowEvent) {
         match event.kind {
-            EventKind::Close | EventKind::Destroyed => self.quit = true,
+            EventKind::Close | EventKind::Destroyed => {
+                self.cancel_ime();
+                self.cancel_paste();
+                self.quit = true;
+            }
             EventKind::Geometry(geometry) => {
                 if geometry.minimized {
+                    self.ime.clear();
+                    self.cancel_paste();
                     self.focus.clear();
                     self.keyboard.clear();
                 }
                 self.geometry();
             }
             EventKind::Focus(focused) => {
+                self.ime.clear();
+                self.cancel_paste();
                 self.cancel_pointer();
                 self.keyboard.clear();
                 if let Some(id) = self.tabs.active().filter(|_| focused) {
@@ -305,8 +340,16 @@ impl Runtime {
             }
             EventKind::Wake => {}
             EventKind::Input(input) => self.keyboard_event(input),
+            EventKind::Ime(event) => self.ime_event(event),
+            EventKind::ImeRejected => {
+                self.ime.clear();
+                self.notice = Some(notice::Notice::InputRejected);
+                self.dirty = true;
+            }
             EventKind::Pointer(event) => self.pointer_event(event),
             EventKind::InputReset => {
+                self.ime.clear();
+                self.cancel_paste();
                 self.keyboard.clear();
                 self.cancel_pointer();
             }
@@ -321,6 +364,7 @@ impl Runtime {
         }
         let ids: Vec<_> = self.tabs.ids().collect();
         let mut reads = 0;
+        self.pump_paste();
         let mut buffer = [0; crate::pty::MAX_PTY_READ_BYTES];
         for _ in 0..ids.len() {
             self.next_read %= ids.len();
@@ -428,6 +472,15 @@ impl Runtime {
         let tab = self.tabs.get(self.tabs.active().unwrap()).unwrap();
         let layout = self.layout();
         let focused = cursor::focused(&self.tabs, &self.focus);
+        let prompt = self
+            .paste
+            .as_ref()
+            .and_then(|paste| paste.prompt_token(&self.window.native_window().keyboard_focus()));
+        let mut presented = None;
+        let preedit = self
+            .ime
+            .preedit(&self.window.native_window().keyboard_focus())
+            .cloned();
         if self.dirty {
             self.window.set_title(sessions::active_title(&self.tabs))?;
         }
@@ -468,6 +521,14 @@ impl Runtime {
                     layout.height,
                     draw,
                 )?;
+                if let Some(preedit) = &preedit {
+                    self.raster.paint_preedit(
+                        tab.terminal(),
+                        layout.content,
+                        &mut crate::renderer::raster::Canvas::Gl(draw, (0, layout.height)),
+                        preedit,
+                    )?;
+                }
                 layout.draw_gl(&self.tabs, &mut self.raster, size.0, draw)?;
                 if let Some(notice) = notice {
                     notice::draw_gl(&mut self.raster, size, draw, notice)?;
@@ -475,9 +536,13 @@ impl Runtime {
                 if let Some(menu) = &self.menu {
                     menu.draw(&mut self.raster, draw)?;
                 }
+                if prompt.is_some() && paste::draw_gl(&mut self.raster, size, draw)? {
+                    presented = prompt.clone();
+                }
                 Ok(())
             })?;
         if drawn {
+            self.presented_paste = presented;
             self.dirty = false;
             self.tabs.sync_presented();
             self.presented_bar = Some(layout);
