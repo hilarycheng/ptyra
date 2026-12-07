@@ -1485,3 +1485,76 @@ Ready for [x]: NO
 - `cargo build --release --locked --offline -j 1`：PASS；repo `ptyra.exe` 已更新，重新啟動後可測試選取文字 → Ctrl+Shift+C → Firefox／記事本貼上。原生發布仍未驗證，無 commit／push，TASK checkbox 未變。
 
 - 使用者驗收補充：使用者確認「236，Copy & Paste 係 OK」，並授權 commit／push。未提供逐方向及 edge-case 明細；此確認不代表 TASK-237 原生 Paste 已實作，亦不消除上述 headless OS error 5 阻擋。
+
+## TASK-237 — Windows Unicode Paste（2026-12-03）
+
+```text
+TASK: TASK-237
+Status: BLOCKED（實作及目標測試完成；原生 Clipboard／桌面驗收未完成）
+Dependencies: not satisfied（TASK-236 仍 [ ]；TASK-150／151／152 已 [x]，依使用者明確 APPROVE 接續實作）
+Changed files: src/clipboard/windows.rs, src/clipboard/windows/read.rs,
+  src/clipboard/windows/native.rs, src/clipboard/windows/native/tests.rs,
+  src/input/windows.rs, src/pty/windows_io.rs, src/pty/windows_io_tests.rs,
+  src/pty/windows_native.rs, src/runtime/paste.rs, src/runtime/notice.rs,
+  src/runtime/windows.rs, src/runtime/windows_clipboard.rs,
+  src/runtime/windows_keyboard.rs, src/runtime/windows_keyboard_tests.rs,
+  src/runtime/windows_pointer.rs, src/runtime/windows_paste.rs,
+  src/runtime/windows_paste_tests.rs, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline windows_clipboard_paste_preserves_payload_and_original_tab -j 1
+Result: PASS（2 tests；兩平台均涵蓋文字 decode 及原 Tab／bracketed／多行 policy）
+Workspace tests: Linux PASS（388 unit、24 integration、2 doc，3 ignored）；
+  Windows FAIL（295 unit PASS、1 FAIL、4 ignored；2 integration、2 doc PASS）
+Format / Clippy: Windows／Linux PASS（all-targets、-D warnings）
+Manual / Integration checks: 隱藏 Windows runtime／ConPTY prompt 及 cancellation PASS；
+  Clipboard 私人 station fixture 仍喺 CreateWindowStationW 被拒，OS error 5；
+  真 Firefox／記事本 → Ptyra：NOT RUN。
+Security / Privacy impact: bounded UTF-16／UTF-8、只讀 Unicode 格式、不記錄 payload；
+  共用確認／framing、Tab／focus epoch、取消及 backpressure 保留。
+Known limitations: GetClipboardData 同步延遲 rendering 可暫停 UI；
+  已提交 OS 嘅 in-flight bytes 不可撤回，取消只影響未送出內容及保留必要 framing。
+Ready for [x]: NO
+```
+
+- 先加 fake 測試，未實作時編譯失敗；之後驗繁體中文／emoji／combining／spaces／tabs／CRLF／LF、空文字、UTF-16 surrogate、缺失 terminator、UTF-8 超限、busy、owner 變更、原 Tab 及 focus 往返。
+- `cargo test --workspace --locked --offline windows_paste -j 1 -- --test-threads=1`：3 PASS，含真 ConPTY／隱藏視窗，提示未呈現或 Enter 未放開時不能確認；確認鍵不進 Shell，切 Tab／失焦／關 Tab 取消 pending Paste。busy 保留原有 Paste，並唔讀系統 Clipboard。
+- ConPTY fake transport 驗 OVERLAPPED pending prefix 未確認前不可改 queue；partial acknowledgement 後只送必要 closing framing，不重播 payload。沿用共用 queue 對 QueueFull、short write、WouldBlock、取消及排隊先後次序嘅回歸。
+- 舊 keyboard native fixture 改為預留 busy Paste slot，驗快捷鍵 consumption 時不讀取使用者 Clipboard；原生 Clipboard fixture 使用私人 station，增加 Copy→Read 原字串同 malformed UTF-16 驗證，環境阻擋仍如實算 FAIL。
+- Windows：`target/task237-windows-tests.log`；Linux：`target/task237-linux-tests.log`。無修改全域設定、無 commit／push；TASK-237 checkbox 保持未勾選。
+
+- 最終 Windows regression（含關窗 cancellation）結果不變：295 unit PASS、1 native station FAIL（OS error 5）、4 ignored；2 integration／2 doc PASS。`cargo fmt --all -- --check`、Windows Clippy 同 release build PASS。
+- 已更新 repo `ptyra.exe`；SHA-256：`9DFE1C5BC55F3E70AF55E4D6CAC3D10E70B1B9F550CD95A9828E752EE8EA400C`。重新開啟後以 Ctrl+Shift+V 驗收；非 bracketed 多行需 Enter 確認／Esc 取消。
+
+# TASK-238 — Windows 中文 IME 組字及提交隔離（2026-12-03）
+
+```text
+TASK: TASK-238
+Status: BLOCKED（實作已接通；真機驗收及既有 Windows Clipboard 回歸阻擋未解除）
+Dependencies: not satisfied（TASK-234 保持 [ ]；TASK-175／183 已 [x]；使用者明確 APPROVE 本 TASK）
+Changed files: Cargo.toml, src/policy_tests.rs, src/ime.rs, src/ime/windows.rs,
+  src/window/windows.rs, src/window/windows/native.rs, src/window/windows/ime.rs,
+  src/runtime/windows.rs, src/runtime/windows_ime.rs, src/runtime/windows_pointer.rs,
+  src/runtime/windows_paste.rs, src/renderer/raster/preedit.rs,
+  DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline windows_ime_commits_once_to_matching_focus_epoch -j 1
+Result: PASS（先加入測試確認缺實作編譯失敗，再加入最小實作）
+Workspace tests: Windows 297 unit +2 integration +2 doc PASS；1 FAIL，4 ignored。
+  Linux 389 unit +24 integration +2 doc PASS；3 ignored。
+Format / Clippy: Windows／Linux PASS；--all-targets -- -D warnings
+Manual / Integration checks: 私人 desktop native fixture、隱藏 runtime／ConPTY PASS；
+  Microsoft 倉頡實體鍵盤／候選窗互動 NOT RUN。
+Security / Privacy impact: bounded UTF-16／UTF-8、原 Tab／focus epoch／取消 token；無輸入內容 log。
+Known limitations: IMM32 compatibility path；候選位置屬 TASK-239。
+  IME commit 沿用鍵盤有界 queue：滿時顯示 InputRejected，不自動重試或重送。
+Ready for [x]: NO
+```
+
+- `windows_ime_commits_once_to_matching_focus_epoch`：組字只更新 preedit；嚴格 UTF-16／非 BMP 字元／cursor byte offset；一次 result、重複 event／result、同字連續輸入、End 後已排隊結果、取消舊批次、快速切 Tab／失焦／重返原 Tab、IME Enter repeat／release／Text 同 Kitty ownership。
+- `windows_native_window_headless` 沿用同一私人 desktop fixture：真 HWND 接收 START／END／CHAR messages，composition/result payload 由 fixture 注入；驗 event queue、epoch 唔被組字開始／結束錯誤重設、原 Tab routing。**唔代表真 ImmGetCompositionStringW payload 或 Microsoft 倉頡驗收。**
+- `windows_ime_runtime_preedit_and_commit_use_original_conpty`：隱藏 runtime＋真 ConPTY；preedit 零 enqueue、共用 GL overlay、UTF-8 enqueue 一次、重複 commit 不增 bytes、切 Tab 不誤送。
+- Windows 唯一失敗：`clipboard::windows::native::tests::windows_clipboard_native_headless`，私人 `CreateWindowStationW` Access denied (OS error 5)，升權命令下仍出現；沿用既有失敗，沒有 skip 或改用使用者 Clipboard。
+- 保留 TASK-237 未提交改動。未 git commit／push；TASK-238 保持 `[ ]`。
+- 真機驗收指定 **Microsoft 倉頡**（使用者已確認）：開啟新 executable，切至中文，輸入「中文測試」確認組字可見、空白／Enter 選字只提交一次，Esc 取消；組字中切 Tab／失焦再返回，確認冇殘留文字／誤送。候選位置只記錄，不以本 TASK 宣稱完成 TASK-239。
+
+Logs: `target/task238-windows-tests.log`, `target/task238-linux-tests.log`。
+
+- Release build：`cargo build --release --locked --offline -j 1` PASS；已更新 repo 根目錄 `ptyra.exe`（1,408,000 bytes），同 `target/release/ptyra.exe` SHA-256 相同：`D13EDBF6D50BDEEC09607F7AF2612AF65C99583F6CCBD86B6A0A9D804D8610B6`。

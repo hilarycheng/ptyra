@@ -747,3 +747,19 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - [Microsoft SetClipboardData](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata) 定義移交 ownership；[GlobalUnlock](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalunlock) 嘅 zero＋NO_ERROR 視為成功。
 - EmptyClipboard 成功後 SetClipboardData 若失敗，舊 Clipboard 可能已清空；無跨任意格式嘅原子 rollback。驗證、配置及 Open 失敗不清空 Clipboard。
 - Native regression 喺獨立子 process 建立私人 window station／desktop，Clipboard 跟 station 隔離；不讀寫使用者 WinSta0 Clipboard。見 [SetProcessWindowStation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setprocesswindowstation)。
+
+## Windows Unicode Paste — TASK-237
+
+- 沿用 TASK-236 已啟用嘅 windows-sys features，無新增 dependency／版本。`GetClipboardData` 只請求 CF_UNICODETEXT；借用系統 HGLOBAL，不釋放或修改，Close 前解鎖，成功／失敗均關閉 Clipboard。
+- `GlobalSize` 驗至少 2 bytes 及完整 UTF-16 unit；只掃描最多 `clipboard_bytes + 1` units，第一個 NUL 係格式終止，之後 allocator padding 唔當文字。嚴格 decode surrogate pair、先算 UTF-8 長度再有界配置；無 terminator、超限或壞 UTF-16 明確拒絕，不 normalize 換行。
+- Open 前後核對 owner／sequence；取得資料後核對 owner。相同 owner 延遲 render 引起嘅 sequence 更新唔當外部 owner 變更。讀完嘅 snapshot 綁原 focus epoch／Tab，確認期間外部 Clipboard 變更不替換已讀文字。
+- 新 FFI 邊界依 [GetClipboardData](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboarddata)、[GlobalSize](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalsize) 及 [GetClipboardSequenceNumber](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber)。
+- 限制：GetClipboardData 係同步 API，延遲 render owner 可令 UI 暫停；無 busy retry loop、無背景 Clipboard polling，亦不存取無關格式。
+
+# Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
+
+- 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。
+- 使用 [IMM32 Unicode composition](https://learn.microsoft.com/en-us/windows/win32/intl/processing-the-wm-ime-composition-message) 接原生 HWND；`GCS_COMPSTR` 只畫共用 preedit，`GCS_RESULTSTR` 係唯一 IME commit 來源。`WM_IME_CHAR` 不再交畀 default procedure 產生重複文字；保留普通 `WM_CHAR`／VK_PACKET 路徑。
+- 新 unsafe 僅限 `src/window/windows/ime.rs`：同 UI thread 借用 HIMC，RAII 配對 `ImmGetContext`／`ImmReleaseContext`；讀取 [ImmGetCompositionStringW](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immgetcompositionstringw) byte count，限制 UTF-16 buffer ≤8192 bytes、UTF-8 ≤4096 bytes，拒絕奇數長度、負值、長度變更、孤立 surrogate 及非法 cursor offset。
+- 取消前先使 composition token 無效，再呼叫 `ImmNotifyIME(CPS_CANCEL)`；任何 RefCell borrow 不跨可能重入嘅 FFI。焦點 epoch 同取消 token 同時保護已排隊事件，組字結束保留已確認 commit；無 Wayland done serial。
+- [WM_IME_SETCONTEXT](https://learn.microsoft.com/en-us/windows/win32/intl/wm-ime-setcontext) 只隱藏 default composition window，保留系統候選 UI；候選座標屬 TASK-239。無全域輸入法／registry 改動、網絡、額外 thread 或輸入內容 log。真機驗收指定 Microsoft 倉頡，未完成前不宣稱已驗證。
