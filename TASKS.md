@@ -1297,10 +1297,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Execution 2026-12-10:** 已固定 upstream `v1.25.3131.0`／`f88b209f1e57e1d8ca35977260c3cddacccaeb31`；新增 `rust-console/` 相容性清單（34 組、517 項）、來源索引、授權及重用／安全差異說明，缺項拆成 TASK-290–304。指定測試先 RED 後 PASS，Windows fmt／Clippy PASS；沙箱外 workspace 297 PASS、1 FAIL、4 ignored，唯一失敗係既有私人 Clipboard station `OS error 5`。未改 runtime，使用者指定 Windows Only，無執行 Linux 測試；checkbox 保留 `[ ]`，詳見 `VERIFICATION.md` TASK-250。
   - **Acceptance 2026-12-10:** 使用者明確批准豁免該既有 Clipboard 環境失敗作為本 TASK 完成門檻、標記 `[x]`、git commit 及繼續下一 TASK；原有 FAIL 結果保留，唔聲稱 Clipboard 已修復。
 
-- [ ] **TASK-251 — 驗證 Rust host 接入 Windows Console transport**
+- [x] **TASK-251 — 驗證 Rust host 接入 Windows Console transport**
   - **Dependencies:** `TASK-250` | **Unit Test:** `rust_console_native_attach_probe_reports_real_backend`
   - **Done:** 以最小 Rust probe 驗證 Windows console driver／server 接入、啟動握手及 request／reply；查明 ConDrv 等內部介面嘅版本依賴。真原生 client 必須實際連到 Rust host，唔接受轉交 Microsoft OpenConsole／conhost 冒充成功；不可行時記錄 blocker，後續依賴停止。
   - **Source / verification:** 隔離 probe／fake handshake；真 Windows 11 x64 API 呼叫及程序證據，唔改系統預設 Console host。
+  - **Execution 2026-12-10:** Dependency TASK-250 已 `[x]`；新增 `rust-console/probe.rs`、`rust-console/probe/native.rs`、`examples/rust_console_probe.rs`、`tests/rust_console_probe.rs`。指定 evidence test 先 RED 後 PASS；Windows 11 24H2 build `26100.7462` 真 ConDrv CONNECT、兩種 GetConsoleMode 往返、DISCONNECT 及 child exit 0 PASS。probe suite 3 PASS，1 child helper 由 controller 實際啟動；fmt／Clippy PASS。Windows workspace 297 library＋6 integration＋2 doc PASS、1 既有 Clipboard station FAIL（OS error 5）、5 ignored；未改 Linux／Ptyra runtime。保留 `[ ]`，待使用者批准本 TASK 嘅既有環境失敗豁免及狀態更新；詳細證據見 `VERIFICATION.md` TASK-251。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准本 TASK 沿用既有 Clipboard station OS error 5 環境豁免、標記 `[x]`、git commit 及繼續 TASK-252；原 FAIL 保留，唔代表 Clipboard 修復或完整 Console 已交付。
 
 - [ ] **TASK-252 — 建立獨立 Rust Console 套件邊界**
   - **Dependencies:** `TASK-251` | **Unit Test:** `rust_console_build_boundary_has_no_ptyra_dependency`

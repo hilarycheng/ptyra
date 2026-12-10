@@ -1590,3 +1590,43 @@ Ready for [x]: YES（使用者已批准本 TASK 豁免及狀態更新）
 Logs: `target/task250-inventory-test.log`、`target/task250-windows-tests.log`、`target/task250-windows-tests-unrestricted.log`、`target/task250-windows-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-250 既有 Clipboard 失敗豁免、完成標記及提交；解除下一 TASK-251 嘅 Dependency gate。此豁免唔代表 Clipboard 測試通過，亦唔授權跳過新 probe 自身失敗。
+
+- TASK-250 已提交：`916d7bd`（`docs(console): 完成 TASK-250 上游相容性盤點`）；沒有 push。以上「尚未開始／未提交」為批准前嘅執行記錄。
+
+# TASK-251 — Rust host 原生 ConDrv 接入（2026-12-10）
+
+```text
+TASK: TASK-251
+Status: DONE（本 TASK 接入驗證通過；使用者批准既有 Clipboard 環境失敗豁免及標記）
+Dependencies: satisfied（TASK-250 已 [x]，commit 916d7bd）
+Changed files: rust-console/probe.rs, rust-console/probe/native.rs,
+  examples/rust_console_probe.rs, tests/rust_console_probe.rs,
+  rust-console/README.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline rust_console_native_attach_probe_reports_real_backend -j 1 -- --test-threads=1
+Result: PASS（先 RED：缺少 probe.rs；實作後 PASS）
+Workspace tests: Windows FAIL；297 library + 6 integration + 2 doc PASS，1 FAIL、5 ignored。
+  唯一失敗仍為既有 windows_clipboard_native_headless，CreateWindowStationW OS error 5。
+Format / Clippy: PASS（cargo fmt --all -- --check；workspace all-targets、-D warnings）
+Manual / Integration checks: 獨立 native probe 及預設 regression controller PASS；
+  Windows 11 24H2 build 26100.7462 x64。cmd／PowerShell／GUI 相容驗收 NOT RUN。
+Security / Privacy impact: 新增只供 probe 使用嘅 FFI，固定 layout、逐處 safety 理由、
+  有界 IO／timeout／cancel、owned child 清理；不改系統 host、不記錄 payload。
+Known limitations: 私有 x64 ABI，只驗單一受控 client／固定 modes／UTF-8；
+  輸出只進 sink，LANGID／screen 查詢回 unsupported，未完成完整 Console。
+Ready for [x]: YES（使用者已明確批准 TASK-251 環境豁免及狀態更新）
+```
+
+- 修改範圍只涉及隔離 probe、example、tests 及驗證記錄；沒有更改 Cargo dependency、Ptyra runtime、Linux／WSL 或全域設定。獨立 Cargo 套件邊界仍留待 TASK-252。
+- `cargo run --example rust_console_probe --locked --offline -j 1` 實測 PASS：host PID `380`、client PID `23816`、`connected=true`、`mode_calls=2`、`disconnected=true`、`client_exit=0`。PID 只係該次程序 metadata，唔係固定預期值。
+- Rust process 自己開啟 ConDrv server，以 console reference attribute 啟動同一 executable 嘅 client。CONNECT 必須吻合 CreateProcess 返回嘅 PID／TID；之後只接受本 host 分配嘅 process／object tokens。client 真正執行輸入及輸出 `GetConsoleMode` 並驗回覆；host 必須完成兩類回覆、斷線回覆及正常退出，先能驗證 Report。未呼叫 CreatePseudoConsole 或啟動 Microsoft OpenConsole／conhost 代辦。
+- 原生 controller 已加入預設 regression；`cargo test --test rust_console_probe --locked --offline -j 1 -- --test-threads=1` 為 3 PASS、1 ignored。ignored 項係 controller 以 `--exact ... --ignored --nocapture --color never` 在隔離 Console 啟動嘅 child helper，實際執行及 exit code 都屬 controller 成功條件。另兩項測試檢查缺失證據、錯 PID、壞長度／token／opcode；fake 結果唔代替 native 證據。
+- 首次真執行發現 METHOD_NEITHER 回傳 byte count 唔能套用頂層 output buffer cap；按上游 ConDrvDeviceComm／condrv.h 分開處理，嵌入 buffer 仍有界。其後斷線回覆遇到 OS995；上游 `src/winconpty/winconpty.h:22–36` 解釋 Reference refcount 控制 server pipe 壽命，保留 Reference 至 DISCONNECT 完成後，真執行通過；沒有忽略 OS995 或把失敗當成功。
+- Windows loader 嘅 `GetConsoleLangId` 同 libtest 嘅 `GetConsoleScreenBufferInfo` 使用已識別 ABI、回 STATUS_NOT_SUPPORTED；前者對照上游 `src/host/srvinit.cpp:686–739` 可接受失敗路徑。libtest 另需 `GetConsoleCP`，probe 固定 UTF-8；raw write／WriteConsole 只確認有界輸出並丟棄內容。以上唔宣稱 locale、screen buffer、codepage 轉換或 Console UI 已完成。
+- 每個 payload ≤64 KiB、每次 session ≤256 requests，IO 共用 10 秒 deadline；未知 ABI／API 明確失敗。非同步 IO buffer 留至完成或 cancel 確認；額外 2 秒未確認取消就終止隔離 probe，唔返回仍被 kernel 引用嘅 stack pointer。handle 用 OwnedHandle；只清理本次建立嘅 child，無預設 payload log。driver 不確認取消嘅 abort 分支未作故障注入。
+- Windows 全量命令：`cargo test --workspace --no-fail-fast --locked --offline -j 1 -- --test-threads=1`。沙箱內 library 286 PASS、12 FAIL、4 ignored（ConPTY 存取限制）；沙箱外 library 297 PASS、1 FAIL、4 ignored，integration 6 PASS／1 child helper ignored、doc 2 PASS。唯一失敗係既有私人 Clipboard station Access denied；沒有 skip 或接觸使用者 Clipboard。`--no-fail-fast` 令 integration／doc 在 library 失敗後仍實際執行。
+- Clippy 初次指出兩處偶數檢查應使用 `is_multiple_of`，修正後 Clippy PASS；重新 fmt、probe suite 及 standalone native PASS。全量回歸結果來自該等價語法修正前，未改 runtime 行為。Linux、其他 Windows build／架構、多 client、cmd／PowerShell 未驗證，亦未產生 release executable。
+- TASK-251 改動未提交，checkbox 維持 `[ ]`；TASK-252–255 既有實作授權保留，尚未越過 TASK-251 completion gate。
+
+Logs: `target/task251-native-probe.log`、`target/task251-probe-tests.log`、`target/task251-windows-tests.log`、`target/task251-windows-tests-unrestricted.log`、`target/task251-windows-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-251 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-252；上文未提交／未勾選為批准前記錄。原 FAIL 保留，新 TASK 自身驗證仍須通過。

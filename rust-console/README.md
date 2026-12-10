@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄記錄 TASK-250 嘅固定基線、上游表面同對應 TASK。**目前只完成分類，未實作 Rust OpenConsole，亦未證明可以取代 Microsoft host。** TASK-251 必須另外證明真 Windows native client 接入 Rust host；pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算。
+此目錄記錄 TASK-250 嘅固定基線、上游表面同對應 TASK，以及 TASK-251 嘅原生接入 probe。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -12,6 +12,22 @@
 - 目標包括 OpenConsole executable、server、host、ConDrv 接口、VT、傳統 Console 視窗及相關 ConPTY 元件；**不包括 Windows Terminal App UI**。
 
 Windows Console driver、Win32／NT／COM／TSF、字型及 GPU APIs 仍係原生依賴。Rust 重寫唔等於重寫 OS driver，亦唔代表零 native dependencies。
+
+## TASK-251 接入 probe
+
+由 repository 根目錄執行 `cargo run --example rust_console_probe --locked --offline`。只支援 Windows x64；本機實測 Windows 11 24H2、build `26100.7462`。此階段共用 Ptyra 嘅 Cargo dependency，獨立套件邊界留待 TASK-252。
+
+- `probe/native.rs` 直接開啟 `\Device\ConDrv\Server`，用 `PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE` 啟動同一 executable 嘅受控 client；沒有呼叫 `CreatePseudoConsole`、Microsoft OpenConsole／conhost 或 Shell。
+- CONNECT 核對實際 child PID／TID，之後只接受該 session 分配嘅 opaque tokens；client 真正呼叫輸入及輸出 `GetConsoleMode`，host 完成回覆後計數。兩種 mode 都成功、DISCONNECT 回覆完成及 child exit 0，先會返回有效 Report。
+- mode 固定為 input `7`／output `3`；呢兩個值唔係 host 識別碼。接入證據來自本 process 擁有嘅 server handle、匹配嘅 CONNECT 及後續 request 路由。
+- 測試 harness 所需嘅 `GetConsoleCP` 固定回覆 UTF-8；`GetConsoleLangId`／`GetConsoleScreenBufferInfo` 明確回覆 `STATUS_NOT_SUPPORTED`。WriteConsole／raw write 只進有界 sink，唔儲存內容、唔實作畫面。其餘未知 API／錯誤 ABI 令 probe 失敗。
+- 原生自動驗收 `cargo test --test rust_console_probe --locked --offline` 預設執行 controller；標記 ignored 嘅 child helper 只由 controller 喺隔離 Console 中啟動，唔代表跳過原生測試。
+
+FFI 只涉及固定 x64 layout、NT open、ConDrv IOCTL 同 Win32 process／event APIs；來源為固定 upstream 嘅 `dep/Console/condrv.h`、`conmsgl1.h`、`conmsgl2.h`、`src/server/Entrypoints.cpp` 同 `ConDrvDeviceComm.cpp`。上游 header 公開唔代表 Windows 保證 ABI 穩定；不同 OS build／架構須重新驗證，未知 request 唔會靜默 fallback。
+
+每個 payload 最多 64 KiB、session 最多 256 requests，IO 共用 10 秒 deadline。每次 overlapped I/O 都維持本地 buffer 至完成或取消確認；取消超過額外 2 秒仍未確認時，probe 終止自身，避免返回懸空 pointer。OwnedHandle 管理回收，Reference 保留至 DISCONNECT 回覆完成，錯誤路徑只終止自己建立嘅 child；無 registry／預設 host／Clipboard 修改，唔記錄 payload。
+
+此結果只證明最小 driver/server 握手及 API 往返；cmd／PowerShell、完整 Console state、ConPTY、UI、多 client、其他 Windows build／架構仍未驗收。
 
 ## 清單格式與驗證界線
 
