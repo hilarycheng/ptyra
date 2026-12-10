@@ -771,6 +771,13 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - Pending IO 始終借用有效 server／event／process handles；stack OVERLAPPED 同 payload 保持至 [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult) 確認完成或 process abort。`ERROR_IO_INCOMPLETE` 唔當完成，CancelIoEx 成功／失敗都要再確認，wait failure 保留原錯誤。各 FFI 呼叫就地列明安全前提。
 - 新 native tests 只用本次建立嘅 events／ConDrv server／受控 child；無系統設定、使用者 Clipboard 或 payload logging。真 cancel completion／duplicate 正常路徑已驗；native duplicate 失敗及無法取消時嘅真 abort 未注入，fake 結果唔冒充原生故障驗收。
 
+# Windows Console request／reply 邊界 — TASK-254（2026-12-10）
+
+- 無 dependency／feature／lock 變更。私有 `rust-console/src/protocol.rs` 禁止 unsafe，將 descriptor 由 read_unaligned 改為安全 little-endian 解碼；process／object 仍只比較 opaque 整數。沿用 TASK-253 handle／cancel lifetime，不新增 native API。
+- `probe/native.rs` 先驗 descriptor／client，再配置 ≤64 KiB input；接收完整 payload 後由 typed request 驗證 API／ABI／字串／encoding，再執行。input range checked 轉換及加法；IOCTL top-level 長度 likewise checked。Reply framing 以 command 語義驗 output 及 information，native 只建立本地 slice pointers，layout 加入 offset asserts。
+- [固定上游 ConDrvDeviceComm](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ConDrvDeviceComm.cpp) 忽略 READ_INPUT cbWritten；保留完整-buffer success 契約，唔捏造串流 partial-read 行為。[ApiDispatchers](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ApiDispatchers.cpp) 容許 WriteConsole 部分消耗後失敗，reply 驗證保留該結果。
+- 無 payload log、全域設定、Linux／WSL、Ptyra runtime 變更。只驗固定 x64 ABI 子集；最新 RustSec 刷新限制及 TASK-253 native 故障注入限制不變。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

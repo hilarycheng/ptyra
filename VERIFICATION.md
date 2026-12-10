@@ -1713,3 +1713,42 @@ Ready for [x]: YES（使用者明確批准 TASK-253 豁免及完成標記）
 Logs: `target/task253-ownership-red.log`、`target/task253-ownership-test.log`、`target/task253-console-tests.log`、`target/task253-windows-tests.log`、`target/task253-consumer.log`、`target/task253-windows-clippy.log`、`target/task253-consumer-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-253 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-254；上文未提交／未勾選為批准前記錄。原 FAIL 及 native 故障注入限制保留。
+
+- TASK-253 已提交：`a1c42e2`（`refactor(console): 封裝 Windows native handle ownership`），沒有 push。
+
+# TASK-254 — 有界 Console request／reply 解碼（2026-12-10）
+
+```text
+TASK: TASK-254
+Status: DONE（本 TASK 測試通過；使用者批准既有 Clipboard 環境豁免及完成標記）
+Dependencies: satisfied（TASK-253 已 [x]，commit a1c42e2）
+Changed files: rust-console/src/{lib.rs,protocol.rs,probe/native.rs},
+  rust-console/README.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline rust_console_requests_reject_invalid_lengths -j 1 -- --test-threads=1
+Result: PASS（先 RED：缺少 protocol 實作，exit 101；實作後 PASS）
+Workspace tests: Windows FAIL；322 PASS、1 FAIL、5 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 17 PASS、integration 2 PASS／1 controller child helper ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer，all-targets、-D warnings）
+Manual / Integration checks: 真 ConDrv attach／API／disconnect／cancel、獨立 consumer PASS；
+  Windows 11 24H2 build 26100.7462 x64。
+Security / Privacy impact: decoder forbid(unsafe_code)，先驗 bounds／client 再讀 payload，
+  reply information／slice bounds 分別驗證；無 client pointer 解參考、payload log 或系統改動。
+Known limitations: 固定單 client／API 子集；ConDrv 冇 version 欄位；
+  READ_INPUT 採上游完整-buffer success 契約，未注入 driver 假成功短寫；完整 Console 未交付。
+Ready for [x]: YES（使用者明確批准 TASK-254 豁免及完成標記）
+```
+
+- Scope 只係 Windows x64 request 解碼／reply framing；以本機固定 upstream `f88b209f1e57e1d8ca35977260c3cddacccaeb31` 嘅 condrv.h／conmsgl1.h、ApiMessage／ApiSorter／ConDrvDeviceComm／ApiDispatchers 為依據。保留 loader 所需能力查詢、固定 modes／UTF-8 及輸出 sink；沒有實作 TASK-255 多 client 或 TASK-256 完整 access／inheritance。
+- Tests 先落盤並掛 private module，因 Descriptor／token／方法未實作而 RED；其後實作及 native 接線。9 項 pure tests 取代舊單一 probe bounds test：0–39-byte 截斷、未對齊 slice、inline payload、64 KiB 邊界、reserved、exact body、缺 API header、usize→u32／offset 溢位、CONNECT 身份／字串／terminator、錯 object、未知 layer／opcode／ABI size、boolean／Unicode parity、operation-specific reply 與 partial error progress。
+- 保留 WriteConsole NumBytes 係 OUT 欄位；唔用 client 輸入值決定 allocation。Information 可大過 reply size，但不能超過 consumed input 範圍；Unicode odd progress 使用 NumBytes／Information 一致嘅 fixture 獨立驗證，另驗 ANSI odd progress 可接受。Descriptor 已改安全逐欄 LE 解碼；FFI Complete／Operation／Buffer 加入 size／offset asserts。
+- Native 先驗 descriptor bounds 同 PID／TID／已連線 token，再配置有界 payload；READ_INPUT 以 request ID／offset 0 一次取得，空 payload 跳過，decoder 成功先執行。上游 `_CallIoctl` 明確忽略 cbWritten，故不加入無證據嘅 count==requested 或 byte-stream reassembly。Partial／截斷 payload tests 屬 decoder 測試，唔冒充 driver partial-transfer 故障注入。
+- 未知 verb／API 回 STATUS_NOT_SUPPORTED 後 return Err；畸形 payload 回 STATUS_INVALID_PARAMETER 後 return Err。已知 LANGID／ScreenBufferInfo capability query 回 unsupported 後繼續，原生 loader／libtest regression 通過。Descriptor／client gate 失敗直接結束，唔以未驗證 request 回成功。
+- `cargo test -p rust-console --locked --offline -j 1 -- --test-threads=1`：17 library＋2 integration PASS；1 child helper 標記 ignored，但 controller 實際啟動並驗 exit。原 TASK-253 真 pending／cancel／OS995 生命週期測試亦通過。
+- 獨立 consumer：`cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --target-dir target/task254-consumer -j 1` PASS；host PID 5128、client PID 28944、connected=true、mode_calls=2、disconnected=true、client_exit=0。自有 workspace／lock／minimal features，無 Ptyra features 合併依賴；未重做 workspace 外實體複製驗收。
+- Windows 全量 `cargo test --workspace --no-fail-fast --locked --offline -j 1 -- --test-threads=1` 在沙箱外執行。唯一 FAIL 仍係既有 `windows_clipboard_native_headless` 嘅私人 station OS error 5，測試保留，無接觸真 Clipboard。workspace／consumer fmt、Clippy all-targets -D warnings 全部 PASS；審查提出嘅 Unicode parity 測試盲點已補。
+- TASK-254 未提交、checkbox 保留 `[ ]`，TASK-255 既有實作授權保留但等待 dependency gate。無 Linux／WSL、release、push、完整 Shell／Console 相容驗收或最新 RustSec 重查；既有 private ABI／隔離 probe／native abort 故障注入限制不變。
+
+Logs: `target/task254-decoder-red.log`、`target/task254-decoder-test.log`、`target/task254-console-tests.log`、`target/task254-windows-tests.log`、`target/task254-consumer.log`、`target/task254-windows-clippy.log`、`target/task254-consumer-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-254 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-255；上文未提交／未勾選為批准前記錄。原 FAIL 及 driver 故障注入限制保留。

@@ -3,11 +3,12 @@
 use crate::{
     handles::{self, IoStatus, ServerHandles, ServerSlot, StartupHandles, StartupSlot},
     pending::{PendingIo, finish_pending},
+    protocol::{Command, Descriptor, INPUT_TOKEN, OUTPUT_TOKEN, PROCESS_TOKEN, Reply},
 };
 use std::{
     ffi::c_void,
     io,
-    mem::{size_of, size_of_val},
+    mem::{offset_of, size_of, size_of_val},
     os::windows::{
         ffi::OsStrExt,
         io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle},
@@ -36,25 +37,10 @@ const READ_IO: u32 = 0x500006;
 const COMPLETE_IO: u32 = 0x50000b;
 const READ_INPUT: u32 = 0x50000f;
 const SET_SERVER_INFO: u32 = 0x50001f;
-const PROCESS_TOKEN: usize = 1;
-const INPUT_TOKEN: usize = 2;
-const OUTPUT_TOKEN: usize = 3;
 const INPUT_MODE: u32 = 7;
 const OUTPUT_MODE: u32 = 3;
-const MAX_PAYLOAD: u32 = 65536;
 
-// ABI 來自固定上游 dep/Console/condrv.h；所有 token 都係整數，唔係 client pointers。
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Descriptor {
-    id: u64,
-    process: usize,
-    object: usize,
-    function: u32,
-    input: u32,
-    output: u32,
-    reserved: u32,
-}
+// ABI 來自固定上游 dep/Console/condrv.h；所有 pointers 只引用已驗證嘅本地 buffers。
 #[repr(C)]
 #[derive(Default)]
 struct Buffer {
@@ -75,11 +61,16 @@ struct Operation {
     buffer: Buffer,
 }
 const _: () = {
-    assert!(size_of::<Descriptor>() == 40);
     assert!(size_of::<IoStatus>() == 16);
     assert!(size_of::<Buffer>() == 16);
     assert!(size_of::<Complete>() == 40);
     assert!(size_of::<Operation>() == 24);
+    assert!(offset_of!(Buffer, data) == 0);
+    assert!(offset_of!(Buffer, size) == 8);
+    assert!(offset_of!(Buffer, offset) == 12);
+    assert!(offset_of!(Complete, status) == 8);
+    assert!(offset_of!(Complete, write) == 24);
+    assert!(offset_of!(Operation, buffer) == 8);
 };
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -129,6 +120,10 @@ impl Driver {
         input_size: usize,
         output: &mut [u8],
     ) -> io::Result<usize> {
+        let input_size =
+            u32::try_from(input_size).map_err(|_| invalid("IOCTL input size overflow"))?;
+        let output_size =
+            u32::try_from(output.len()).map_err(|_| invalid("IOCTL output size overflow"))?;
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
@@ -150,9 +145,9 @@ impl Driver {
                 handle,
                 code,
                 input,
-                input_size as u32,
+                input_size,
                 output.as_mut_ptr().cast(),
-                output.len() as u32,
+                output_size,
                 &mut written,
                 &mut overlapped,
             )
@@ -187,17 +182,12 @@ impl Driver {
     }
 
     fn input(&mut self, descriptor: Descriptor, offset: u32, data: &mut [u8]) -> io::Result<()> {
-        let end = offset
-            .checked_add(data.len() as u32)
-            .ok_or_else(|| invalid("input overflow"))?;
-        if end > descriptor.input {
-            return Err(invalid("input outside request"));
-        }
+        let length = descriptor.input_range(offset, data.len())?;
         let operation = Operation {
             id: descriptor.id,
             buffer: Buffer {
                 data: data.as_mut_ptr().cast(),
-                size: data.len() as u32,
+                size: length,
                 offset,
             },
         };
@@ -225,29 +215,20 @@ impl Driver {
         Ok(())
     }
 
-    fn complete(
-        &mut self,
-        descriptor: Descriptor,
-        status: u32,
-        information: usize,
-        data: &[u8],
-    ) -> io::Result<()> {
-        if data.len() > descriptor.output as usize {
-            return Err(invalid("reply outside request"));
-        }
+    fn complete(&mut self, reply: Reply<'_>) -> io::Result<()> {
         let completion = Complete {
-            id: descriptor.id,
+            id: reply.id,
             status: IoStatus {
-                status: status as usize,
-                information,
+                status: reply.status as usize,
+                information: reply.information,
             },
             write: Buffer {
-                data: data.as_ptr() as *mut c_void,
-                size: data.len() as u32,
+                data: reply.data.as_ptr() as *mut c_void,
+                size: reply.data.len() as u32,
                 offset: 0,
             },
         };
-        // SAFETY: driver 只讀 reply；completion 同 data 維持至完成。
+        // SAFETY: Reply 已驗證長度／information；driver 只讀本地 data，維持至完成。
         unsafe {
             self.ioctl(
                 COMPLETE_IO,
@@ -260,10 +241,10 @@ impl Driver {
             context(
                 error,
                 format_args!(
-                    "reply function={} id={} status={status:#x} size={}",
-                    descriptor.function,
-                    descriptor.id,
-                    data.len()
+                    "reply id={} status={:#x} size={}",
+                    reply.id,
+                    reply.status,
+                    reply.data.len()
                 ),
             )
         })?;
@@ -498,66 +479,6 @@ pub fn client() -> io::Result<()> {
     Ok(())
 }
 
-fn validate_request(descriptor: Descriptor, connected: bool) -> io::Result<()> {
-    if descriptor.input > MAX_PAYLOAD || descriptor.output > MAX_PAYLOAD || descriptor.reserved != 0
-    {
-        return Err(invalid("unsupported ConDrv request bounds"));
-    }
-    if descriptor.function != 1 && (!connected || descriptor.process != PROCESS_TOKEN) {
-        return Err(invalid("request has no matching client"));
-    }
-    Ok(())
-}
-
-fn validate_api(descriptor: Descriptor, api: u32, size: u32) -> io::Result<()> {
-    match api {
-        0x01000000
-            if size == 8
-                && descriptor.input == 16
-                && descriptor.output == 8
-                && descriptor.object == 0 =>
-        {
-            Ok(())
-        }
-        0x01000001
-            if size == 4
-                && descriptor.input == 12
-                && descriptor.output == 4
-                && [INPUT_TOKEN, OUTPUT_TOKEN].contains(&descriptor.object) =>
-        {
-            Ok(())
-        }
-        0x01000006
-            if size == 8
-                && descriptor.input >= 16
-                && descriptor.output == 8
-                && descriptor.object == OUTPUT_TOKEN =>
-        {
-            Ok(())
-        }
-        0x01000008
-            if size == 2
-                && descriptor.input == 10
-                && descriptor.output == 2
-                && descriptor.object == 0 =>
-        {
-            Ok(())
-        }
-        0x02000007
-            if size == 92
-                && descriptor.input == 100
-                && descriptor.output == 92
-                && descriptor.object == OUTPUT_TOKEN =>
-        {
-            Ok(())
-        }
-        _ => Err(invalid(format!(
-            "unsupported console API/ABI {api:#010x}: size={size}, input={}, output={}, object={}",
-            descriptor.input, descriptor.output, descriptor.object
-        ))),
-    }
-}
-
 pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
     let mut driver = Driver::new()?;
     let child = spawn(&mut driver, child_args)?;
@@ -575,136 +496,76 @@ pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
     for _ in 0..256 {
         // SAFETY: 固定有界 packet，無輸入／內嵌 pointers。
         let received = unsafe { driver.ioctl(READ_IO, null(), 0, &mut packet) }?;
-        if received < size_of::<Descriptor>() {
-            return Err(invalid("truncated ConDrv descriptor"));
+        let descriptor = Descriptor::decode(&packet[..received])?;
+        descriptor.validate_client(child.pid, child.tid, report.connected)?;
+        let mut payload = vec![0; descriptor.input as usize];
+        if !payload.is_empty() {
+            // ConDrv 係 packet IO；READ_INPUT 按 request id／絕對 offset 讀取，唔係串流短讀。
+            driver.input(descriptor, 0, &mut payload)?;
         }
-        // SAFETY: 長度已驗證；Descriptor 只包含整數，允許任意 bit pattern／unaligned source。
-        let descriptor = unsafe { std::ptr::read_unaligned(packet.as_ptr().cast::<Descriptor>()) };
-        validate_request(descriptor, report.connected)?;
-        match descriptor.function {
-            1 => {
-                if report.connected
-                    || descriptor.process != child.pid as usize
-                    || descriptor.object != child.tid as usize
-                    || descriptor.input != 1340
-                    || descriptor.output != 24
-                {
-                    return Err(invalid("connect identity or ABI mismatch"));
-                }
-                let mut connect = [0u8; 1340];
-                driver.input(descriptor, 0, &mut connect)?;
-                for (offset, capacity) in [(34, 522), (558, 256), (816, 522)] {
-                    let length =
-                        u16::from_le_bytes([connect[offset], connect[offset + 1]]) as usize;
-                    if !length.is_multiple_of(2)
-                        || length > capacity - 2
-                        || connect[offset + 2 + length..offset + 4 + length] != [0, 0]
-                    {
-                        return Err(invalid("invalid connect string bounds"));
-                    }
-                }
-                let mut reply = [0u8; 24];
+        let request = match descriptor.request(&payload) {
+            Ok(request) => request,
+            Err(error) => {
+                let status = if error.kind() == io::ErrorKind::Unsupported {
+                    0xc00000bb // STATUS_NOT_SUPPORTED
+                } else {
+                    0xc000000d // STATUS_INVALID_PARAMETER
+                };
+                driver.complete(descriptor.error_reply(status)?)?;
+                return Err(error);
+            }
+        };
+        match &request.command {
+            Command::Connect => {
+                let mut data = [0u8; 24];
                 for (chunk, token) in
-                    reply
-                        .chunks_exact_mut(8)
+                    data.chunks_exact_mut(8)
                         .zip([PROCESS_TOKEN, INPUT_TOKEN, OUTPUT_TOKEN])
                 {
-                    chunk.copy_from_slice(&token.to_ne_bytes());
+                    chunk.copy_from_slice(&token.to_le_bytes());
                 }
-                driver.complete(descriptor, 0, reply.len(), &reply)?;
+                driver.complete(request.reply(0, data.len(), &data)?)?;
                 report.connected = true;
             }
-            2 => {
-                if descriptor.input != 0 || descriptor.output != 0 {
-                    return Err(invalid("disconnect bounds"));
-                }
-                driver.complete(descriptor, 0, 0, &[])?;
+            Command::Disconnect => {
+                driver.complete(request.reply(0, 0, &[])?)?;
                 report.disconnected = true;
                 break;
             }
-            4 => {
-                if ![INPUT_TOKEN, OUTPUT_TOKEN].contains(&descriptor.object)
-                    || descriptor.input != 0
-                    || descriptor.output != 0
-                {
-                    return Err(invalid("close object mismatch"));
-                }
-                driver.complete(descriptor, 0, 0, &[])?;
+            Command::Close => driver.complete(request.reply(0, 0, &[])?)?,
+            Command::RawWrite(data) => {
+                driver.complete(request.reply(0, data.len(), &[])?)?;
             }
-            5 => {
-                if descriptor.object != OUTPUT_TOKEN || descriptor.output != 0 {
-                    return Err(invalid("raw write object mismatch"));
-                }
-                let mut data = vec![0; descriptor.input as usize];
-                driver.input(descriptor, 0, &mut data)?;
-                driver.complete(descriptor, 0, data.len(), &[])?;
+            Command::GetCodePage { arguments } => {
+                let mut arguments = *arguments;
+                // shortcut: probe 固定 UTF-8；可變 codepage／轉碼留待 TASK-262。
+                arguments[..4].copy_from_slice(&65001u32.to_le_bytes());
+                driver.complete(request.reply(0, 0, &arguments)?)?;
             }
-            7 => {
-                let mut header = [0u8; 8];
-                driver.input(descriptor, 0, &mut header)?;
-                let api = u32::from_le_bytes(header[..4].try_into().unwrap());
-                let size = u32::from_le_bytes(header[4..].try_into().unwrap());
-                if let Err(error) = validate_api(descriptor, api, size) {
-                    driver.complete(descriptor, 0xc00000bb, 0, &[])?;
-                    return Err(error);
-                }
-                match api {
-                    0x01000000 => {
-                        let mut arguments = [0u8; 8];
-                        driver.input(descriptor, 8, &mut arguments)?;
-                        if arguments[4] > 1 {
-                            return Err(invalid("GetConsoleCP direction"));
-                        }
-                        // shortcut: probe 固定 UTF-8；可變 codepage／轉碼留待 TASK-262。
-                        arguments[..4].copy_from_slice(&65001u32.to_le_bytes());
-                        driver.complete(descriptor, 0, 0, &arguments)?;
+            Command::GetMode => {
+                let mode = match request.descriptor.object {
+                    INPUT_TOKEN => {
+                        modes_seen |= 1;
+                        INPUT_MODE
                     }
-                    0x01000001 => {
-                        let mode = match descriptor.object {
-                            INPUT_TOKEN => {
-                                modes_seen |= 1;
-                                INPUT_MODE
-                            }
-                            OUTPUT_TOKEN => {
-                                modes_seen |= 2;
-                                OUTPUT_MODE
-                            }
-                            _ => return Err(invalid("GetMode object mismatch")),
-                        };
-                        driver.complete(descriptor, 0, 0, &mode.to_le_bytes())?;
-                        report.mode_calls += 1;
+                    OUTPUT_TOKEN => {
+                        modes_seen |= 2;
+                        OUTPUT_MODE
                     }
-                    0x01000006 => {
-                        let mut arguments = [0u8; 8];
-                        driver.input(descriptor, 8, &mut arguments)?;
-                        let mut data = vec![0; (descriptor.input - 16) as usize];
-                        if arguments[4] > 1 || (arguments[4] == 1 && !data.len().is_multiple_of(2))
-                        {
-                            return Err(invalid("WriteConsole encoding bounds"));
-                        }
-                        driver.input(descriptor, 16, &mut data)?;
-                        arguments[..4].copy_from_slice(&(data.len() as u32).to_le_bytes());
-                        // 固定測試輸出只進有界 sink；唔記錄內容、唔冒充 screen／VT 實作。
-                        driver.complete(descriptor, 0, data.len(), &arguments)?;
-                    }
-                    0x01000008 => {
-                        // shortcut: probe 未有 codepage state；完整 LANGID 行為留待編碼 TASK。
-                        // 上游 srvinit.cpp GetConsoleLangId 證明 loader 接受 STATUS_NOT_SUPPORTED。
-                        driver.complete(descriptor, 0xc00000bb, 0, &[])?;
-                    }
-                    0x02000007 => {
-                        // libtest 查終端能力；probe 無 screen buffer，明確回 unsupported。
-                        driver.complete(descriptor, 0xc00000bb, 0, &[])?;
-                    }
-                    _ => {
-                        driver.complete(descriptor, 0xc00000bb, 0, &[])?;
-                        return Err(invalid(format!("unsupported console API {api:#010x}")));
-                    }
-                }
+                    _ => return Err(invalid("GetMode object mismatch")),
+                };
+                driver.complete(request.reply(0, 0, &mode.to_le_bytes())?)?;
+                report.mode_calls += 1;
             }
-            function => {
-                driver.complete(descriptor, 0xc00000bb, 0, &[])?;
-                return Err(invalid(format!("unsupported ConDrv function {function}")));
+            Command::WriteConsole { arguments, data } => {
+                let mut arguments = *arguments;
+                arguments[..4].copy_from_slice(&(data.len() as u32).to_le_bytes());
+                // shortcut: 固定測試輸出只進有界 sink；畫面／VT 留待對應 TASK。
+                driver.complete(request.reply(0, data.len(), &arguments)?)?;
+            }
+            Command::Unsupported => {
+                // 已知 LANGID／screen capability 查詢可失敗後繼續；未知 API 於 decode 時拒絕。
+                driver.complete(request.reply(0xc00000bb, 0, &[])?)?;
             }
         }
     }
@@ -782,141 +643,5 @@ mod tests {
             );
         }
         drop(reference);
-    }
-
-    #[test]
-    fn probe_rejects_bad_bounds_client_tokens_and_unknown_api() {
-        let valid = Descriptor {
-            process: PROCESS_TOKEN,
-            object: OUTPUT_TOKEN,
-            function: 7,
-            input: 12,
-            output: 4,
-            ..Default::default()
-        };
-        assert!(validate_request(valid, true).is_ok());
-        assert!(validate_api(valid, 0x01000001, 4).is_ok());
-        for bad in [
-            Descriptor {
-                input: MAX_PAYLOAD + 1,
-                ..valid
-            },
-            Descriptor {
-                process: PROCESS_TOKEN + 10,
-                ..valid
-            },
-            Descriptor {
-                reserved: 1,
-                ..valid
-            },
-        ] {
-            assert!(validate_request(bad, true).is_err());
-        }
-        assert!(validate_request(valid, false).is_err());
-        for bad in [
-            Descriptor { input: 11, ..valid },
-            Descriptor { output: 3, ..valid },
-            Descriptor {
-                object: usize::MAX,
-                ..valid
-            },
-        ] {
-            assert!(validate_api(bad, 0x01000001, 4).is_err());
-        }
-        assert!(validate_api(valid, 0x01000001, u32::MAX).is_err());
-        assert!(validate_api(valid, 0xffffffff, 4).is_err());
-        let codepage = Descriptor {
-            object: 0,
-            input: 16,
-            output: 8,
-            ..valid
-        };
-        assert!(validate_api(codepage, 0x01000000, 8).is_ok());
-        assert!(
-            validate_api(
-                Descriptor {
-                    input: 15,
-                    ..codepage
-                },
-                0x01000000,
-                8
-            )
-            .is_err()
-        );
-        assert!(
-            validate_api(
-                Descriptor {
-                    object: OUTPUT_TOKEN,
-                    ..codepage
-                },
-                0x01000000,
-                8
-            )
-            .is_err()
-        );
-        let write = Descriptor {
-            input: 16,
-            output: 8,
-            ..valid
-        };
-        assert!(validate_api(write, 0x01000006, 8).is_ok());
-        assert!(validate_api(Descriptor { input: 15, ..write }, 0x01000006, 8).is_err());
-        let language = Descriptor {
-            input: 10,
-            output: 2,
-            object: 0,
-            ..valid
-        };
-        assert!(validate_api(language, 0x01000008, 2).is_ok());
-        assert!(
-            validate_api(
-                Descriptor {
-                    input: 9,
-                    ..language
-                },
-                0x01000008,
-                2
-            )
-            .is_err()
-        );
-        assert!(
-            validate_api(
-                Descriptor {
-                    object: OUTPUT_TOKEN,
-                    ..language
-                },
-                0x01000008,
-                2
-            )
-            .is_err()
-        );
-        let screen = Descriptor {
-            input: 100,
-            output: 92,
-            ..valid
-        };
-        assert!(validate_api(screen, 0x02000007, 92).is_ok());
-        assert!(
-            validate_api(
-                Descriptor {
-                    input: 99,
-                    ..screen
-                },
-                0x02000007,
-                92
-            )
-            .is_err()
-        );
-        assert!(
-            validate_api(
-                Descriptor {
-                    object: INPUT_TOKEN,
-                    ..screen
-                },
-                0x02000007,
-                92
-            )
-            .is_err()
-        );
     }
 }

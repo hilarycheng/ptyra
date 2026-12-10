@@ -1321,10 +1321,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准本 TASK 沿用既有 Clipboard station OS error 5 豁免、完成標記、git commit 及繼續 TASK-254；原 FAIL 及未注入嘅原生故障限制保留。
 
-- [ ] **TASK-254 — 解碼有界 Console request**
+- [x] **TASK-254 — 解碼有界 Console request**
   - **Dependencies:** `TASK-253` | **Unit Test:** `rust_console_requests_reject_invalid_lengths`
   - **Done:** 依 TASK-251 證據實作 transport request 解碼及 reply framing；驗證長度、alignment、offset、opcode、整數溢位及權限邊界，未知 request 明確失敗，唔解參考未驗證 client 位址。
   - **Source / verification:** transport decoder／畸形封包 fixtures；partial request、截斷、超限及未知版本測試。
+  - **Execution 2026-12-10:** Dependency TASK-253 已 `[x]`／commit `a1c42e2`。新增私有 pure `protocol.rs` 解碼 descriptor／typed payload、checked input range 及 API-specific reply；native 先驗 client，再取得有界完整 payload，移除 descriptor read_unaligned。指定測試先 RED 後 PASS；9 項 decoder tests、Windows Console 17 library＋2 integration PASS，獨立 consumer 往返 PASS。Windows workspace 322 PASS、1 既有 Clipboard station FAIL（OS error 5）、5 ignored；workspace／consumer fmt／Clippy PASS。協定無 version 欄位，未知 API layer／ABI size 有測試；READ_INPUT 沿用上游完整-buffer success 契約，未注入 driver 假成功短寫。保留 `[ ]` 等本 TASK 環境失敗豁免及標記批准；完整記錄見 `VERIFICATION.md` TASK-254。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 豁免、完成標記、git commit 及繼續 TASK-255；原 FAIL 及 driver 故障注入限制保留。
 
 - [ ] **TASK-255 — 管理 client 連接及斷線**
   - **Dependencies:** `TASK-254` | **Unit Test:** `rust_console_client_disconnect_cancels_own_requests`

@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄包含 TASK-250 相容性清單、TASK-251 原生接入 probe、TASK-252 獨立 Rust 套件及 TASK-253 handle ownership。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
+此目錄包含 TASK-250 相容性清單、TASK-251 原生接入 probe、TASK-252 獨立 Rust 套件、TASK-253 handle ownership 及 TASK-254 有界 request／reply 解碼。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -36,6 +36,16 @@ RustSec 沿用 TASK-228 嘅完整 [snapshot 05e4504](https://github.com/RustSec/
 - `src/pending.rs` 共用等待／取消控制流程；`Driver` 使用獨佔 mutable borrow，唔容許兩個 IO 共用同一 event。CancelIoEx 返回值唔代表完成；仍須 [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult) 確認，同一有效 handle 上 `ERROR_IO_INCOMPLETE` 仍屬 pending。額外 2 秒後仍未確認就 abort，唔 unwind 或釋放 kernel 仍引用嘅 buffer。
 - Fake 測試逐階注入兩組共六個 handle acquisition 失敗，驗借用／轉移及每個已取得 handle 只關閉一次；亦驗完成競態、等待錯誤及未確認取消。原生測試驗 event duplicate 獨立生命週期，以及兩次真 ConDrv `ERROR_IO_PENDING → cancel → OS995` 後重用 event／buffer。
 - Native process duplicate 失敗、driver 拒絕取消嘅真 abort 未作故障注入；fake abort 只驗控制流程。沒有新增 dependency、Linux 路徑或 Ptyra runtime 接線；TASK 完成狀態以根 `TASKS.md` 為準。
+
+## TASK-254 有界 request／reply
+
+- 私有 `src/protocol.rs` 使用 `forbid(unsafe_code)`：40-byte x64 descriptor 逐欄 little-endian 解碼，接受未對齊 byte slice；驗 input／output ≤64 KiB、reserved、完整 payload、API layer／opcode／結構尺寸、UTF-16 byte alignment、CONNECT 字串容量及終止符。ConDrv 冇獨立 version 欄位，未知 ABI 由上述尺寸／API 邊界拒絕。
+- Process／object 只係 opaque 整數 token。原生 adapter 先核對 CONNECT PID／TID 或既有 session token，再配置有界 payload；decoder 驗證後先執行 typed command。保留現有單 client／固定兩個 object 子集；多 client 同完整 access／inheritance 模型分別留待 TASK-255／256。
+- READ_IO 可以帶 inline bytes，唔要求恰好 40 bytes；READ_INPUT 按 request ID／絕對 offset 取得完整 input，空 input 跳過。沿用上游成功契約，唔將其未使用嘅 `cbWritten` 當成串流短讀。測試拒絕截斷／多餘 payload，未注入 driver 回報成功但只寫部分 buffer 嘅故障。
+- Reply 先驗證 output 長度及各 API 嘅 Information 語義，再由 adapter 建立本地 FFI pointers；input range 使用 checked conversion／addition，FFI layout 有 size／offset asserts。RawWrite／WriteConsole 嘅 Information 係消耗 input bytes，可以大過 reply 大小，錯誤時亦保留合法 partial progress；Unicode 消耗量須為偶數。WriteConsole 輸入 NumBytes 係 OUT 欄位，唔用作 input 長度。
+- 未知 verb／API 回 `STATUS_NOT_SUPPORTED` 後結束 probe；畸形 payload 回 `STATUS_INVALID_PARAMETER` 後結束。已識別 LANGID／screen capability 查詢繼續回 unsupported，保留 loader／libtest 行為。Descriptor／client 身份未通過則直接失敗，唔使用未驗證 request 作成功回覆。
+
+Wire 來源為固定上游 [condrv.h](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/dep/Console/condrv.h)、[conmsgl1.h](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/dep/Console/conmsgl1.h)、[ConDrvDeviceComm.cpp](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ConDrvDeviceComm.cpp) 及 [ApiDispatchers.cpp](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ApiDispatchers.cpp)。本 TASK 無新增 dependency 或公開 API；完整 Console／多 OS build 相容性尚未驗收。
 
 ## TASK-251 接入 probe（現已搬入套件）
 
