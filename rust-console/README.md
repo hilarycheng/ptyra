@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄包含 TASK-250 嘅相容性清單、TASK-251 原生接入 probe 及 TASK-252 獨立 Rust 套件。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
+此目錄包含 TASK-250 相容性清單、TASK-251 原生接入 probe、TASK-252 獨立 Rust 套件及 TASK-253 handle ownership。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -23,11 +23,19 @@ Windows Console driver、Win32／NT／COM／TSF、字型及 GPU APIs 仍係原�
 - 可將整個 `rust-console/` 複製到 Ptyra workspace 外，再於該目錄 `cargo run --bin rust-console-host --locked --offline`。已實際驗證獨立 build、host／client 往返及 native tests，唔需要根 `Cargo.toml`、`src/` 或 UI dependencies；`--offline` 要求本機已有兩個 Windows crates。
 - repo 內 Cargo 使用根 `Cargo.lock`；本目錄嘅最小 `Cargo.lock` 供獨立複製使用，consumer 亦有獨立 lock。更新依賴時要同步三者並重跑隔離 build，避免 workspace feature 合併掩蓋缺項。
 
-`probe::run(args)` 會啟動**目前 executable**；caller 必須識別該組 args、呼叫 `probe::client()` 並以成功／失敗 exit code 結束。只供隔離 probe 使用：固定 modes／UTF-8、輸出 sink 等限制維持；IO 無法確認取消時可能終止目前 process，唔應喺互動 app 主 process 呼叫。本 TASK 未建立完整嵌入 API、重構 handle ownership 或加入 decoder framework。
+`probe::run(args)` 會啟動**目前 executable**；caller 必須識別該組 args、呼叫 `probe::client()` 並以成功／失敗 exit code 結束。只供隔離 probe 使用：固定 modes／UTF-8、輸出 sink 等限制維持；IO 無法確認取消時可能終止目前 process，唔應喺互動 app 主 process 呼叫。完整嵌入 API 尚未建立。
 
 程式採用本目錄 [MIT LICENSE](LICENSE)；上游 ABI 宣告來源保留 [LICENSE.upstream](LICENSE.upstream)。沿用 Microsoft [windows-rs](https://github.com/microsoft/windows-rs) 嘅 `windows-sys =0.61.2` 及 `windows-link 0.2.1`（MIT OR Apache-2.0），無新增第三方版本。本地 package metadata／授權檔已核對；來源 commit 為 [sys 32c3144](https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/sys)／[link d468916](https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/link)。只啟用 Foundation、Security、Console、IO、Threading bindings，獨立 consumer graph 亦只有上述 crates。
 
 RustSec 沿用 TASK-228 嘅完整 [snapshot 05e4504](https://github.com/RustSec/advisory-db/tree/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc) 對兩個 crate 無 entry 嘅記錄；2026-12-10 刷新官方 tree 因代理 HTTP 502 失敗，未執行 cargo-audit，唔宣稱最新漏洞審計通過。官方來源仍可讀，但快取頁面唔足以確認最新維護日期。
+
+## TASK-253 handle ownership
+
+- 私有 `src/handles.rs` 集中 NT open、event 建立及 raw handle 接管；使用標準 `OwnedHandle`／`BorrowedHandle`，由標準庫關閉一次。parent 只借用；process／thread 由成功嘅 CreateProcess 轉移 ownership，唔對外公開裸 handle。
+- Server 先於兩個 event 關閉；Reference 保留至 child／DISCONNECT 完結。取消保護保存獨立 owned process duplicate；duplicate／resume 失敗會觸發已建立嘅 Child 清理，唔保存可能失效嘅裸 process handle。
+- `src/pending.rs` 共用等待／取消控制流程；`Driver` 使用獨佔 mutable borrow，唔容許兩個 IO 共用同一 event。CancelIoEx 返回值唔代表完成；仍須 [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult) 確認，同一有效 handle 上 `ERROR_IO_INCOMPLETE` 仍屬 pending。額外 2 秒後仍未確認就 abort，唔 unwind 或釋放 kernel 仍引用嘅 buffer。
+- Fake 測試逐階注入兩組共六個 handle acquisition 失敗，驗借用／轉移及每個已取得 handle 只關閉一次；亦驗完成競態、等待錯誤及未確認取消。原生測試驗 event duplicate 獨立生命週期，以及兩次真 ConDrv `ERROR_IO_PENDING → cancel → OS995` 後重用 event／buffer。
+- Native process duplicate 失敗、driver 拒絕取消嘅真 abort 未作故障注入；fake abort 只驗控制流程。沒有新增 dependency、Linux 路徑或 Ptyra runtime 接線；TASK 完成狀態以根 `TASKS.md` 為準。
 
 ## TASK-251 接入 probe（現已搬入套件）
 

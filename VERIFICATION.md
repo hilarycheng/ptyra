@@ -1674,3 +1674,42 @@ Ready for [x]: YES（使用者明確批准 TASK-252 豁免及狀態更新）
 Logs: `target/task252-boundary-red.log`、`target/task252-boundary-test.log`、`target/task252-consumer.log`、`target/task252-consumer-metadata.json`、`target/task252-isolated-host.log`、`target/task252-isolated-consumer.log`、`target/task252-isolated-tests.log`、`target/task252-windows-tests.log`、`target/task252-windows-clippy.log`、`target/task252-consumer-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-252 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-253；上文未提交／未勾選為批准前記錄。原 FAIL 及 RustSec 刷新限制不變。
+
+- TASK-252 已提交：`593afcc`（`refactor(console): 建立獨立 Rust Console 套件`），沒有 push。
+
+# TASK-253 — Windows native handle ownership（2026-12-10）
+
+```text
+TASK: TASK-253
+Status: DONE（本 TASK 測試通過；使用者批准既有 Clipboard 環境豁免及完成標記）
+Dependencies: satisfied（TASK-252 已 [x]，commit 593afcc）
+Changed files: rust-console/src/{lib.rs,handles.rs,pending.rs,probe/native.rs},
+  rust-console/README.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline rust_console_handles_close_once_on_failure -j 1 -- --test-threads=1
+Result: PASS（先 RED：缺少 handles／pending 實作，exit 101；實作後 PASS）
+Workspace tests: Windows FAIL；314 PASS、1 FAIL、5 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 9 PASS、integration 2 PASS／1 controller child helper ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer，all-targets、-D warnings）
+Manual / Integration checks: 原生 event duplicate、ConDrv cancel、client attach／disconnect、
+  獨立 consumer PASS；Windows 11 24H2 build 26100.7462 x64。
+Security / Privacy impact: 私有 handle／FFI 邊界，標準 owned／borrowed ownership；
+  未確認 IO 完成就 abort，無裸 handle 對外 API、payload log 或全域設定改動。
+Known limitations: 原生 process duplicate 失敗／無法取消嘅 abort 未注入；
+  只驗指定 Windows x64；既有私有 ABI、隔離 probe／未完成 Console 限制不變。
+Ready for [x]: YES（使用者明確批准 TASK-253 豁免及完成標記）
+```
+
+- 首先只加入測試及 private modules，指定測試因實作尚未存在而失敗，再建立最小實作。`ServerHandles::acquire`／`StartupHandles::acquire` 同時供 production 及 fake 使用；每組三步逐階失敗及成功路徑都核對 acquired／closed ledger，覆蓋借用、移交及一次釋放。沒有自行重寫 OwnedHandle 或新增 dependency。
+- Native handle 測試以無名 event 驗 BorrowedHandle 不關閉來源、duplicate 在來源 drop 後仍可 SetEvent／Wait、移交及拒絕 invalid sentinels。Child RAII 先建立，再取得獨立 process duplicate；clone／resume 失敗依 Rust drop 清理，driver 唔再保存 Child 可能已關閉嘅裸 process handle。
+- Pending helper fake sequence 驗正常完成／錯誤、cancel 與完成競態、ERROR_NOT_FOUND、wait failure、event 已觸發但仍 pending、取消後仍未確認必須 abort。fake abort 用 catch_unwind 觀察分支，唔代表 native abort 已實測。
+- 真 ConDrv 測試保留 Reference、無 client 提交 request；連續兩輪 DeviceIoControl 明確回 ERROR_IO_PENDING，經 production NativePending／finish_pending 超時取消，GetOverlappedResult 確認 OS995 後先重用 event／buffer。避免只驗 TimedOut 而錯將提交前 deadline 過期當取消成功。此測試預設納入 Windows regression，無互動桌面／Clipboard 依賴。
+- `cargo test -p rust-console --locked --offline -j 1 -- --test-threads=1`：9 library＋2 integration PASS，1 child helper ignored 但由 controller 在隔離 Console 中實際執行。workspace 同樣執行全部新測試。
+- 獨立 consumer 命令：`cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --target-dir target/task253-consumer -j 1`；PASS，host PID 6608、client PID 19676、connected=true、mode_calls=2、disconnected=true、client_exit=0。自有 workspace 同最小 features，不依賴 Ptyra features 合併；本 TASK 未重做上次 workspace 外實體複製驗收。
+- Windows 全量 `cargo test --workspace --no-fail-fast --locked --offline -j 1 -- --test-threads=1` 在沙箱外執行；唯一失敗仍係既有 `windows_clipboard_native_headless` 私人 station 存取 OS error 5。保留測試及錯誤，無 skip 或改用使用者 Clipboard。
+- workspace／consumer fmt 及 all-targets Clippy -D warnings 全部 PASS。唯讀審查確認 owned duplicate、drop 次序及有效 handle 下 ERROR_IO_INCOMPLETE 分類；無新實作缺陷。GetOverlappedResult 契約來源見 [Microsoft 文件](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult)。
+- TASK-253 未提交、checkbox 保留 `[ ]`；TASK-254／255 授權仍有效，等待本 TASK completion gate。無 Linux／WSL、release、push、完整 Shell／Console 相容驗收；未重跑最新 RustSec 審計。
+
+Logs: `target/task253-ownership-red.log`、`target/task253-ownership-test.log`、`target/task253-console-tests.log`、`target/task253-windows-tests.log`、`target/task253-consumer.log`、`target/task253-windows-clippy.log`、`target/task253-consumer-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-253 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-254；上文未提交／未勾選為批准前記錄。原 FAIL 及 native 故障注入限制保留。

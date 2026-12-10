@@ -1313,10 +1313,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續 TASK-253；原 FAIL 同 RustSec 刷新限制保留。
 
-- [ ] **TASK-253 — 封裝 native handle ownership**
+- [x] **TASK-253 — 封裝 native handle ownership**
   - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_handles_close_once_on_failure`
   - **Done:** 集中 OS handle／FFI ownership；覆蓋借用、轉移、duplicate、錯誤回收及 cancel 後生命週期，每項 unsafe 記錄前提。唔對外暴露可誤釋放嘅裸 handle。
   - **Source / verification:** native adapter／fake handle 計數，逐步失敗注入驗無 leak／double close。
+  - **Execution 2026-12-10:** Dependency TASK-252 已 `[x]`／commit `593afcc`。私有 handles module 集中建立及移交、沿用 OwnedHandle／BorrowedHandle；取消保護改用 owned process duplicate，pending helper 確認完成前保留資源。指定測試先 RED 後 PASS；Rust Console 9 library＋2 integration PASS，包含兩次真 ConDrv pending／cancel／OS995，另 1 child helper 由 controller 實際執行。Windows workspace 314 PASS、1 既有 Clipboard station FAIL（OS error 5）、5 ignored；獨立 consumer、workspace／consumer fmt／Clippy PASS。原生 duplicate 失敗及未確認取消嘅真 abort 未注入；保留 `[ ]` 待本 TASK 環境失敗豁免及完成標記批准，詳見 `VERIFICATION.md` TASK-253。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准本 TASK 沿用既有 Clipboard station OS error 5 豁免、完成標記、git commit 及繼續 TASK-254；原 FAIL 及未注入嘅原生故障限制保留。
 
 - [ ] **TASK-254 — 解碼有界 Console request**
   - **Dependencies:** `TASK-253` | **Unit Test:** `rust_console_requests_reject_invalid_lengths`

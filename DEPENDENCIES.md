@@ -763,6 +763,14 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - 沿用 TASK-228 RustSec snapshot `05e4504` 嘅查核記錄；今次刷新官方 tree 因代理 HTTP 502 失敗，未執行 cargo-audit，唔視為最新漏洞審計 PASS。
 - TASK-251 FFI 原樣搬到 `rust-console/src/probe/native.rs`，只改授權相對路徑；handle／pending IO／child 清理及 safety comments 保留，無新增 unsafe。native module 私有；公開 API 明確只供隔離 probe，取消無法確認時可能終止 caller process，尚未接入 Ptyra runtime。
 
+# Windows native handle ownership — TASK-253（2026-12-10）
+
+- 沿用原有 windows-sys／windows-link、features 及三份 lock；無 dependency 更新，無重跑 RustSec 網絡查核。TASK-252 嘅舊 snapshot／刷新限制仍然適用。
+- NT open／CreateEvent／raw adoption 移至私有 `rust-console/src/handles.rs`。`adopt` 明確為 unsafe，caller 必須移交獨佔、可由 CloseHandle 釋放嘅有效 handle；parent 以 BorrowedHandle 借用。標準 OwnedHandle 負責 close，標準 try_clone_to_owned 提供獨立 duplicate。
+- `probe/native.rs` 仍持有 process／attribute list RAII；CreateProcess 成功後先建立 Child，才 duplicate 取消保護及 resume。Driver 所有 IO 需要 mutable borrow，維持單一 OVERLAPPED／event 使用者；ServerHandles 欄位順序保證 server 先於 events 關閉。
+- Pending IO 始終借用有效 server／event／process handles；stack OVERLAPPED 同 payload 保持至 [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult) 確認完成或 process abort。`ERROR_IO_INCOMPLETE` 唔當完成，CancelIoEx 成功／失敗都要再確認，wait failure 保留原錯誤。各 FFI 呼叫就地列明安全前提。
+- 新 native tests 只用本次建立嘅 events／ConDrv server／受控 child；無系統設定、使用者 Clipboard 或 payload logging。真 cancel completion／duplicate 正常路徑已驗；native duplicate 失敗及無法取消時嘅真 abort 未注入，fake 結果唔冒充原生故障驗收。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

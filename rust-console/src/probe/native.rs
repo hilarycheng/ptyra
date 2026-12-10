@@ -1,24 +1,29 @@
 //! TASK-251：只驗證固定 x64 ConDrv ABI；唔提供完整 Console 行為。
 //! ABI 來源：Microsoft Terminal f88b209f1e57e1d8ca35977260c3cddacccaeb31，授權見 ../../LICENSE.upstream。
+use crate::{
+    handles::{self, IoStatus, ServerHandles, ServerSlot, StartupHandles, StartupSlot},
+    pending::{PendingIo, finish_pending},
+};
 use std::{
-    cell::Cell,
     ffi::c_void,
     io,
     mem::{size_of, size_of_val},
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle},
     },
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+    Foundation::{
+        ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
     System::{
         Console::{GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
         Threading::{
-            CREATE_SUSPENDED, CreateEventW, CreateProcessW, DeleteProcThreadAttributeList,
+            CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcessId, GetExitCodeProcess,
             InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             PROCESS_INFORMATION, ResetEvent, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -39,12 +44,6 @@ const OUTPUT_MODE: u32 = 3;
 const MAX_PAYLOAD: u32 = 65536;
 
 // ABI 來自固定上游 dep/Console/condrv.h；所有 token 都係整數，唔係 client pointers。
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct IoStatus {
-    status: usize,
-    information: usize,
-}
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Descriptor {
@@ -75,42 +74,13 @@ struct Operation {
     id: u64,
     buffer: Buffer,
 }
-#[repr(C)]
-struct UnicodeString {
-    length: u16,
-    maximum_length: u16,
-    buffer: *mut u16,
-}
-#[repr(C)]
-struct ObjectAttributes {
-    length: u32,
-    root: HANDLE,
-    name: *mut UnicodeString,
-    attributes: u32,
-    security: *mut c_void,
-    qos: *mut c_void,
-}
 const _: () = {
     assert!(size_of::<Descriptor>() == 40);
     assert!(size_of::<IoStatus>() == 16);
     assert!(size_of::<Buffer>() == 16);
     assert!(size_of::<Complete>() == 40);
     assert!(size_of::<Operation>() == 24);
-    assert!(size_of::<ObjectAttributes>() == 48);
 };
-
-#[link(name = "ntdll")]
-unsafe extern "system" {
-    fn NtOpenFile(
-        handle: *mut HANDLE,
-        access: u32,
-        attributes: *const ObjectAttributes,
-        status: *mut IoStatus,
-        share: u32,
-        options: u32,
-    ) -> i32;
-    fn RtlNtStatusToDosError(status: i32) -> u32;
-}
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -121,76 +91,24 @@ fn context(error: io::Error, stage: impl std::fmt::Display) -> io::Error {
         format!("{stage}: {error}; raw_os_error={:?}", error.raw_os_error()),
     )
 }
-fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: 只接收成功建立、尚未轉移 ownership 嘅新 handle。
-    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
-}
-fn open(name: &str, parent: HANDLE, inherit: bool) -> io::Result<OwnedHandle> {
-    let mut text: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-    let mut unicode = UnicodeString {
-        length: ((text.len() - 1) * 2) as u16,
-        maximum_length: (text.len() * 2) as u16,
-        buffer: text.as_mut_ptr(),
-    };
-    let attributes = ObjectAttributes {
-        length: size_of::<ObjectAttributes>() as u32,
-        root: parent,
-        name: &mut unicode,
-        attributes: 0x40 | if inherit { 2 } else { 0 },
-        security: null_mut(),
-        qos: null_mut(),
-    };
-    let mut handle = null_mut();
-    let mut status = IoStatus::default();
-    // SAFETY: 固定有界 UTF-16 名稱及 ABI 結構有效至同步 NtOpenFile 返回。
-    let result = unsafe {
-        NtOpenFile(
-            &mut handle,
-            if parent.is_null() {
-                0x10000000
-            } else {
-                0xc0100000
-            },
-            &attributes,
-            &mut status,
-            7,
-            if parent.is_null() { 0 } else { 0x20 },
-        )
-    };
-    if result < 0 {
-        // SAFETY: 純 NTSTATUS 轉換，唔持有任何 pointer。
-        return Err(io::Error::from_raw_os_error(
-            unsafe { RtlNtStatusToDosError(result) } as i32,
-        ));
-    }
-    owned(handle)
-}
 
 struct Driver {
-    server: OwnedHandle,
-    event: OwnedHandle,
-    input_available: OwnedHandle,
-    child: Cell<HANDLE>,
+    handles: ServerHandles<OwnedHandle>,
+    child: Option<OwnedHandle>,
     deadline: Instant,
 }
 impl Driver {
     fn new() -> io::Result<Self> {
-        let server = open(r"\Device\ConDrv\Server", null_mut(), false)?;
-        // SAFETY: 無名 manual-reset events，無繼承／外部 pointer。
-        let event = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
-        // SAFETY: 同上；保持至 server 關閉之後。
-        let input_available = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
-        let driver = Self {
-            server,
-            event,
-            input_available,
-            child: Cell::new(null_mut()),
+        let handles = ServerHandles::acquire(|slot| match slot {
+            ServerSlot::Server => handles::open(r"\Device\ConDrv\Server", None, false),
+            ServerSlot::Event | ServerSlot::InputAvailable => handles::event(),
+        })?;
+        let mut driver = Self {
+            handles,
+            child: None,
             deadline: Instant::now() + Duration::from_secs(10),
         };
-        let input = driver.input_available.as_raw_handle();
+        let input = driver.handles.input_available.as_raw_handle();
         // SAFETY: CD_IO_SERVER_INFORMATION 只包含一個有效、長存 HANDLE。
         unsafe {
             driver.ioctl(
@@ -205,7 +123,7 @@ impl Driver {
 
     // SAFETY: caller 保持 input 同其內嵌 buffer 有效至返回；本函數確保 pending IO 已完結。
     unsafe fn ioctl(
-        &self,
+        &mut self,
         code: u32,
         input: *const c_void,
         input_size: usize,
@@ -215,8 +133,8 @@ impl Driver {
         if remaining.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        let handle = self.server.as_raw_handle();
-        let event = self.event.as_raw_handle();
+        let handle = self.handles.server.as_raw_handle();
+        let event = self.handles.event.as_raw_handle();
         let mut overlapped = OVERLAPPED {
             hEvent: event,
             ..Default::default()
@@ -247,38 +165,16 @@ impl Driver {
                     format_args!("ConDrv IOCTL {code:#x} submit"),
                 ));
             }
-            // SAFETY: 等待本次 IO 專用 event，timeout 受 session deadline 限制。
-            if unsafe { WaitForSingleObject(event, remaining.as_millis().max(1) as u32) }
-                != WAIT_OBJECT_0
-            {
-                // SAFETY: 取消同一 live handle／OVERLAPPED；仍保留全部 buffer。
-                unsafe {
-                    CancelIoEx(handle, &overlapped);
-                }
-                // SAFETY: 有界等取消確認，避免釋放 kernel 仍持有嘅 pointer。
-                if unsafe { WaitForSingleObject(event, 2000) } != WAIT_OBJECT_0 {
-                    if !self.child.get().is_null() {
-                        // SAFETY: 只終止本 probe 擁有嘅 child handle。
-                        unsafe {
-                            TerminateProcess(self.child.get(), 124);
-                        }
-                    }
-                    // Driver 無法取消時終止隔離 probe，唔帶住 dangling FFI pointers 返回。
-                    std::process::abort();
-                }
-                // SAFETY: event 已完成；取出取消結果後先釋放 stack buffer。
-                unsafe {
-                    GetOverlappedResult(handle, &overlapped, &mut written, 0);
-                }
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            // SAFETY: event 已完成；所有 pointers 仍有效。
-            if unsafe { GetOverlappedResult(handle, &overlapped, &mut written, 0) } == 0 {
-                return Err(context(
-                    io::Error::last_os_error(),
-                    format_args!("ConDrv IOCTL {code:#x} completion"),
-                ));
-            }
+            written = finish_pending(
+                &mut NativePending {
+                    server: self.handles.server.as_handle(),
+                    event: self.handles.event.as_handle(),
+                    child: self.child.as_ref().map(AsHandle::as_handle),
+                    overlapped: &mut overlapped,
+                },
+                remaining,
+            )
+            .map_err(|error| context(error, format_args!("ConDrv IOCTL {code:#x} completion")))?;
         }
         // METHOD_NEITHER 嘅 byte count 可指向內嵌 buffer；只有 READ_IO 使用頂層 output。
         if code == READ_IO && written as usize > output.len() {
@@ -290,7 +186,7 @@ impl Driver {
         Ok(written as usize)
     }
 
-    fn input(&self, descriptor: Descriptor, offset: u32, data: &mut [u8]) -> io::Result<()> {
+    fn input(&mut self, descriptor: Descriptor, offset: u32, data: &mut [u8]) -> io::Result<()> {
         let end = offset
             .checked_add(data.len() as u32)
             .ok_or_else(|| invalid("input overflow"))?;
@@ -330,7 +226,7 @@ impl Driver {
     }
 
     fn complete(
-        &self,
+        &mut self,
         descriptor: Descriptor,
         status: u32,
         information: usize,
@@ -375,6 +271,58 @@ impl Driver {
     }
 }
 
+struct NativePending<'a> {
+    server: BorrowedHandle<'a>,
+    event: BorrowedHandle<'a>,
+    child: Option<BorrowedHandle<'a>>,
+    overlapped: &'a mut OVERLAPPED,
+}
+impl PendingIo for NativePending<'_> {
+    fn wait(&mut self, timeout: Duration) -> io::Result<bool> {
+        let millis = timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32;
+        // SAFETY: 借用有效 event；Driver 獨佔本次 IO，等待有界。
+        match unsafe { WaitForSingleObject(self.event.as_raw_handle(), millis) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_FAILED => Err(io::Error::last_os_error()),
+            _ => Err(io::ErrorKind::Other.into()),
+        }
+    }
+
+    fn cancel(&mut self) {
+        // SAFETY: 同一次 pending IO 嘅 live handle／OVERLAPPED，全部 buffer 仍有效。
+        unsafe { CancelIoEx(self.server.as_raw_handle(), self.overlapped) };
+    }
+
+    fn completion(&mut self) -> Option<io::Result<u32>> {
+        let mut written = 0;
+        // SAFETY: 同一有效 handle／OVERLAPPED；只查結果，唔以 CancelIoEx 返回值當完成。
+        if unsafe {
+            GetOverlappedResult(
+                self.server.as_raw_handle(),
+                self.overlapped,
+                &mut written,
+                0,
+            )
+        } != 0
+        {
+            return Some(Ok(written));
+        }
+        let error = io::Error::last_os_error();
+        // 有效 handle 上 ERROR_IO_INCOMPLETE 表示仍 pending；其餘係已完成 IO 嘅錯誤結果。
+        (error.raw_os_error() != Some(ERROR_IO_INCOMPLETE as i32)).then_some(Err(error))
+    }
+
+    fn abort(&mut self) -> ! {
+        if let Some(child) = self.child {
+            // SAFETY: 獨立 owned duplicate 保持本 probe child 有效，唔使用已關閉嘅裸 handle。
+            unsafe { TerminateProcess(child.as_raw_handle(), 124) };
+        }
+        // 唔 unwind 或返回 kernel 仍持有嘅 stack pointers。
+        std::process::abort()
+    }
+}
+
 struct Attributes(Vec<usize>);
 impl Drop for Attributes {
     fn drop(&mut self) {
@@ -403,10 +351,19 @@ impl Drop for Child {
         }
     }
 }
-fn spawn(driver: &Driver, child_args: &[&str]) -> io::Result<Child> {
-    let reference = open(r"\Reference", driver.server.as_raw_handle(), false)?;
-    let input = open(r"\Input", driver.server.as_raw_handle(), true)?;
-    let output = open(r"\Output", driver.server.as_raw_handle(), true)?;
+fn spawn(driver: &mut Driver, child_args: &[&str]) -> io::Result<Child> {
+    let StartupHandles {
+        reference,
+        input,
+        output,
+    } = StartupHandles::acquire(|slot| {
+        let (name, inherit) = match slot {
+            StartupSlot::Reference => (r"\Reference", false),
+            StartupSlot::Input => (r"\Input", true),
+            StartupSlot::Output => (r"\Output", true),
+        };
+        handles::open(name, Some(driver.handles.server.as_handle()), inherit)
+    })?;
     let handles = [input.as_raw_handle(), output.as_raw_handle()];
     let reference_handle = reference.as_raw_handle();
     let path: Vec<u16> = std::env::current_exe()?
@@ -509,14 +466,14 @@ fn spawn(driver: &Driver, child_args: &[&str]) -> io::Result<Child> {
     // SAFETY: CreateProcess 成功保證兩個有效、獨立 ownership 嘅 handles。
     let child = unsafe {
         Child {
-            process: OwnedHandle::from_raw_handle(process.hProcess),
-            thread: OwnedHandle::from_raw_handle(process.hThread),
+            process: handles::adopt(process.hProcess)?,
+            thread: handles::adopt(process.hThread)?,
             _reference: reference,
             pid: process.dwProcessId,
             tid: process.dwThreadId,
         }
     };
-    driver.child.set(child.process.as_raw_handle());
+    driver.child = Some(child.process.as_handle().try_clone_to_owned()?);
     // SAFETY: 只 resume 本 probe 建立嘅 suspended child。
     if unsafe { ResumeThread(child.thread.as_raw_handle()) } == u32::MAX {
         return Err(io::Error::last_os_error());
@@ -602,8 +559,8 @@ fn validate_api(descriptor: Descriptor, api: u32, size: u32) -> io::Result<()> {
 }
 
 pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
-    let driver = Driver::new()?;
-    let child = spawn(&driver, child_args)?;
+    let mut driver = Driver::new()?;
+    let child = spawn(&mut driver, child_args)?;
     let mut report = super::Report {
         // SAFETY: 無參數純 process identity 查詢。
         host_pid: unsafe { GetCurrentProcessId() },
@@ -771,6 +728,61 @@ pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_console_native_cancel_completes_before_reusing_buffers() {
+        let driver = Driver::new().unwrap();
+        let reference = handles::open(
+            r"\Reference",
+            Some(driver.handles.server.as_handle()),
+            false,
+        )
+        .unwrap();
+        let mut packet = [0u8; 64];
+        // 無 client 會提交 request；每次必須取消完成後先重用同一 event／buffer。
+        for _ in 0..2 {
+            let mut overlapped = OVERLAPPED {
+                hEvent: driver.handles.event.as_raw_handle(),
+                ..Default::default()
+            };
+            let mut written = 0;
+            // SAFETY: 前次 IO 已確認完成；本地 packet／OVERLAPPED 保持至 finish_pending 返回。
+            let result = unsafe {
+                DeviceIoControl(
+                    driver.handles.server.as_raw_handle(),
+                    READ_IO,
+                    null(),
+                    0,
+                    packet.as_mut_ptr().cast(),
+                    packet.len() as u32,
+                    &mut written,
+                    &mut overlapped,
+                )
+            };
+            assert_eq!(result, 0);
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(ERROR_IO_PENDING as i32)
+            );
+            let mut operation = NativePending {
+                server: driver.handles.server.as_handle(),
+                event: driver.handles.event.as_handle(),
+                child: None,
+                overlapped: &mut overlapped,
+            };
+            assert_eq!(
+                finish_pending(&mut operation, Duration::from_millis(25))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::TimedOut
+            );
+            assert_eq!(
+                operation.completion().unwrap().unwrap_err().raw_os_error(),
+                Some(995)
+            );
+        }
+        drop(reference);
+    }
 
     #[test]
     fn probe_rejects_bad_bounds_client_tokens_and_unknown_api() {
