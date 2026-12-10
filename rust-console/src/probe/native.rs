@@ -556,7 +556,8 @@ pub fn run_pair(child_args: &[&str]) -> io::Result<super::PairReport> {
 fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport> {
     let mut driver = Driver::new()?;
     let mut registry = Registry::new();
-    let mut objects = Table::new();
+    let mut objects =
+        Table::new().map_err(|status| invalid(format!("screen allocation status={status:#x}")))?;
     let mut clients = Vec::new();
     for _ in 0..if pair { 2 } else { 1 } {
         let child = spawn(&mut driver, child_args)?;
@@ -667,7 +668,8 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
                 object_type,
                 share,
                 access,
-            } => match objects.create(*object_type, *access, *share) {
+                flags,
+            } => match objects.create(*object_type, *access, *share, *flags) {
                 Ok(token) => {
                     if let Err(error) = driver.reply(
                         &mut registry,
@@ -682,6 +684,10 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
                     driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?
                 }
             },
+            Command::SetActive => {
+                let status = objects.select(descriptor.object).err().unwrap_or(0);
+                driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?;
+            }
             Command::Close => return Err(invalid("close bypassed driver ownership gate")),
             Command::RawWrite(data) => {
                 driver.reply(&mut registry, ticket, request.reply(0, data.len(), &[])?)?;

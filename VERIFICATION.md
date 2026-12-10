@@ -1831,3 +1831,44 @@ Logs: `target/task256-{objects,protocol,registry}-red.log`、`target/task256-con
 Reference：在 `target/task256-reference/` 執行 `cargo run --offline`；metadata 為 `reference-16052.txt`／`reference-27140.txt`，只屬本機驗證 artifacts。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-256 既有 Clipboard station OS error 5 環境豁免、完成標記、提交及繼續 TASK-257；上文未提交／未勾選為批准前記錄。原 FAIL 及原生跨代 inheritance／故障注入限制保留。
+- TASK-256 已提交：`a43271b`（`feat(console): 路由 Windows Console objects 及標準串流`），沒有 push。
+
+# TASK-257 — 有界 screen buffer 狀態（2026-12-10）
+
+```text
+TASK: TASK-257
+Status: DONE（使用者批准既有 Clipboard 環境豁免及完成標記）
+Dependencies: satisfied（TASK-252 已 [x]，commit 593afcc；TASK-256 已提交 a43271b）
+Changed files: rust-console/src/{lib.rs,screens.rs,objects.rs,protocol.rs,probe/native.rs},
+  rust-console/tests/screen_buffers.rs, rust-console/README.md,
+  SCOPE.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace rust_console_screen_buffers_are_bounded_and_isolated --locked --offline -j 1
+Result: PASS（先 RED：Store／wire commands／object 接線未實作；實作後 PASS）
+Workspace tests: Windows FAIL；353 PASS、1 FAIL、7 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 44 PASS、integration 6 PASS／3 controller child helpers ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer，all-targets、-D warnings）
+Manual / Integration checks: 真 ConDrv screen 建立／選取／last-close／duplicate／sharing PASS；
+  Microsoft ConPTY lifecycle 差異 probe、原單／雙 client／objects／cancel、獨立 consumer PASS；
+  Windows 11 24H2 build 26100.7462 x64。
+Security / Privacy impact: screen model forbid(unsafe_code)，fallible 有界 cell allocation，
+  每 screen 獨立 share／ownership；native fixture 只用自己嘅 Console handles、固定錯誤 metadata。
+Known limitations: 初始 viewport 固定 80×25／attributes 7，固定 modes／UTF-8／輸出 sink；
+  尺寸／cell 內容隔離只由 pure tests 驗，未交付 screen-info／cursor／cell I/O／resize／VT；
+  flags=2／NULL 喺 Microsoft host 亦 client AV，native 改用 flags=4；其他 OS build 未驗。
+Ready for [x]: YES（使用者明確批准 TASK-257 環境豁免及完成標記）
+```
+
+- 只按本次「繼續下一個 TASK」批准處理 TASK-257，沒有開始 TASK-258。先評估本機 Ptyra `src/terminal.rs` 同 alacritty_terminal 0.26.0：Ptyra wrapper 綁 TabId／parser／Clipboard／graphics，alacritty Term 只有主／alt grids、Cell 用 char／Color／VT flags，不能無損保存孤立 UTF-16 unit／Win32 WORD。Grid<T> 亦帶 cursor／history；故用小型獨立 Vec model，無新增 dependency／features／lock 或移植 ANSI parser。
+- `screens.rs` 限 16 buffers（包括 original）及總 1,048,576 cells（4 MiB cell payload）。每 cell 為兩個 u16，建立填空白及 active default attributes，唔複製文字或自動 activate。尺寸為正 i16，總量及 ID checked；buffer slots／cells 先 try_reserve_exact，再提交。6 項 model tests 驗零尺寸／signed overflow／總量與數目 caps、失敗原子性、ID 不重用、切換不清內容、raw surrogate／attribute 隔離、original pin 及 newest surviving fallback。完整 Unicode／attribute API 語義屬後續 TASK。
+- Objects 新增 screen identity：CURRENT_OUTPUT／process defaults 綁當時 active，既有 handle 保留原 buffer；share checks 只比較同 buffer。Original 依固定 upstream ObjectHeader／output 嘅虛擬 RW／share3 引用保留。最後 host object close／disconnect 先回收非 original buffer；OS duplicate aliases 共用 driver token。兩項新增 object tests 驗跨 buffer sharing、default ref 保留、cap／flags／access 失敗及 active 不變。原兩項 exclusive-output tests 改用新 screen，避免違反 original pin。
+- NEW_OUTPUT body exact 24 bytes，type 3 才解 flags，其餘 types exact 12 bytes。依固定 upstream directio，只容許 bit 0（0／1），BitmapInfoLength／Usage 沿用忽略值但驗 framing。SetActive API 0x02000002 使用 input 8／output 0／size 0，經 WRITE＋output 查核及 empty reply framing；malformed／extra／truncated tests 保留。CREATE completion 失敗沿用 close 回滾；真 CompleteIo 失敗未注入。
+- Native fixture 以可區分嘅 sharing 觀察 active：A=RW/share0，B=WRITE/shareREAD。建 A 不改 original；選 A 後 READ 開 CONOUT$ 拒絕，duplicate 關原仍拒；建 B 不改 A；最後關 A 後 READ 可開而 RW 拒絕，證明 fallback B；關 B 後 RW 可開 original。另驗 readonly／input／closed SetActive 拒絕、無效 flags、標準 handles identity 不變。沒有加入 screen-info／cell read-write API；client helper 雖標 ignored，controller 真正啟動並要求 exit 0。
+- 首輪 native fixture 在 CreateConsoleScreenBuffer(flags=2, NULL) 出現 client exit 3221225477。Debugger MCP 不可用，臨時固定 stage trace 確認出事呼叫；Microsoft ConPTY reference 同樣 AV（parent 32660／child 34208）。獨立 flags=4 reference 正常回 OS87、exit 0（parent 11652／child 15888）；正式 native fixture 改用 flags=4，pure tests 仍驗 flags=2 拒絕。臨時 trace 已移除，無 payload log。Microsoft lifecycle probe（parent 35820／child 14128、exit 0）確認整套 A/B 行為；Microsoft host 只作差異校準，未加入 Rust runtime fallback。
+- `cargo test -p rust-console --locked --offline -j 1 -- --test-threads=1` 最終 44 library＋6 integration PASS。Windows workspace 在沙箱外全量執行，唯一 FAIL 仍係 Clipboard 私人 station CreateWindowStationW OS error 5；未 skip，無操作真 Clipboard。獨立 consumer host PID 30420／client PID 18732，mode_calls=2、connected／disconnected=true、exit 0；workspace／consumer fmt、Clippy all-targets -D warnings PASS。Review 核對 share、last-ref／disconnect、pin、rollback、caps，未發現新 correctness blocker。
+- TASK-257 已標記 `[x]`；使用者明確豁免既有 Clipboard station OS error 5。無 Linux、release、workspace 外實體複製重驗或最新 RustSec 刷新；原生 completion failure／拒絕取消 abort／額外 object 跨代 inheritance 限制保留。初始尺寸／attributes 仍為 probe 固定值，唔聲稱完成 Console 畫面或可替代 Microsoft host。
+
+Logs: `target/task257-wire-red.log`、`target/task257-objects-red.log`、`target/task257-screen-test.log`、`target/task257-library-first.log`、`target/task257-console-tests.log`（校準前）、`target/task257-screen-trace.log`、`target/task257-console-tests-final.log`、`target/task257-windows-tests.log`、`target/task257-windows-clippy-final.log`、`target/task257-consumer.log`、`target/task257-consumer-clippy.log`。
+Reference：`target/task257-reference/` 嘅 Microsoft ConPTY probe，metadata `reference-32660.txt`／`reference-11652.txt`／`reference-35820.txt`，只屬本機驗證 artifacts。
+
+- 使用者批准 TASK-257 環境豁免、標記、提交及 push；唯一 Windows workspace FAIL 保留紀錄，無 skip Clipboard test。

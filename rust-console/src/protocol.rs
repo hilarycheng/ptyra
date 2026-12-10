@@ -32,6 +32,7 @@ pub(crate) enum Command<'a> {
         object_type: u32,
         share: u32,
         access: u32,
+        flags: Option<u32>,
     },
     Close,
     RawWrite(&'a [u8]),
@@ -39,6 +40,7 @@ pub(crate) enum Command<'a> {
         arguments: [u8; 8],
     },
     GetMode,
+    SetActive,
     WriteConsole {
         arguments: [u8; 8],
         data: &'a [u8],
@@ -129,12 +131,14 @@ impl Descriptor {
             3 => {
                 require(self.input >= 12 && self.output == 0)?;
                 let object_type = u32::from_le_bytes(payload[..4].try_into().unwrap());
-                // NEW_OUTPUT 另帶 12-byte screen body；只驗 framing，功能由 table 回 Unsupported。
+                // NEW_OUTPUT 另帶 12-byte screen body；flags 語義由 object table 驗證。
                 require(self.input == if object_type == 3 { 24 } else { 12 })?;
                 Command::Create {
                     object_type,
                     share: u32::from_le_bytes(payload[4..8].try_into().unwrap()),
                     access: u32::from_le_bytes(payload[8..12].try_into().unwrap()),
+                    flags: (object_type == 3)
+                        .then(|| u32::from_le_bytes(payload[12..16].try_into().unwrap())),
                 }
             }
             4 => {
@@ -177,6 +181,10 @@ impl Descriptor {
                             size == 2 && self.input == 10 && self.output == 2 && self.object == 0,
                         )?;
                         Command::Unsupported
+                    }
+                    0x02000002 => {
+                        require(size == 0 && self.input == 8 && self.output == 0)?;
+                        Command::SetActive
                     }
                     0x02000007 => {
                         require(size == 92 && self.input == 100 && self.output == 92)?;
@@ -229,7 +237,7 @@ impl Request<'_> {
             require(match &self.command {
                 Command::Connect => !failure && data.len() == 24 && information == 24,
                 Command::Create { .. } => !failure && data.is_empty() && information != 0,
-                Command::Disconnect | Command::Close => {
+                Command::Disconnect | Command::Close | Command::SetActive => {
                     !failure && data.is_empty() && information == 0
                 }
                 Command::RawWrite(payload) => data.is_empty() && information <= payload.len(),
@@ -426,6 +434,7 @@ mod tests {
             (5, vec![0x41], 0),
             (7, api_payload(0x01000001, &[0; 4], &[]), 4),
             (7, api_payload(0x01000006, &[0; 8], &[0x41]), 8),
+            (7, api_payload(0x02000002, &[], &[]), 0),
             (7, api_payload(0x02000007, &[0; 92], &[]), 92),
         ] {
             for object in [0, TEST_TOKENS.input, TEST_TOKENS.output, 900, u64::MAX] {
@@ -461,8 +470,9 @@ mod tests {
             let request = value.request(&payload).unwrap();
             assert!(matches!(
                 request.command,
-                Command::Create { object_type: decoded, share: 3, access: 0xc0000000 }
+                Command::Create { object_type: decoded, share: 3, access: 0xc0000000, flags }
                     if decoded == object_type
+                        && flags == (object_type == 3).then_some(u32::MAX)
             ));
             let reply = request.reply(0, 900, &[]).unwrap();
             assert_eq!((reply.information, reply.data.len()), (900, 0));
@@ -477,6 +487,44 @@ mod tests {
             let mut extra = payload.to_vec();
             extra.push(0);
             invalid(descriptor(3, extra.len() as u32, 0, 0).request(&extra));
+        }
+    }
+
+    #[test]
+    fn screen_buffer_commands_validate_framing_and_empty_completion() {
+        for flags in [0u32, 1, 2, u32::MAX] {
+            let mut payload = [0xff; 24];
+            payload[..4].copy_from_slice(&3u32.to_le_bytes());
+            payload[12..16].copy_from_slice(&flags.to_le_bytes());
+            assert!(matches!(
+                descriptor(3, 24, 0, 0).request(&payload).unwrap().command,
+                Command::Create { flags: Some(decoded), .. } if decoded == flags
+            ));
+        }
+
+        let payload = api_payload(0x02000002, &[], &[]);
+        let value = descriptor(7, 8, 0, TEST_TOKENS.output);
+        let request = value.request(&payload).unwrap();
+        assert!(matches!(request.command, Command::SetActive));
+        assert!(request.reply(0, 0, &[]).is_ok());
+        assert!(request.reply(0xc0070005, 0, &[]).is_ok());
+        for status in [0, 0xc0070005] {
+            invalid(request.reply(status, 1, &[]));
+            invalid(request.reply(status, 0, &[0]));
+        }
+        for length in 0..payload.len() {
+            invalid(
+                descriptor(7, length as u32, 0, TEST_TOKENS.output).request(&payload[..length]),
+            );
+        }
+        invalid(Descriptor { output: 1, ..value }.request(&payload));
+        let mut extra = payload.clone();
+        extra.push(0);
+        invalid(descriptor(7, 9, 0, TEST_TOKENS.output).request(&extra));
+        for size in [1u32, 4, u32::MAX] {
+            let mut malformed = payload.clone();
+            malformed[4..8].copy_from_slice(&size.to_le_bytes());
+            invalid(value.request(&malformed));
         }
     }
 

@@ -1345,10 +1345,12 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續 TASK-257；原 FAIL 及額外 object 原生跨代 inheritance 等限制保留。
 
-- [ ] **TASK-257 — 建立有界 screen buffer 狀態**
+- [x] **TASK-257 — 建立有界 screen buffer 狀態**
   - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_screen_buffers_are_bounded_and_isolated`
   - **Done:** 實作獨立 screen buffer 建立、選取及關閉；先評估現有 Rust core 能否表達 Win32 cell／attribute 語義，有差距先記錄，唔盲目複製 Ptyra core。限制 buffer 數目同 cell 總量。
   - **Source / verification:** screen model／多 buffer fixtures；空尺寸、超限及切換隔離測試。
+  - **Execution 2026-12-10:** Dependency TASK-252 已 `[x]`／commit `593afcc`；TASK-256 已提交 `a43271b`。評估現有 Ptyra／alacritty core 後，新增獨立 bounded UTF-16 unit／WORD cell model，16 buffers／總 1,048,576 cells；接 NEW_OUTPUT／SetActive、按 buffer share／ownership、original pin 及 last-close newest fallback。指定測試先 RED 後 PASS，Windows Console 44 library＋6 integration PASS，Microsoft ConPTY sharing／fallback 差異驗證 PASS。Native flags=2／NULL 在兩 host 同樣 AV，改以 flags=4 驗 OS87，pure flags=2 拒絕保留。Windows workspace 353 PASS、1 既有 Clipboard station FAIL（OS error 5）、7 ignored；獨立 consumer、workspace／consumer fmt／Clippy PASS。初始 viewport 固定 80×25／attributes 7，尺寸／cell 隔離為 pure 驗證；使用者批准豁免唯一環境 FAIL 並標記完成，詳見 `VERIFICATION.md` TASK-257。
+  - **Acceptance 2026-12-10:** 使用者明確批准 Clipboard station OS error 5 豁免、完成標記、git commit 及 push；原 FAIL 及其他驗收限制保留。
 
 - [ ] **TASK-258 — 處理 cursor 及文字屬性**
   - **Dependencies:** `TASK-257` | **Unit Test:** `rust_console_cursor_and_attributes_follow_buffer_state`

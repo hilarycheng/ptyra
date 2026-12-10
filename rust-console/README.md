@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄包含 TASK-250–256 嘅相容性清單、獨立 Rust 套件、原生接入、handle ownership、有界 request／reply、多 client 斷線隔離及 Console object 路由。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
+此目錄包含 TASK-250–257 嘅相容性清單、獨立 Rust 套件、原生接入、handle ownership、有界 request／reply、多 client 斷線隔離、Console object 路由及有界 screen buffer 狀態。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -60,11 +60,21 @@ Wire 來源為固定上游 [condrv.h](https://github.com/microsoft/terminal/blob
 ## TASK-256 Console object 及標準串流
 
 - 私有 `src/objects.rs` 禁止 unsafe，最多 1024 objects。Process defaults 用低半 tokens、隨 DISCONNECT 清理；CREATE_OBJECT 用高半單調 tokens，只喺 driver 最終 CLOSE 後移除。DuplicateHandle／inheritance 無獨立 wire verb，唔喺 host 假造 OS handle refcount。
-- CREATE_OBJECT 驗 12-byte type／share／access；成功 token 放 Information，payload 空，completion 失敗會回滾。NEW_OUTPUT 類型保留 24-byte framing 並回 Unsupported，screen buffer 實作屬 TASK-257。CLOSE_OBJECT 用獨立、有界 driver ticket，容許 Process=0，仍核對 request ID／generation 同 object existence。
+- CREATE_OBJECT 驗 12-byte type／share／access；成功 token 放 Information，payload 空，completion 失敗會回滾。NEW_OUTPUT 使用 24-byte framing，建立／選取見 TASK-257。CLOSE_OBJECT 用獨立、有界 driver ticket，容許 Process=0，仍核對 request ID／generation 同 object existence。
 - Object lookup 先驗完整 access mask 再驗 input／output kind；GetMode 要 READ、WriteConsole／raw write 要 output＋WRITE。Share mode 按固定上游作雙向衝突檢查；global queries 保留 object=0。Access／handle 錯誤回覆後繼續服務。
 - Native fixture 驗標準 handles 繼承、CONIN$／CONOUT$、duplicate 後關原 handle、readonly duplicate 保留拒寫、readonly／writeonly、closed handle、stdout→pipe／file bytes 往返，以及重導時 stdin／stderr 同 CONOUT$ 仍可用。只改隔離 child 嘅標準 handle，暫存資料檔使用 delete-on-close；失敗診斷只寫固定 fixture 嘅錯誤 metadata。
 - Windows 11 24H2 build 26100.7462 嘅 Microsoft ConPTY 差異 probe 確認：RW Console object duplicate 即使要求 READ，WriteConsoleW 仍成功；另行 READ-only 開啟則拒寫。CONOUT$ share=0 仍開啟成功，Rust host 觀測 wire share=3。GetConsoleMode 對 pipe／file 回 OS6，WriteConsoleW 分別回 OS1／OS6；正式 fixture 按實測驗證，唔將 duplicate desired access 當安全隔離。
-- 僅 native tests 額外啟用現有 windows-sys 嘅 FileSystem／Pipes bindings；library／獨立 consumer 保留原五組 features，無新 crate 版本或 lock 變更。額外 object 跨代繼承、完整 process tree／screen buffers／可變 modes 尚未驗收。
+- 僅 native tests 額外啟用現有 windows-sys 嘅 FileSystem／Pipes bindings；library／獨立 consumer 保留原五組 features，無新 crate 版本或 lock 變更。額外 object 跨代繼承、完整 process tree／可變 modes 尚未驗收。
+
+## TASK-257 有界 screen buffer 狀態
+
+- 先評估既有 core：Ptyra `Terminal` 綁 TabId／VT／Clipboard／graphics；alacritty 0.26 嘅 `Term` 只有主／alternate grids，`Cell` 用 Rust `char`／Color／VT Flags，不能無損保存單個 UTF-16 surrogate 或 Win32 WORD attributes。通用 Grid 亦帶 cursor／history；今次用小型獨立 `screens.rs`，無移植 parser 或新增 dependency。
+- 每 cell 兩個 u16（UTF-16 code unit、attributes）；建立時填空白及 active default attributes。建立唔自動選取，切換保留各 buffer 內容。Model 可存原始 u16 唔代表已實作全部 Win32 attribute／Unicode API 轉換。
+- 上限 16 buffers（包括 original）、總計 1,048,576 cells（4 MiB cell payload），屬本專案 budget。尺寸須為正 i16 範圍；checked counters／總量及 fallible Vec allocation 先通過，再提交狀態。ID 單調不重用；關閉回收 cell budget。
+- Output objects 綁建立當時 active screen，share checks 只比較同 screen；舊 handles 唔隨 active 改指向。最後一個 host object 釋放先回收 screen，OS duplicates 共用原 token。Original screen 依上游固定 RW／share3 引用保留；active 被關閉時選最新建立而仍存活嘅 screen。
+- NEW_OUTPUT 解 flags，依固定上游只容許 bit 0；BitmapInfoLength／Usage 保留 framing 並沿用上游忽略行為。SetActive `0x02000002` 要 WRITE output，成功回 empty completion。無效／欠權／超限結果明確失敗；CREATE completion 失敗沿用 object close 回滾。
+- [Microsoft CreateConsoleScreenBuffer](https://learn.microsoft.com/en-us/windows/console/createconsolescreenbuffer) 指定新 buffer 使用 active window size／default attributes。今次 probe 初始 viewport 固定 80×25、attributes 7，buffer 與 viewport 尚未分離；cursor／attributes API、screen-info／cell I/O、resize、VT 輸出依 TASK-258–273 另行交付。原生 fixture 以不同 share 行為觀察 active identity，唔以畫面或 screen-info 查詢冒充已交付內容。
+- Windows build 26100.7462 原生 lifecycle 通過；Microsoft ConPTY 差異 probe 確認相同 sharing／last-close fallback。無效 flags=2／NULL 在兩個 hosts 都令 client AV；native fixture 改用實測正常拒絕 OS87 嘅 flags=4，pure tests 仍驗 flags=2 拒絕。無加入 Microsoft runtime fallback，其他 Windows build 未驗。
 
 ## TASK-251 接入 probe（現已搬入套件）
 

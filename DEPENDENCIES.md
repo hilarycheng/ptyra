@@ -793,6 +793,13 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - Microsoft ConPTY reference probe 只作差異校準，無接入 Rust host 或加入 runtime fallback。Build 26100.7462 實測 duplicate desired READ 不會令原 RW Console object 拒寫；獨立 READ-only open 及其 duplicate 仍拒寫。完整 process security 屬 TASK-297，唔宣稱本次測試證明安全隔離。
 - 無 Linux／WSL、全域設定、使用者 Clipboard、Ptyra runtime 或公開 API 變更。標準 handles 真 inheritance 已驗，額外 CREATE_OBJECT 跨代 inheritance 只由 fake driver aliases 覆蓋，未作原生多代驗收。
 
+# Windows Console screen buffers — TASK-257（2026-12-10）
+
+- 無新增 dependencies、features 或 lock 變更；沿用 Windows x64 native tests bindings。既有 alacritty Terminal／Cell 不足以無損保存 Win32 UTF-16 unit／WORD 及任意多個持久 buffers，Ptyra wrapper 亦綁 App 狀態；重用評估見 `rust-console/README.md` TASK-257。
+- `screens.rs` 禁止 unsafe；最多 16 buffers／總共 1,048,576 個 4-byte cells，先做尺寸／總量／counter checks，再以 try_reserve_exact 配置，失敗不提交新 screen。Object share／引用按 buffer identity，original pin 及 active close fallback 依固定 upstream ObjectHeader／ObjectHandle／screenInfo。
+- 新 Win32 呼叫只在隔離 native fixture：CreateConsoleScreenBuffer／SetConsoleActiveScreenBuffer、duplicate／close 由 OwnedHandle 管理，不新增 runtime FFI。只建立自己嘅 Console handles，無互動視窗、全域設定或 payload log；測試失敗只寫固定 metadata。
+- Runtime 保留固定 probe viewport／modes／UTF-8 及輸出 sink；完整 screen-info／cell I/O／cursor／resize 不是本 TASK。沒有 Linux／WSL 或 Ptyra runtime 修改，既有 RustSec 刷新及原生 completion failure 故障注入限制保留。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

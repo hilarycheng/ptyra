@@ -13,3 +13,5 @@ mod objects;
 mod pending;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod protocol;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod screens;
