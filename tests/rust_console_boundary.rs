@@ -58,25 +58,31 @@ fn independent_package(manifest: &toml::Table) -> Result<(), &'static str> {
         "cfg(all(target_os = \"windows\", target_arch = \"x86_64\"))",
     ]
     .contains(&target.as_str())
-        || settings.as_table().is_none_or(|table| table.len() != 1)
+        || settings.as_table().is_none_or(|table| {
+            !table.contains_key("dependencies")
+                || table
+                    .keys()
+                    .any(|key| !["dependencies", "dev-dependencies"].contains(&key.as_str()))
+        })
     {
         return Err("unexpected platform or dependency section");
     }
-    let dependencies = settings
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .filter(|dependencies| dependencies.len() == 1)
-        .ok_or("unexpected native dependency")?;
-    let windows = dependencies
-        .get("windows-sys")
-        .and_then(toml::Value::as_table)
-        .ok_or("missing Windows bindings")?;
-    if windows.get("version").and_then(toml::Value::as_str) != Some("=0.61.2")
-        || windows
-            .keys()
-            .any(|key| !["version", "default-features", "features"].contains(&key.as_str()))
-    {
-        return Err("native dependency must not inherit or rename another package");
+    for dependencies in settings.as_table().unwrap().values() {
+        let dependencies = dependencies
+            .as_table()
+            .filter(|dependencies| dependencies.len() == 1)
+            .ok_or("unexpected native dependency")?;
+        let windows = dependencies
+            .get("windows-sys")
+            .and_then(toml::Value::as_table)
+            .ok_or("missing Windows bindings")?;
+        if windows.get("version").and_then(toml::Value::as_str) != Some("=0.61.2")
+            || windows
+                .keys()
+                .any(|key| !["version", "default-features", "features"].contains(&key.as_str()))
+        {
+            return Err("native dependency must not inherit or rename another package");
+        }
     }
     Ok(())
 }
@@ -112,4 +118,56 @@ fn rust_console_build_boundary_has_no_ptyra_dependency() {
         .unwrap();
     windows.insert("workspace".into(), true.into());
     assert!(independent_package(&inherited).is_err());
+
+    let mut runtime_only = manifest.clone();
+    runtime_only["target"]
+        .as_table_mut()
+        .unwrap()
+        .iter_mut()
+        .next()
+        .unwrap()
+        .1
+        .as_table_mut()
+        .unwrap()
+        .remove("dev-dependencies");
+    independent_package(&runtime_only).unwrap();
+    for injected in [
+        "ptyra = { path = \"..\" }",
+        "renamed = { package = \"ptyra\", path = \"..\" }",
+        "windows-sys = { version = \"=0.61.2\", package = \"ptyra\" }",
+        "windows-sys = { version = \"=0.61.2\", workspace = true }",
+        "windows-sys = { version = \"=0.61.2\", path = \"..\" }",
+        "windows-sys = { version = \"*\" }",
+    ] {
+        let mut dependent = manifest.clone();
+        let settings = dependent["target"]
+            .as_table_mut()
+            .unwrap()
+            .iter_mut()
+            .next()
+            .unwrap()
+            .1
+            .as_table_mut()
+            .unwrap();
+        settings.insert(
+            "dev-dependencies".into(),
+            toml::Value::Table(injected.parse().unwrap()),
+        );
+        assert!(independent_package(&dependent).is_err(), "{injected}");
+    }
+    let mut build = runtime_only;
+    let settings = build["target"]
+        .as_table_mut()
+        .unwrap()
+        .iter_mut()
+        .next()
+        .unwrap()
+        .1
+        .as_table_mut()
+        .unwrap();
+    settings.insert(
+        "build-dependencies".into(),
+        settings["dependencies"].clone(),
+    );
+    assert!(independent_package(&build).is_err());
 }

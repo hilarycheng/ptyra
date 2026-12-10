@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄包含 TASK-250–255 嘅相容性清單、獨立 Rust 套件、原生接入、handle ownership、有界 request／reply 及多 client 斷線隔離。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
+此目錄包含 TASK-250–256 嘅相容性清單、獨立 Rust 套件、原生接入、handle ownership、有界 request／reply、多 client 斷線隔離及 Console object 路由。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -40,7 +40,7 @@ RustSec 沿用 TASK-228 嘅完整 [snapshot 05e4504](https://github.com/RustSec/
 ## TASK-254 有界 request／reply
 
 - 私有 `src/protocol.rs` 使用 `forbid(unsafe_code)`：40-byte x64 descriptor 逐欄 little-endian 解碼，接受未對齊 byte slice；驗 input／output ≤64 KiB、reserved、完整 payload、API layer／opcode／結構尺寸、UTF-16 byte alignment、CONNECT 字串容量及終止符。ConDrv 冇獨立 version 欄位，未知 ABI 由上述尺寸／API 邊界拒絕。
-- Process／object 只係 opaque 整數 token。原生 adapter 先核對 CONNECT PID／TID 或既有 session token，再配置有界 payload；decoder 驗證後先執行 typed command。TASK-255 已改為每 client 獨立 tokens；仍只提供兩個標準 object 子集，完整 access／inheritance 模型留待 TASK-256。
+- Process／object 只係 opaque 整數 token。原生 adapter 先核對 CONNECT PID／TID 或既有 session token，再配置有界 payload；decoder 驗證後先執行 typed command。TASK-255 分配每 client 獨立 defaults；TASK-256 另外查 object table，配合 ConDrv 管理額外 Console handles。
 - READ_IO 可以帶 inline bytes，唔要求恰好 40 bytes；READ_INPUT 按 request ID／絕對 offset 取得完整 input，空 input 跳過。沿用上游成功契約，唔將其未使用嘅 `cbWritten` 當成串流短讀。測試拒絕截斷／多餘 payload，未注入 driver 回報成功但只寫部分 buffer 嘅故障。
 - Reply 先驗證 output 長度及各 API 嘅 Information 語義，再由 adapter 建立本地 FFI pointers；input range 使用 checked conversion／addition，FFI layout 有 size／offset asserts。RawWrite／WriteConsole 嘅 Information 係消耗 input bytes，可以大過 reply 大小，錯誤時亦保留合法 partial progress；Unicode 消耗量須為偶數。WriteConsole 輸入 NumBytes 係 OUT 欄位，唔用作 input 長度。
 - 未知 verb／API 回 `STATUS_NOT_SUPPORTED` 後結束 probe；畸形 payload 回 `STATUS_INVALID_PARAMETER` 後結束。已識別 LANGID／screen capability 查詢繼續回 unsupported，保留 loader／libtest 行為。Descriptor／client 身份未通過則直接失敗，唔使用未驗證 request 作成功回覆。
@@ -49,13 +49,22 @@ Wire 來源為固定上游 [condrv.h](https://github.com/microsoft/terminal/blob
 
 ## TASK-255 client 連接及斷線
 
-- 私有 `src/clients.rs` 禁止 unsafe；每個預先登記嘅 PID／TID 分配三個單調、不重用嘅 process／input／output tokens。重複 CONNECT、未知身份、跨 client object、已斷線 token 同過期 reply 都拒絕。
+- 私有 `src/clients.rs` 禁止 unsafe；每個預先登記嘅 PID／TID 分配三個單調、不重用嘅 process／input／output tokens。重複 CONNECT、未知身份、已斷線 process token 同過期 reply 都拒絕；TASK-256 object lookup 容許 ConDrv 合法傳入嘅共享 object token。
 - Registry 最多 16 clients、256 一般 pending requests，另為每 client 保留一個 DISCONNECT 控制槽。Reply 必須同時匹配 owner、request ID 及 generation；成功原生 completion 後先移除 ticket。重用 request ID 唔會接受舊 ticket。
 - DISCONNECT 撤銷該 client 同其他自身 pending，保留 DISCONNECT 自己嘅 reply ticket；其他 client 嘅 pending／tokens 不變。已撤銷請求嘗試回 `STATUS_THREAD_IS_TERMINATING`，沿用上游 WaitBlock 對斷線 pipe completion 失敗嘅處理；唔以 server-wide CancelIoEx 清另一 client 嘅工作。
 - `probe::run_pair(args)` 使用同一 ConDrv server 啟動兩個受控 native clients。Request barrier 令 A、B 同時有 pending GetMode；先放行 A，待 A 正常 DISCONNECT 完成後先回 B，再要求 B 提交新 GetMode 並正常退出。`PairReport::verify` 核對上述證據及不同 PID；沿用 `run` 嘅隔離 executable／child args contract。
 - Fake tests 驗自身取消、跨 owner／ID／generation 拒絕、queue 滿時斷線及 counter overflow。原生測試驗 B pending 跨過 A 正常斷線；未注入 A 有 native pending 時被強制終止嘅競態。Child ownership／abort 只涉及 probe 自行建立嘅最多兩個 processes。
 
-此係受控 client registry，未實作任意 process attach、完整 handle access／inheritance、process groups 或完整 Console runtime。所有限制及完成狀態以根 `TASKS.md`／`VERIFICATION.md` 為準。
+此係受控 client registry，未實作任意 process attach、process groups 或完整 Console runtime。Console handle 路由見 TASK-256；所有限制及完成狀態以根 `TASKS.md`／`VERIFICATION.md` 為準。
+
+## TASK-256 Console object 及標準串流
+
+- 私有 `src/objects.rs` 禁止 unsafe，最多 1024 objects。Process defaults 用低半 tokens、隨 DISCONNECT 清理；CREATE_OBJECT 用高半單調 tokens，只喺 driver 最終 CLOSE 後移除。DuplicateHandle／inheritance 無獨立 wire verb，唔喺 host 假造 OS handle refcount。
+- CREATE_OBJECT 驗 12-byte type／share／access；成功 token 放 Information，payload 空，completion 失敗會回滾。NEW_OUTPUT 類型保留 24-byte framing 並回 Unsupported，screen buffer 實作屬 TASK-257。CLOSE_OBJECT 用獨立、有界 driver ticket，容許 Process=0，仍核對 request ID／generation 同 object existence。
+- Object lookup 先驗完整 access mask 再驗 input／output kind；GetMode 要 READ、WriteConsole／raw write 要 output＋WRITE。Share mode 按固定上游作雙向衝突檢查；global queries 保留 object=0。Access／handle 錯誤回覆後繼續服務。
+- Native fixture 驗標準 handles 繼承、CONIN$／CONOUT$、duplicate 後關原 handle、readonly duplicate 保留拒寫、readonly／writeonly、closed handle、stdout→pipe／file bytes 往返，以及重導時 stdin／stderr 同 CONOUT$ 仍可用。只改隔離 child 嘅標準 handle，暫存資料檔使用 delete-on-close；失敗診斷只寫固定 fixture 嘅錯誤 metadata。
+- Windows 11 24H2 build 26100.7462 嘅 Microsoft ConPTY 差異 probe 確認：RW Console object duplicate 即使要求 READ，WriteConsoleW 仍成功；另行 READ-only 開啟則拒寫。CONOUT$ share=0 仍開啟成功，Rust host 觀測 wire share=3。GetConsoleMode 對 pipe／file 回 OS6，WriteConsoleW 分別回 OS1／OS6；正式 fixture 按實測驗證，唔將 duplicate desired access 當安全隔離。
+- 僅 native tests 額外啟用現有 windows-sys 嘅 FileSystem／Pipes bindings；library／獨立 consumer 保留原五組 features，無新 crate 版本或 lock 變更。額外 object 跨代繼承、完整 process tree／screen buffers／可變 modes 尚未驗收。
 
 ## TASK-251 接入 probe（現已搬入套件）
 

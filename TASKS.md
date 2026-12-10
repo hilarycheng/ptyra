@@ -1337,10 +1337,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續下一個 TASK；原 FAIL 及強制終止 native pending client 競態限制保留。
 
-- [ ] **TASK-256 — 路由 Console handle 及標準串流**
+- [x] **TASK-256 — 路由 Console handle 及標準串流**
   - **Dependencies:** `TASK-255` | **Unit Test:** `rust_console_object_handles_preserve_access_and_inheritance`
   - **Done:** 實作 console input／output object 查找、存取權、duplicate／inheritance 及標準 handle 路由；區分 console handle 同已重導 pipe／file，保留無效 handle 錯誤。
   - **Source / verification:** object table／fake process fixtures；原生 inheritance、CONIN$／CONOUT$、redirect 場景。
+  - **Execution 2026-12-10:** Dependency TASK-255 已 `[x]`／commit `f5f4d84`。新增有界 object table、CREATE／driver CLOSE、access／kind／share checks；duplicate／inherit 引用由 ConDrv 管理。指定測試及 wire／registry／套件邊界修正均先 RED 後 PASS。Windows Console 35 library＋5 integration PASS；native 驗標準 handles 繼承、CONIN$／CONOUT$、duplicate 關原後存活及 readonly 拒寫、pipe／file 重導。Microsoft ConPTY 校準 duplicate desired access、share=0 及重導錯誤。Windows workspace 343 PASS、1 既有 Clipboard station FAIL（OS error 5）、6 ignored；獨立 consumer、workspace／consumer fmt／Clippy PASS。額外 created object 跨代 inheritance 未作原生驗收；保留 `[ ]` 等本 TASK 環境豁免及完成標記批准，詳見 `VERIFICATION.md` TASK-256。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續 TASK-257；原 FAIL 及額外 object 原生跨代 inheritance 等限制保留。
 
 - [ ] **TASK-257 — 建立有界 screen buffer 狀態**
   - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_screen_buffers_are_bounded_and_isolated`

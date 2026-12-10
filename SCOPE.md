@@ -63,6 +63,7 @@ Ptyra 要解決四個實際問題：
 
 - 2026-12-10 使用者批准記錄及拆分 TASK：目標係用 Rust 重現固定版本嘅完整 OpenConsole，獨立放於 `rust-console/`，再供 Ptyra 及其他程式重用；唔係只包裝 Microsoft binary。今次未批准實作、編譯、測試或發布。
 - 同日後續已明確批准 TASK-250–255 實作及測試；TASK-250 上游盤點新增 TASK-290–304，只記錄缺口，未批准該批實作。完成狀態仍按 TASK 規則確認。
+- TASK-255 驗收後，使用者再批准完成標記、提交及繼續下一個 TASK，授權 TASK-256 Windows Console handle／標準串流實作及驗證；唔擴及 TASK-257 或 Linux。
 - 先盤點完整 API／host／VT／傳統視窗表面，並驗證 Windows native console transport 接入；私有介面可行性未確認，唔保證完整替代。缺項須繼續拆成 TASK，唔以 headless 子集冒充完成。
 - 完整重寫包含獨立傳統 Console 視窗；Ptyra 現有 UI／Linux 路徑保持原有邊界。Windows OS APIs／driver 仍為依賴；parser 優先重用現有 Rust 元件，唔自動授權另寫完整 ANSI parser。
 - `TASK-248` 自帶 Microsoft OpenConsole 與本組分開；現有後端及 packaging 依賴暫不切換，待 `TASK-289` 提出具體遷移。TASK 狀態、Dependencies、測試名稱及完成條件以 `TASKS.md` 為準。

@@ -28,11 +28,21 @@ pub(crate) struct Descriptor {
 pub(crate) enum Command<'a> {
     Connect,
     Disconnect,
+    Create {
+        object_type: u32,
+        share: u32,
+        access: u32,
+    },
     Close,
     RawWrite(&'a [u8]),
-    GetCodePage { arguments: [u8; 8] },
+    GetCodePage {
+        arguments: [u8; 8],
+    },
     GetMode,
-    WriteConsole { arguments: [u8; 8], data: &'a [u8] },
+    WriteConsole {
+        arguments: [u8; 8],
+        data: &'a [u8],
+    },
     Unsupported,
 }
 
@@ -94,7 +104,8 @@ impl Descriptor {
         Ok(length)
     }
 
-    pub(crate) fn request(self, payload: &[u8], tokens: Tokens) -> io::Result<Request<'_>> {
+    pub(crate) fn request(self, payload: &[u8]) -> io::Result<Request<'_>> {
+        // Object 係 driver opaque token；存取權與種類由 object table 驗證。
         require(
             self.input <= MAX_PAYLOAD
                 && self.output <= MAX_PAYLOAD
@@ -115,16 +126,23 @@ impl Descriptor {
                 require(self.input == 0 && self.output == 0)?;
                 Command::Disconnect
             }
+            3 => {
+                require(self.input >= 12 && self.output == 0)?;
+                let object_type = u32::from_le_bytes(payload[..4].try_into().unwrap());
+                // NEW_OUTPUT 另帶 12-byte screen body；只驗 framing，功能由 table 回 Unsupported。
+                require(self.input == if object_type == 3 { 24 } else { 12 })?;
+                Command::Create {
+                    object_type,
+                    share: u32::from_le_bytes(payload[4..8].try_into().unwrap()),
+                    access: u32::from_le_bytes(payload[8..12].try_into().unwrap()),
+                }
+            }
             4 => {
-                require(
-                    self.input == 0
-                        && self.output == 0
-                        && [tokens.input, tokens.output].contains(&self.object),
-                )?;
+                require(self.input == 0 && self.output == 0)?;
                 Command::Close
             }
             5 => {
-                require(self.output == 0 && self.object == tokens.output)?;
+                require(self.output == 0)?;
                 Command::RawWrite(payload)
             }
             7 => {
@@ -141,21 +159,11 @@ impl Descriptor {
                         Command::GetCodePage { arguments }
                     }
                     0x01000001 => {
-                        require(
-                            size == 4
-                                && self.input == 12
-                                && self.output == 4
-                                && [tokens.input, tokens.output].contains(&self.object),
-                        )?;
+                        require(size == 4 && self.input == 12 && self.output == 4)?;
                         Command::GetMode
                     }
                     0x01000006 => {
-                        require(
-                            size == 8
-                                && self.input >= 16
-                                && self.output == 8
-                                && self.object == tokens.output,
-                        )?;
+                        require(size == 8 && self.input >= 16 && self.output == 8)?;
                         let arguments: [u8; 8] = payload[8..16].try_into().unwrap();
                         let data = &payload[16..];
                         require(
@@ -171,12 +179,7 @@ impl Descriptor {
                         Command::Unsupported
                     }
                     0x02000007 => {
-                        require(
-                            size == 92
-                                && self.input == 100
-                                && self.output == 92
-                                && self.object == tokens.output,
-                        )?;
+                        require(size == 92 && self.input == 100 && self.output == 92)?;
                         Command::Unsupported
                     }
                     _ => {
@@ -225,6 +228,7 @@ impl Request<'_> {
         if !(failure && information == 0 && data.is_empty()) {
             require(match &self.command {
                 Command::Connect => !failure && data.len() == 24 && information == 24,
+                Command::Create { .. } => !failure && data.is_empty() && information != 0,
                 Command::Disconnect | Command::Close => {
                     !failure && data.is_empty() && information == 0
                 }
@@ -330,17 +334,16 @@ mod tests {
 
         let payload = api_payload(0x01000001, &[0; 4], &[]);
         for length in 0..payload.len() {
-            invalid(value.request(&payload[..length], TEST_TOKENS));
+            invalid(value.request(&payload[..length]));
         }
         for length in 0..8 {
             invalid(
-                descriptor(7, length as u32, 4, TEST_TOKENS.output)
-                    .request(&payload[..length], TEST_TOKENS),
+                descriptor(7, length as u32, 4, TEST_TOKENS.output).request(&payload[..length]),
             );
         }
         let mut extra = payload.clone();
         extra.push(0);
-        invalid(value.request(&extra, TEST_TOKENS));
+        invalid(value.request(&extra));
         for value in [
             Descriptor { input: 11, ..value },
             Descriptor { output: 3, ..value },
@@ -349,15 +352,15 @@ mod tests {
                 ..value
             },
         ] {
-            invalid(value.request(&payload, TEST_TOKENS));
+            invalid(value.request(&payload));
         }
         for size in [0u32, 3, 5, u32::MAX] {
             let mut malformed = payload.clone();
             malformed[4..8].copy_from_slice(&size.to_le_bytes());
-            invalid(value.request(&malformed, TEST_TOKENS));
+            invalid(value.request(&malformed));
         }
         assert!(matches!(
-            value.request(&payload, TEST_TOKENS).unwrap().command,
+            value.request(&payload).unwrap().command,
             Command::GetMode
         ));
     }
@@ -417,99 +420,81 @@ mod tests {
     }
 
     #[test]
-    fn requests_reject_unknown_and_wrong_kind_object_tokens() {
-        let mode = descriptor(7, 12, 4, TEST_TOKENS.input);
-        let payload = api_payload(0x01000001, &[0; 4], &[]);
-        for object in [0, u64::MAX, TEST_TOKENS.output + 1] {
-            invalid(Descriptor { object, ..mode }.request(&payload, TEST_TOKENS));
-        }
-        invalid(descriptor(5, 0, 0, TEST_TOKENS.input).request(&[], TEST_TOKENS));
-        invalid(descriptor(4, 0, 0, u64::MAX).request(&[], TEST_TOKENS));
-    }
-
-    #[test]
-    fn requests_validate_objects_against_the_attached_client_tokens() {
-        let first = Tokens {
-            process: 11,
-            input: 12,
-            output: 13,
-        };
-        let second = Tokens {
-            process: 21,
-            input: 22,
-            output: 23,
-        };
-        for (function, payload, output, input_object) in [
-            (4, vec![], 0, true),
-            (4, vec![], 0, false),
-            (5, vec![0x41], 0, false),
-            (7, api_payload(0x01000001, &[0; 4], &[]), 4, true),
-            (7, api_payload(0x01000001, &[0; 4], &[]), 4, false),
-            (7, api_payload(0x01000006, &[0; 8], &[0x41]), 8, false),
-            (7, api_payload(0x02000007, &[0; 92], &[]), 92, false),
+    fn object_requests_decode_opaque_tokens_for_table_validation() {
+        for (function, payload, output) in [
+            (4, vec![], 0),
+            (5, vec![0x41], 0),
+            (7, api_payload(0x01000001, &[0; 4], &[]), 4),
+            (7, api_payload(0x01000006, &[0; 8], &[0x41]), 8),
+            (7, api_payload(0x02000007, &[0; 92], &[]), 92),
         ] {
-            let value = Descriptor {
-                process: first.process,
-                ..descriptor(
-                    function,
-                    payload.len() as u32,
-                    output,
-                    if input_object {
-                        first.input
-                    } else {
-                        first.output
-                    },
-                )
-            };
-            assert!(value.request(&payload, first).is_ok());
-            invalid(value.request(&payload, second));
-            let value = Descriptor {
-                process: second.process,
-                object: if input_object {
-                    second.input
-                } else {
-                    second.output
-                },
-                ..value
-            };
-            assert!(value.request(&payload, second).is_ok());
-            invalid(value.request(&payload, first));
-        }
-        for tokens in [first, second] {
-            for (api, size) in [(0x01000000, 8), (0x01000008, 2)] {
-                let payload = api_payload(api, &vec![0; size], &[]);
-                let value = Descriptor {
-                    process: tokens.process,
-                    ..descriptor(7, payload.len() as u32, size as u32, 0)
-                };
-                assert!(value.request(&payload, tokens).is_ok());
-                invalid(
-                    Descriptor {
-                        object: tokens.output,
-                        ..value
-                    }
-                    .request(&payload, tokens),
-                );
+            for object in [0, TEST_TOKENS.input, TEST_TOKENS.output, 900, u64::MAX] {
+                let value = descriptor(function, payload.len() as u32, output, object);
+                let request = value.request(&payload).unwrap();
+                assert_eq!(request.descriptor.object, object);
             }
         }
     }
 
     #[test]
+    fn global_queries_still_require_no_object_token() {
+        for (api, size) in [(0x01000000, 8), (0x01000008, 2)] {
+            let payload = api_payload(api, &vec![0; size], &[]);
+            let value = descriptor(7, payload.len() as u32, size as u32, 0);
+            assert!(value.request(&payload).is_ok());
+            for object in [TEST_TOKENS.input, TEST_TOKENS.output, u64::MAX] {
+                invalid(Descriptor { object, ..value }.request(&payload));
+            }
+        }
+    }
+
+    #[test]
+    fn create_objects_decode_bounded_fields_and_reply_with_information_token() {
+        for object_type in [0u32, 1, 2, 3, 4, u32::MAX] {
+            let length = if object_type == 3 { 24 } else { 12 };
+            let mut payload = vec![0; length];
+            payload[..4].copy_from_slice(&object_type.to_le_bytes());
+            payload[4..8].copy_from_slice(&3u32.to_le_bytes());
+            payload[8..12].copy_from_slice(&0xc0000000u32.to_le_bytes());
+            payload[12..].fill(0xff);
+            let value = descriptor(3, length as u32, 0, 0);
+            let request = value.request(&payload).unwrap();
+            assert!(matches!(
+                request.command,
+                Command::Create { object_type: decoded, share: 3, access: 0xc0000000 }
+                    if decoded == object_type
+            ));
+            let reply = request.reply(0, 900, &[]).unwrap();
+            assert_eq!((reply.information, reply.data.len()), (900, 0));
+            invalid(request.reply(0, 0, &[]));
+            invalid(request.reply(0, 900, &[0]));
+            invalid(request.reply(0xc0070005, 900, &[]));
+            assert!(request.reply(0xc0070005, 0, &[]).is_ok());
+            for truncated in 0..length {
+                invalid(descriptor(3, truncated as u32, 0, 0).request(&payload[..truncated]));
+            }
+            invalid(descriptor(3, length as u32, 1, 0).request(&payload));
+            let mut extra = payload.to_vec();
+            extra.push(0);
+            invalid(descriptor(3, extra.len() as u32, 0, 0).request(&extra));
+        }
+    }
+
+    #[test]
     fn unknown_opcode_layer_and_abi_are_explicit_failures() {
-        for function in [0, 3, 6, 8, u32::MAX] {
-            unsupported(descriptor(function, 0, 0, TEST_TOKENS.output).request(&[], TEST_TOKENS));
+        for function in [0, 6, 8, u32::MAX] {
+            unsupported(descriptor(function, 0, 0, TEST_TOKENS.output).request(&[]));
         }
         for api in [0u32, 0x00000001, 0x04000000, 0x01ffffff, u32::MAX] {
             let payload = api_payload(api, &[0; 4], &[]);
             unsupported(
-                descriptor(7, payload.len() as u32, 4, TEST_TOKENS.output)
-                    .request(&payload, TEST_TOKENS),
+                descriptor(7, payload.len() as u32, 4, TEST_TOKENS.output).request(&payload),
             );
         }
         for (api, length, object) in [(0x01000008, 2, 0), (0x02000007, 92, TEST_TOKENS.output)] {
             let payload = api_payload(api, &vec![0; length], &[]);
             let value = descriptor(7, payload.len() as u32, length as u32, object);
-            let request = value.request(&payload, TEST_TOKENS).unwrap();
+            let request = value.request(&payload).unwrap();
             assert!(matches!(request.command, Command::Unsupported));
             assert!(request.reply(0xc00000bb, 0, &[]).is_ok());
             invalid(request.reply(0, 0, &[]));
@@ -518,26 +503,24 @@ mod tests {
                     output: length as u32 + 1,
                     ..value
                 }
-                .request(&payload, TEST_TOKENS),
+                .request(&payload),
             );
             invalid(
                 Descriptor {
                     input: payload.len() as u32 - 1,
                     ..value
                 }
-                .request(&payload, TEST_TOKENS),
+                .request(&payload),
             );
-            invalid(
-                Descriptor {
-                    object: if object == 0 {
-                        TEST_TOKENS.output
-                    } else {
-                        TEST_TOKENS.input
-                    },
-                    ..value
-                }
-                .request(&payload, TEST_TOKENS),
-            );
+            if object == 0 {
+                invalid(
+                    Descriptor {
+                        object: TEST_TOKENS.output,
+                        ..value
+                    }
+                    .request(&payload),
+                );
+            }
         }
     }
 
@@ -546,35 +529,35 @@ mod tests {
         let value = descriptor(1, 1340, 24, 202);
         let payload = [0; 1340];
         assert!(matches!(
-            value.request(&payload, TEST_TOKENS).unwrap().command,
+            value.request(&payload).unwrap().command,
             Command::Connect
         ));
         for (offset, capacity) in [(34, 522), (558, 256), (816, 522)] {
             for length in [1, capacity, u16::MAX as usize] {
                 let mut malformed = payload;
                 malformed[offset..offset + 2].copy_from_slice(&(length as u16).to_le_bytes());
-                invalid(value.request(&malformed, TEST_TOKENS));
+                invalid(value.request(&malformed));
             }
             let mut maximum = payload;
             let length = capacity - 2;
             maximum[offset..offset + 2].copy_from_slice(&(length as u16).to_le_bytes());
             maximum[offset + 2..offset + 2 + length].fill(0x41);
-            assert!(value.request(&maximum, TEST_TOKENS).is_ok());
+            assert!(value.request(&maximum).is_ok());
             maximum[offset + 2 + length] = 1;
-            invalid(value.request(&maximum, TEST_TOKENS));
+            invalid(value.request(&maximum));
             let mut missing_terminator = payload;
             missing_terminator[offset + 2] = 1;
-            invalid(value.request(&missing_terminator, TEST_TOKENS));
+            invalid(value.request(&missing_terminator));
         }
         invalid(
             Descriptor {
                 output: 23,
                 ..value
             }
-            .request(&payload, TEST_TOKENS),
+            .request(&payload),
         );
-        invalid(descriptor(2, 1, 0, 0).request(&[0], TEST_TOKENS));
-        invalid(descriptor(2, 0, 1, 0).request(&[], TEST_TOKENS));
+        invalid(descriptor(2, 1, 0, 0).request(&[0]));
+        invalid(descriptor(2, 0, 1, 0).request(&[]));
     }
 
     #[test]
@@ -585,7 +568,7 @@ mod tests {
             arguments[4] = unicode;
             let payload = api_payload(0x01000006, &arguments, &[0x41, 0]);
             let request = descriptor(7, payload.len() as u32, 8, TEST_TOKENS.output)
-                .request(&payload, TEST_TOKENS)
+                .request(&payload)
                 .unwrap();
             match request.command {
                 Command::WriteConsole {
@@ -602,20 +585,17 @@ mod tests {
             let mut arguments = [0; 8];
             arguments[4] = unicode;
             let payload = api_payload(0x01000006, &arguments, data);
-            invalid(
-                descriptor(7, payload.len() as u32, 8, TEST_TOKENS.output)
-                    .request(&payload, TEST_TOKENS),
-            );
+            invalid(descriptor(7, payload.len() as u32, 8, TEST_TOKENS.output).request(&payload));
         }
         let truncated = api_payload(0x01000006, &[0; 8], &[]);
-        invalid(descriptor(7, 15, 8, TEST_TOKENS.output).request(&truncated[..15], TEST_TOKENS));
+        invalid(descriptor(7, 15, 8, TEST_TOKENS.output).request(&truncated[..15]));
         for direction in [0, 1, 2] {
             let mut arguments = [0; 8];
             arguments[4] = direction;
             let payload = api_payload(0x01000000, &arguments, &[]);
-            let result = descriptor(7, 16, 8, 0).request(&payload, TEST_TOKENS);
-            invalid(descriptor(7, 15, 8, 0).request(&payload, TEST_TOKENS));
-            invalid(descriptor(7, 16, 8, TEST_TOKENS.output).request(&payload, TEST_TOKENS));
+            let result = descriptor(7, 16, 8, 0).request(&payload);
+            invalid(descriptor(7, 15, 8, 0).request(&payload));
+            invalid(descriptor(7, 16, 8, TEST_TOKENS.output).request(&payload));
             if direction == 2 {
                 invalid(result);
             } else {
@@ -629,9 +609,7 @@ mod tests {
 
     #[test]
     fn replies_bound_payload_and_information_by_operation() {
-        let connect = descriptor(1, 1340, 24, 202)
-            .request(&[0; 1340], TEST_TOKENS)
-            .unwrap();
+        let connect = descriptor(1, 1340, 24, 202).request(&[0; 1340]).unwrap();
         let reply = connect.reply(0, 24, &[0; 24]).unwrap();
         assert_eq!(
             (reply.id, reply.status, reply.information, reply.data.len()),
@@ -649,7 +627,7 @@ mod tests {
         ] {
             let payload = api_payload(api, &arguments, &[]);
             let request = descriptor(7, payload.len() as u32, output, object)
-                .request(&payload, TEST_TOKENS)
+                .request(&payload)
                 .unwrap();
             assert!(request.reply(0, 0, &arguments).is_ok());
             invalid(request.reply(0, 1, &arguments));
@@ -659,7 +637,7 @@ mod tests {
 
         for function in [2, 4] {
             let request = descriptor(function, 0, 0, TEST_TOKENS.output)
-                .request(&[], TEST_TOKENS)
+                .request(&[])
                 .unwrap();
             assert!(request.reply(0, 0, &[]).is_ok());
             invalid(request.reply(0, 1, &[]));
@@ -667,7 +645,7 @@ mod tests {
         }
 
         let request = descriptor(5, 3, 0, TEST_TOKENS.output)
-            .request(&[1, 2, 3], TEST_TOKENS)
+            .request(&[1, 2, 3])
             .unwrap();
         for status in [0, 0xc00000bb] {
             assert!(request.reply(status, 2, &[]).is_ok());
@@ -679,7 +657,7 @@ mod tests {
         arguments[4] = 1;
         let payload = api_payload(0x01000006, &arguments, &[0x41, 0, 0x42, 0]);
         let request = descriptor(7, payload.len() as u32, 8, TEST_TOKENS.output)
-            .request(&payload, TEST_TOKENS)
+            .request(&payload)
             .unwrap();
         arguments[..4].copy_from_slice(&2u32.to_le_bytes());
         for status in [0, 0xc00000bb] {
@@ -699,7 +677,7 @@ mod tests {
         arguments[4] = 0;
         let payload = api_payload(0x01000006, &arguments, &[0; 16]);
         let request = descriptor(7, payload.len() as u32, 8, TEST_TOKENS.output)
-            .request(&payload, TEST_TOKENS)
+            .request(&payload)
             .unwrap();
         assert!(request.reply(0xc00000bb, 1, &arguments).is_ok());
         // 有效消耗量可以大過 8-byte reply，但唔可以超過 input payload。

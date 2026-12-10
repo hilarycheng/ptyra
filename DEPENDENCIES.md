@@ -785,6 +785,14 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - 無新增 FFI API；既有 owned process duplicate 改為最多兩個 handles，未確認 host IO 取消時只終止自己建立嘅 children，再 abort 保留 kernel buffer lifetime。正常 DISCONNECT 唔觸發 server-wide CancelIoEx。
 - 真雙 client 測試只驗正常 A 斷線後 B pending／新請求繼續，未注入強制終止 A 嘅 native pending 競態；完整 access／inheritance 屬 TASK-256。無 payload log、全域設定、Linux／WSL 或 Ptyra runtime 變更，既有 RustSec 刷新限制保留。
 
+# Windows Console object／標準串流 — TASK-256（2026-12-10）
+
+- 沿用 windows-sys =0.61.2／windows-link 0.2.1，只喺 Windows x64 dev-dependencies 啟用 FileSystem／Pipes 供 native fixture；library／consumer runtime features 不變，三份 lock 無變更。授權及 RustSec 刷新限制沿用 TASK-252，無新增 crate。
+- 私有 `objects.rs` 禁止 unsafe，最多 1024 objects；token 只作 BTreeMap key。Process-owned defaults 與 driver-owned created objects 分開清理；duplicate／inherit 引用由 ConDrv 管理。CLOSE 可無 live process，仍經獨立有界 ticket／ID／generation 及 object existence 驗證；CREATE completion 失敗回滾。
+- Native fixture 新 FFI 限於自己建立嘅 Console handles／匿名 pipe／delete-on-close 暫存檔，同步有界 buffer；OwnedHandle 接管新 handle，借用 GetStdHandle 不關閉。SetStdHandle 只改隔離 child，由 guard 還原。失敗診斷只含固定 fixture 錯誤 metadata，create_new 不覆寫既有檔案。
+- Microsoft ConPTY reference probe 只作差異校準，無接入 Rust host 或加入 runtime fallback。Build 26100.7462 實測 duplicate desired READ 不會令原 RW Console object 拒寫；獨立 READ-only open 及其 duplicate 仍拒寫。完整 process security 屬 TASK-297，唔宣稱本次測試證明安全隔離。
+- 無 Linux／WSL、全域設定、使用者 Clipboard、Ptyra runtime 或公開 API 變更。標準 handles 真 inheritance 已驗，額外 CREATE_OBJECT 跨代 inheritance 只由 fake driver aliases 覆蓋，未作原生多代驗收。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

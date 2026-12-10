@@ -1791,3 +1791,43 @@ Ready for [x]: YES（使用者明確批准 TASK-255 豁免及完成標記）
 Logs: `target/task255-client-test.log`、`target/task255-windows-tests.log`、`target/task255-windows-clippy.log`、`target/task255-consumer.log`、`target/task255-consumer-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-255 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-256；上文未提交／未勾選為批准前記錄。原 FAIL 及原生故障注入限制保留。
+- TASK-255 已提交：`f5f4d84`（`feat(console): 隔離 Windows client 連接及斷線請求`），沒有 push。
+
+# TASK-256 — Console object 及標準串流（2026-12-10）
+
+```text
+TASK: TASK-256
+Status: DONE（本 TASK 測試通過；使用者批准既有 Clipboard 環境豁免及完成標記）
+Dependencies: satisfied（TASK-255 已 [x]，commit f5f4d84）
+Changed files: rust-console/src/{lib.rs,objects.rs,clients.rs,protocol.rs,probe/native.rs},
+  rust-console/tests/object_handles.rs, rust-console/{Cargo.toml,README.md},
+  tests/rust_console_boundary.rs, SCOPE.md, DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace rust_console_object_handles_preserve_access_and_inheritance --locked --offline -j 1
+Result: PASS（先 RED：缺少 object／wire／driver-close 實作；實作後 PASS）
+Workspace tests: Windows FAIL；343 PASS、1 FAIL、6 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 35 PASS、integration 5 PASS／2 controller child helpers ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer，all-targets、-D warnings）
+Manual / Integration checks: 真 ConDrv objects／標準 inheritance／duplicates／redirects、
+  原單／雙 client／cancel regression、獨立 consumer PASS；
+  Microsoft ConPTY 差異 probe PASS，Windows 11 24H2 build 26100.7462 x64。
+Security / Privacy impact: pure object table forbid(unsafe_code)，有界、不重用 token；
+  不解參考 client pointer，native fixture 只操作自建 handles／隔離 child／暫存檔。
+Known limitations: 額外 created object 跨代 inheritance 只有 fake aliases，未作原生驗收；
+  固定 modes／UTF-8／輸出 sink，screen buffers／完整 Console 尚未交付；原生故障注入限制保留。
+Ready for [x]: YES（使用者明確批准 TASK-256 環境豁免及完成標記）
+```
+
+- 只按「繼續下一個 TASK」批准處理 TASK-256，沒有開始 TASK-257。Table 最多 1024 objects；低半 tokens 為 process-owned defaults，高半為單調、不重用嘅 driver-owned created objects。connect 先完成兩個 share checks 再加入；disconnect 只清原 owner defaults，created object 留至最後 driver CLOSE。7 項 pure tests 驗 access-before-kind、完整 mask、generic type、雙向 share、atomic failure、cap／counter overflow、fake duplicate／inherit aliases。
+- 依固定上游 `f88b209f1e57e1d8ca35977260c3cddacccaeb31` 嘅 IoDispatchers／ObjectHeader／ObjectHandle：CREATE 以 Information 回 token；completion 失敗回滾。CLOSE 不要求 live process，native 實際 Process=0，使用最多一個獨立控制 ticket，仍核對 ID／generation。Registry default token namespace 亦有溢位測試。未知／已關／錯類／欠權 object 回明確錯誤後繼續服務。
+- Decoder 與 object policy 分開：opaque token 留待 table 查找，global object=0 規則保持。CREATE type 1／2／4 exact 12 bytes；type 3 NEW_OUTPUT 含額外 screen body，exact 24 bytes，先 RED 重現舊長度拒絕再修正 framing，功能回 Unsupported 留待 TASK-257。沒有解析 client pointer 或提前實作 screen buffer。
+- `windows_rust_console_object_handles_and_redirects` controller 實際啟動 ignored child helper，驗標準 stdin／stdout／stderr 繼承、CONIN$／CONOUT$、duplicate 關原後可用、readonly duplicate 仍拒寫、writeonly mode 拒絕、wrong-kind／closed handle、stdout→匿名 pipe／暫存 file byte roundtrip。重導後 stdin／stderr 及另開 CONOUT$ 仍可用；GetConsoleMode／WriteConsoleW 失敗後 WriteFile 成功。只改本次 child，guard 還原 stdout，檔案 create_new＋delete-on-close；錯誤診斷只保存固定 fixture metadata。
+- 原生測試初始對 reduced duplicate、share=0 及 pipe 錯誤嘅假設不符，先比對本機 Microsoft CreatePseudoConsole 再校準。兩次 reference child exit 0：RW→desired READ duplicate 嘅 WriteConsoleW 仍成功；獨立 READ-only open 拒寫 OS5、WRITE-only GetMode OS5；share=0 open 成功，Rust wire 觀測 share=3；pipe／disk GetMode 均 OS6，WriteConsoleW 分別 OS1／OS6。這些係指定 OS build 嘅實測，唔宣稱 duplicate desired access 提供安全隔離。Microsoft host 只用於差異測試，Rust host 未新增 fallback。
+- Native fixture 使用現有 windows-sys 嘅 FileSystem／Pipes dev features；runtime graph／三份 lock 不變。首輪 workspace 因 boundary validator 只接受一個 dependency section 而失敗；修正為容許同樣受限嘅 target dev-dependencies，新增 Ptyra／rename／workspace／path／unpinned／build-dependencies 拒絕負例，RED→PASS。最後全量重跑只剩 Clipboard 建私人 station 嘅 `CreateWindowStationW` OS error 5；沒有 skip 或操作真 Clipboard。
+- 獨立 consumer：`cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --target-dir target/task256-consumer -j 1` PASS；host PID 10820、client PID 21352、mode_calls=2、connected／disconnected=true、exit 0。workspace／consumer fmt 及 Clippy all-targets -D warnings PASS；review 核對 close ownership、reply rollback、bounds，補上 readonly duplicate 原生測試。
+- TASK-256 未提交／未勾選，等待本 TASK 環境豁免及完成標記批准。無 Linux／WSL、release、push、workspace 外實體複製重驗或最新 RustSec 刷新；未注入 driver completion 失敗、強制終止 pending client、拒絕取消嘅真 abort，未驗額外 object 原生跨代繼承。
+
+Logs: `target/task256-{objects,protocol,registry}-red.log`、`target/task256-console-tests.log`、`target/task256-windows-tests.log`（修正前）、`target/task256-windows-tests-final.log`、`target/task256-windows-clippy-final.log`、`target/task256-consumer.log`、`target/task256-consumer-clippy.log`、`target/task256-wire-observation.log`。
+Reference：在 `target/task256-reference/` 執行 `cargo run --offline`；metadata 為 `reference-16052.txt`／`reference-27140.txt`，只屬本機驗證 artifacts。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-256 既有 Clipboard station OS error 5 環境豁免、完成標記、提交及繼續 TASK-257；上文未提交／未勾選為批准前記錄。原 FAIL 及原生跨代 inheritance／故障注入限制保留。

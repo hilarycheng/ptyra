@@ -8,6 +8,8 @@ mod clients;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod handles;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod objects;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod pending;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod protocol;

@@ -3,6 +3,7 @@
 use crate::{
     clients::{Registry, Ticket},
     handles::{self, IoStatus, ServerHandles, ServerSlot, StartupHandles, StartupSlot},
+    objects::{self, Kind, Table},
     pending::{PendingIo, finish_pending},
     protocol::{Command, Descriptor, Reply, Tokens},
 };
@@ -513,20 +514,23 @@ struct ClientState {
 fn reply_mode(
     driver: &mut Driver,
     registry: &mut Registry,
+    objects: &Table,
     state: &mut ClientState,
 ) -> io::Result<()> {
     let held = state
         .held
         .take()
         .ok_or_else(|| invalid("missing deferred mode"))?;
-    let request = held.descriptor.request(&held.payload, state.tokens)?;
+    let request = held.descriptor.request(&held.payload)?;
     if !matches!(request.command, Command::GetMode) {
         return Err(invalid("deferred command mismatch"));
     }
-    let (bit, mode) = if held.descriptor.object == state.tokens.input {
-        (1, INPUT_MODE)
-    } else {
-        (2, OUTPUT_MODE)
+    let (bit, mode) = match objects
+        .get(held.descriptor.object, objects::READ, None)
+        .map_err(|status| invalid(format!("GetMode object status={status:#x}")))?
+    {
+        Kind::Input => (1, INPUT_MODE),
+        Kind::Output => (2, OUTPUT_MODE),
     };
     driver.reply(
         registry,
@@ -552,6 +556,7 @@ pub fn run_pair(child_args: &[&str]) -> io::Result<super::PairReport> {
 fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport> {
     let mut driver = Driver::new()?;
     let mut registry = Registry::new();
+    let mut objects = Table::new();
     let mut clients = Vec::new();
     for _ in 0..if pair { 2 } else { 1 } {
         let child = spawn(&mut driver, child_args)?;
@@ -583,6 +588,13 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
         // SAFETY: 固定有界 packet，無輸入／內嵌 pointers。
         let received = unsafe { driver.ioctl(READ_IO, null(), 0, &mut packet) }?;
         let descriptor = Descriptor::decode(&packet[..received])?;
+        if descriptor.function == 4 {
+            let ticket = registry.begin_close(descriptor)?;
+            let request = descriptor.request(&[])?;
+            let status = objects.close(descriptor.object).err().unwrap_or(0);
+            driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?;
+            continue;
+        }
         let (tokens, ticket) = registry.begin(descriptor)?;
         let index = clients
             .iter()
@@ -593,7 +605,7 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
             // ConDrv 係 packet IO；READ_INPUT 按 request id／絕對 offset 讀取，唔係串流短讀。
             driver.input(descriptor, 0, &mut payload)?;
         }
-        let request = match descriptor.request(&payload, tokens) {
+        let request = match descriptor.request(&payload) {
             Ok(request) => request,
             Err(error) => {
                 let status = if error.kind() == io::ErrorKind::Unsupported {
@@ -605,8 +617,28 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
                 return Err(error);
             }
         };
+        let access = match request.command {
+            Command::RawWrite(_) | Command::WriteConsole { .. } => objects
+                .get(descriptor.object, objects::WRITE, Some(Kind::Output))
+                .map(|_| ()),
+            Command::GetMode => objects
+                .get(descriptor.object, objects::READ, None)
+                .map(|_| ()),
+            Command::Unsupported if descriptor.object != 0 => objects
+                .get(descriptor.object, objects::READ, Some(Kind::Output))
+                .map(|_| ()),
+            _ => Ok(()),
+        };
+        if let Err(status) = access {
+            driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?;
+            continue;
+        }
         match &request.command {
             Command::Connect => {
+                if let Err(status) = objects.connect(tokens) {
+                    driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?;
+                    return Err(invalid(format!("connect objects status={status:#x}")));
+                }
                 let mut data = [0u8; 24];
                 for (chunk, token) in
                     data.chunks_exact_mut(8)
@@ -622,15 +654,35 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
                     // 上游 WaitBlock 同樣容許已斷線 pipe 嘅 completion 失敗；ownership 已撤銷。
                     let _ = driver.complete(cancelled.error_reply(0xc000004b)?); // STATUS_THREAD_IS_TERMINATING
                 }
+                objects.disconnect(tokens);
                 driver.reply(&mut registry, ticket, request.reply(0, 0, &[])?)?;
                 clients[index].held = None;
                 clients[index].report.disconnected = true;
                 if pair && index == 0 {
-                    reply_mode(&mut driver, &mut registry, &mut clients[1])?;
+                    reply_mode(&mut driver, &mut registry, &objects, &mut clients[1])?;
                     evidence.pending_survived = true;
                 }
             }
-            Command::Close => driver.reply(&mut registry, ticket, request.reply(0, 0, &[])?)?,
+            Command::Create {
+                object_type,
+                share,
+                access,
+            } => match objects.create(*object_type, *access, *share) {
+                Ok(token) => {
+                    if let Err(error) = driver.reply(
+                        &mut registry,
+                        ticket,
+                        request.reply(0, token as usize, &[])?,
+                    ) {
+                        let _ = objects.close(token);
+                        return Err(error);
+                    }
+                }
+                Err(status) => {
+                    driver.reply(&mut registry, ticket, request.reply(status, 0, &[])?)?
+                }
+            },
+            Command::Close => return Err(invalid("close bypassed driver ownership gate")),
             Command::RawWrite(data) => {
                 driver.reply(&mut registry, ticket, request.reply(0, data.len(), &[])?)?;
             }
@@ -654,10 +706,10 @@ fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport>
                 });
                 // 雙 client probe 用 request barrier，令 B 嘅首個 mode 等到 A 斷線。
                 if !pair || clients[index].report.mode_calls > 0 {
-                    reply_mode(&mut driver, &mut registry, &mut clients[index])?;
+                    reply_mode(&mut driver, &mut registry, &objects, &mut clients[index])?;
                 } else if clients[0].held.is_some() && clients[1].held.is_some() {
                     evidence.overlapped = clients.iter().all(|client| client.report.connected);
-                    reply_mode(&mut driver, &mut registry, &mut clients[0])?;
+                    reply_mode(&mut driver, &mut registry, &objects, &mut clients[0])?;
                 }
             }
             Command::WriteConsole { arguments, data } => {

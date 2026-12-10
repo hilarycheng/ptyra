@@ -64,6 +64,9 @@ impl Registry {
             return Err(invalid());
         }
         let next_token = self.next_token.checked_add(3).ok_or_else(invalid)?;
+        if next_token > 1 << 63 {
+            return Err(invalid());
+        }
         let tokens = Tokens {
             process: self.next_token,
             input: self.next_token + 1,
@@ -85,6 +88,7 @@ impl Registry {
     pub(crate) fn begin(&mut self, descriptor: Descriptor) -> io::Result<(Tokens, Ticket)> {
         if descriptor.input > MAX_PAYLOAD
             || descriptor.output > MAX_PAYLOAD
+            || descriptor.function == 4
             || self.pending.contains_key(&descriptor.id)
         {
             return Err(invalid());
@@ -118,20 +122,43 @@ impl Registry {
         {
             return Err(invalid());
         }
-        let next_generation = self.next_generation.checked_add(1).ok_or_else(invalid)?;
         let tokens = client.tokens;
-        let ticket = Ticket {
-            owner: tokens.process,
-            id: descriptor.id,
-            generation: self.next_generation,
-        };
         // 所有可失敗驗證完成後先改狀態；失敗 CONNECT 唔會消耗預期身份。
-        self.pending.insert(ticket.id, (ticket, descriptor));
+        let ticket = self.record(descriptor, tokens.process)?;
         if connect {
             self.clients.get_mut(&tokens.process).unwrap().connected = true;
         }
-        self.next_generation = next_generation;
         Ok((tokens, ticket))
+    }
+
+    pub(crate) fn begin_close(&mut self, descriptor: Descriptor) -> io::Result<Ticket> {
+        // CLOSE 係 driver 最後 handle 釋放通知，上游唔要求仍有 live process。
+        if descriptor.function != 4
+            || descriptor.input != 0
+            || descriptor.output != 0
+            || self
+                .pending
+                .values()
+                .any(|(_, request)| request.function == 4)
+        {
+            return Err(invalid());
+        }
+        self.record(descriptor, 0)
+    }
+
+    fn record(&mut self, descriptor: Descriptor, owner: u64) -> io::Result<Ticket> {
+        if self.pending.contains_key(&descriptor.id) {
+            return Err(invalid());
+        }
+        let next_generation = self.next_generation.checked_add(1).ok_or_else(invalid)?;
+        let ticket = Ticket {
+            owner,
+            id: descriptor.id,
+            generation: self.next_generation,
+        };
+        self.pending.insert(ticket.id, (ticket, descriptor));
+        self.next_generation = next_generation;
+        Ok(ticket)
     }
 
     pub(crate) fn check(&self, ticket: Ticket, reply_id: u64) -> io::Result<()> {
@@ -450,5 +477,52 @@ mod tests {
         registry.next_generation = 2;
         let (_, ticket) = registry.begin(mode(2, tokens)).unwrap();
         registry.check(ticket, 2).unwrap();
+    }
+
+    #[test]
+    fn driver_close_has_bounded_ownership_without_a_live_client() {
+        let mut registry = Registry::new();
+        let a = attached(&mut registry, 101, 201);
+        let (_, pending) = registry.begin(mode(1, a)).unwrap();
+        let close = Descriptor {
+            id: 1,
+            process: 0,
+            object: 1 << 63,
+            function: 4,
+            input: 0,
+            output: 0,
+        };
+        assert!(registry.begin_close(close).is_err());
+        let ticket = registry.begin_close(Descriptor { id: 2, ..close }).unwrap();
+        assert_eq!(ticket.owner(), 0);
+        assert!(registry.begin_close(Descriptor { id: 3, ..close }).is_err());
+        let (_, detach) = registry.begin(detach(4, a)).unwrap();
+        registry.disconnect(detach).unwrap();
+        assert!(registry.check(pending, 1).is_err());
+        registry.check(ticket, 2).unwrap();
+        registry.finish(ticket).unwrap();
+        let ticket = registry.begin_close(Descriptor { id: 3, ..close }).unwrap();
+        registry.finish(ticket).unwrap();
+        assert!(
+            registry
+                .begin_close(Descriptor { input: 1, ..close })
+                .is_err()
+        );
+        assert!(
+            registry
+                .begin_close(Descriptor {
+                    function: 2,
+                    ..close
+                })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn default_tokens_never_enter_the_driver_object_namespace() {
+        let mut registry = Registry::new();
+        registry.next_token = (1 << 63) - 2;
+        assert!(registry.expect(101, 201).is_err());
+        assert!(registry.clients.is_empty());
     }
 }
