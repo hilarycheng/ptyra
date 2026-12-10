@@ -1,9 +1,10 @@
 //! TASK-251：只驗證固定 x64 ConDrv ABI；唔提供完整 Console 行為。
 //! ABI 來源：Microsoft Terminal f88b209f1e57e1d8ca35977260c3cddacccaeb31，授權見 ../../LICENSE.upstream。
 use crate::{
+    clients::{Registry, Ticket},
     handles::{self, IoStatus, ServerHandles, ServerSlot, StartupHandles, StartupSlot},
     pending::{PendingIo, finish_pending},
-    protocol::{Command, Descriptor, INPUT_TOKEN, OUTPUT_TOKEN, PROCESS_TOKEN, Reply},
+    protocol::{Command, Descriptor, Reply, Tokens},
 };
 use std::{
     ffi::c_void,
@@ -85,7 +86,7 @@ fn context(error: io::Error, stage: impl std::fmt::Display) -> io::Error {
 
 struct Driver {
     handles: ServerHandles<OwnedHandle>,
-    child: Option<OwnedHandle>,
+    children: Vec<OwnedHandle>,
     deadline: Instant,
 }
 impl Driver {
@@ -96,7 +97,7 @@ impl Driver {
         })?;
         let mut driver = Self {
             handles,
-            child: None,
+            children: Vec::new(),
             deadline: Instant::now() + Duration::from_secs(10),
         };
         let input = driver.handles.input_available.as_raw_handle();
@@ -164,7 +165,7 @@ impl Driver {
                 &mut NativePending {
                     server: self.handles.server.as_handle(),
                     event: self.handles.event.as_handle(),
-                    child: self.child.as_ref().map(AsHandle::as_handle),
+                    children: &self.children,
                     overlapped: &mut overlapped,
                 },
                 remaining,
@@ -250,12 +251,23 @@ impl Driver {
         })?;
         Ok(())
     }
+
+    fn reply(
+        &mut self,
+        registry: &mut Registry,
+        ticket: Ticket,
+        reply: Reply<'_>,
+    ) -> io::Result<()> {
+        registry.check(ticket, reply.id)?;
+        self.complete(reply)?;
+        registry.finish(ticket)
+    }
 }
 
 struct NativePending<'a> {
     server: BorrowedHandle<'a>,
     event: BorrowedHandle<'a>,
-    child: Option<BorrowedHandle<'a>>,
+    children: &'a [OwnedHandle],
     overlapped: &'a mut OVERLAPPED,
 }
 impl PendingIo for NativePending<'_> {
@@ -295,7 +307,7 @@ impl PendingIo for NativePending<'_> {
     }
 
     fn abort(&mut self) -> ! {
-        if let Some(child) = self.child {
+        for child in self.children {
             // SAFETY: 獨立 owned duplicate 保持本 probe child 有效，唔使用已關閉嘅裸 handle。
             unsafe { TerminateProcess(child.as_raw_handle(), 124) };
         }
@@ -333,6 +345,9 @@ impl Drop for Child {
     }
 }
 fn spawn(driver: &mut Driver, child_args: &[&str]) -> io::Result<Child> {
+    if driver.children.len() >= 2 {
+        return Err(invalid("probe client limit"));
+    }
     let StartupHandles {
         reference,
         input,
@@ -454,7 +469,9 @@ fn spawn(driver: &mut Driver, child_args: &[&str]) -> io::Result<Child> {
             tid: process.dwThreadId,
         }
     };
-    driver.child = Some(child.process.as_handle().try_clone_to_owned()?);
+    driver
+        .children
+        .push(child.process.as_handle().try_clone_to_owned()?);
     // SAFETY: 只 resume 本 probe 建立嘅 suspended child。
     if unsafe { ResumeThread(child.thread.as_raw_handle()) } == u32::MAX {
         return Err(io::Error::last_os_error());
@@ -479,31 +496,104 @@ pub fn client() -> io::Result<()> {
     Ok(())
 }
 
-pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
-    let mut driver = Driver::new()?;
-    let child = spawn(&mut driver, child_args)?;
-    let mut report = super::Report {
-        // SAFETY: 無參數純 process identity 查詢。
-        host_pid: unsafe { GetCurrentProcessId() },
-        client_pid: child.pid,
-        connected: false,
-        mode_calls: 0,
-        disconnected: false,
-        client_exit: u32::MAX,
+struct DeferredMode {
+    descriptor: Descriptor,
+    ticket: Ticket,
+    payload: Vec<u8>,
+}
+
+struct ClientState {
+    child: Child,
+    tokens: Tokens,
+    report: super::Report,
+    modes_seen: u8,
+    held: Option<DeferredMode>,
+}
+
+fn reply_mode(
+    driver: &mut Driver,
+    registry: &mut Registry,
+    state: &mut ClientState,
+) -> io::Result<()> {
+    let held = state
+        .held
+        .take()
+        .ok_or_else(|| invalid("missing deferred mode"))?;
+    let request = held.descriptor.request(&held.payload, state.tokens)?;
+    if !matches!(request.command, Command::GetMode) {
+        return Err(invalid("deferred command mismatch"));
+    }
+    let (bit, mode) = if held.descriptor.object == state.tokens.input {
+        (1, INPUT_MODE)
+    } else {
+        (2, OUTPUT_MODE)
     };
-    let mut modes_seen = 0u8;
+    driver.reply(
+        registry,
+        held.ticket,
+        request.reply(0, 0, &mode.to_le_bytes())?,
+    )?;
+    state.modes_seen |= bit;
+    state.report.mode_calls += 1;
+    Ok(())
+}
+
+pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
+    run_clients(child_args, false)?
+        .clients
+        .pop()
+        .ok_or_else(|| invalid("missing client report"))
+}
+
+pub fn run_pair(child_args: &[&str]) -> io::Result<super::PairReport> {
+    run_clients(child_args, true)
+}
+
+fn run_clients(child_args: &[&str], pair: bool) -> io::Result<super::PairReport> {
+    let mut driver = Driver::new()?;
+    let mut registry = Registry::new();
+    let mut clients = Vec::new();
+    for _ in 0..if pair { 2 } else { 1 } {
+        let child = spawn(&mut driver, child_args)?;
+        let tokens = registry.expect(child.pid, child.tid)?;
+        clients.push(ClientState {
+            report: super::Report {
+                // SAFETY: 無參數純 process identity 查詢。
+                host_pid: unsafe { GetCurrentProcessId() },
+                client_pid: child.pid,
+                connected: false,
+                mode_calls: 0,
+                disconnected: false,
+                client_exit: u32::MAX,
+            },
+            child,
+            tokens,
+            modes_seen: 0,
+            held: None,
+        });
+    }
+    let mut evidence = super::PairReport {
+        clients: Vec::new(),
+        overlapped: false,
+        pending_survived: false,
+        new_request_after_disconnect: false,
+    };
     let mut packet = [0u8; 4096];
     for _ in 0..256 {
         // SAFETY: 固定有界 packet，無輸入／內嵌 pointers。
         let received = unsafe { driver.ioctl(READ_IO, null(), 0, &mut packet) }?;
         let descriptor = Descriptor::decode(&packet[..received])?;
-        descriptor.validate_client(child.pid, child.tid, report.connected)?;
+        let (tokens, ticket) = registry.begin(descriptor)?;
+        let index = clients
+            .iter()
+            .position(|client| client.tokens.process == ticket.owner())
+            .ok_or_else(|| invalid("unknown client owner"))?;
         let mut payload = vec![0; descriptor.input as usize];
         if !payload.is_empty() {
             // ConDrv 係 packet IO；READ_INPUT 按 request id／絕對 offset 讀取，唔係串流短讀。
             driver.input(descriptor, 0, &mut payload)?;
         }
-        let request = match descriptor.request(&payload) {
+        let request = match descriptor.request(&payload, tokens) {
             Ok(request) => request,
             Err(error) => {
                 let status = if error.kind() == io::ErrorKind::Unsupported {
@@ -511,7 +601,7 @@ pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
                 } else {
                     0xc000000d // STATUS_INVALID_PARAMETER
                 };
-                driver.complete(descriptor.error_reply(status)?)?;
+                driver.reply(&mut registry, ticket, descriptor.error_reply(status)?)?;
                 return Err(error);
             }
         };
@@ -520,70 +610,103 @@ pub fn run(child_args: &[&str]) -> io::Result<super::Report> {
                 let mut data = [0u8; 24];
                 for (chunk, token) in
                     data.chunks_exact_mut(8)
-                        .zip([PROCESS_TOKEN, INPUT_TOKEN, OUTPUT_TOKEN])
+                        .zip([tokens.process, tokens.input, tokens.output])
                 {
                     chunk.copy_from_slice(&token.to_le_bytes());
                 }
-                driver.complete(request.reply(0, data.len(), &data)?)?;
-                report.connected = true;
+                driver.reply(&mut registry, ticket, request.reply(0, data.len(), &data)?)?;
+                clients[index].report.connected = true;
             }
             Command::Disconnect => {
-                driver.complete(request.reply(0, 0, &[])?)?;
-                report.disconnected = true;
-                break;
+                for cancelled in registry.disconnect(ticket)? {
+                    // 上游 WaitBlock 同樣容許已斷線 pipe 嘅 completion 失敗；ownership 已撤銷。
+                    let _ = driver.complete(cancelled.error_reply(0xc000004b)?); // STATUS_THREAD_IS_TERMINATING
+                }
+                driver.reply(&mut registry, ticket, request.reply(0, 0, &[])?)?;
+                clients[index].held = None;
+                clients[index].report.disconnected = true;
+                if pair && index == 0 {
+                    reply_mode(&mut driver, &mut registry, &mut clients[1])?;
+                    evidence.pending_survived = true;
+                }
             }
-            Command::Close => driver.complete(request.reply(0, 0, &[])?)?,
+            Command::Close => driver.reply(&mut registry, ticket, request.reply(0, 0, &[])?)?,
             Command::RawWrite(data) => {
-                driver.complete(request.reply(0, data.len(), &[])?)?;
+                driver.reply(&mut registry, ticket, request.reply(0, data.len(), &[])?)?;
             }
             Command::GetCodePage { arguments } => {
                 let mut arguments = *arguments;
                 // shortcut: probe 固定 UTF-8；可變 codepage／轉碼留待 TASK-262。
                 arguments[..4].copy_from_slice(&65001u32.to_le_bytes());
-                driver.complete(request.reply(0, 0, &arguments)?)?;
+                driver.reply(&mut registry, ticket, request.reply(0, 0, &arguments)?)?;
             }
             Command::GetMode => {
-                let mode = match request.descriptor.object {
-                    INPUT_TOKEN => {
-                        modes_seen |= 1;
-                        INPUT_MODE
-                    }
-                    OUTPUT_TOKEN => {
-                        modes_seen |= 2;
-                        OUTPUT_MODE
-                    }
-                    _ => return Err(invalid("GetMode object mismatch")),
-                };
-                driver.complete(request.reply(0, 0, &mode.to_le_bytes())?)?;
-                report.mode_calls += 1;
+                if clients[index].held.is_some() {
+                    return Err(invalid("duplicate deferred mode"));
+                }
+                if pair && index == 1 && clients[0].report.disconnected {
+                    evidence.new_request_after_disconnect = true;
+                }
+                clients[index].held = Some(DeferredMode {
+                    descriptor,
+                    ticket,
+                    payload,
+                });
+                // 雙 client probe 用 request barrier，令 B 嘅首個 mode 等到 A 斷線。
+                if !pair || clients[index].report.mode_calls > 0 {
+                    reply_mode(&mut driver, &mut registry, &mut clients[index])?;
+                } else if clients[0].held.is_some() && clients[1].held.is_some() {
+                    evidence.overlapped = clients.iter().all(|client| client.report.connected);
+                    reply_mode(&mut driver, &mut registry, &mut clients[0])?;
+                }
             }
             Command::WriteConsole { arguments, data } => {
                 let mut arguments = *arguments;
                 arguments[..4].copy_from_slice(&(data.len() as u32).to_le_bytes());
                 // shortcut: 固定測試輸出只進有界 sink；畫面／VT 留待對應 TASK。
-                driver.complete(request.reply(0, data.len(), &arguments)?)?;
+                driver.reply(
+                    &mut registry,
+                    ticket,
+                    request.reply(0, data.len(), &arguments)?,
+                )?;
             }
             Command::Unsupported => {
                 // 已知 LANGID／screen capability 查詢可失敗後繼續；未知 API 於 decode 時拒絕。
-                driver.complete(request.reply(0xc00000bb, 0, &[])?)?;
+                driver.reply(&mut registry, ticket, request.reply(0xc00000bb, 0, &[])?)?;
             }
         }
+        if clients.iter().all(|client| client.report.disconnected) {
+            break;
+        }
     }
-    if !report.disconnected || modes_seen != 3 {
-        return Err(invalid("incomplete native attach evidence"));
+    for mut client in clients {
+        if !client.report.disconnected || client.modes_seen != 3 {
+            return Err(invalid("incomplete native attach evidence"));
+        }
+        let remaining = driver.deadline.saturating_duration_since(Instant::now());
+        // SAFETY: 等待自己建立嘅 child，仍受同一 deadline 限制。
+        if unsafe {
+            WaitForSingleObject(
+                client.child.process.as_raw_handle(),
+                remaining.as_millis() as u32,
+            )
+        } != WAIT_OBJECT_0
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        // SAFETY: 有效 process handle；只寫本地 DWORD。
+        if unsafe {
+            GetExitCodeProcess(
+                client.child.process.as_raw_handle(),
+                &mut client.report.client_exit,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        evidence.clients.push(client.report);
     }
-    let remaining = driver.deadline.saturating_duration_since(Instant::now());
-    // SAFETY: 等待自己建立嘅 child，仍受同一 deadline 限制。
-    if unsafe { WaitForSingleObject(child.process.as_raw_handle(), remaining.as_millis() as u32) }
-        != WAIT_OBJECT_0
-    {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
-    // SAFETY: 有效 process handle；只寫本地 DWORD。
-    if unsafe { GetExitCodeProcess(child.process.as_raw_handle(), &mut report.client_exit) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(report)
+    Ok(evidence)
 }
 
 #[cfg(test)]
@@ -628,7 +751,7 @@ mod tests {
             let mut operation = NativePending {
                 server: driver.handles.server.as_handle(),
                 event: driver.handles.event.as_handle(),
-                child: None,
+                children: &[],
                 overlapped: &mut overlapped,
             };
             assert_eq!(

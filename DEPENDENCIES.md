@@ -778,6 +778,13 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - [固定上游 ConDrvDeviceComm](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ConDrvDeviceComm.cpp) 忽略 READ_INPUT cbWritten；保留完整-buffer success 契約，唔捏造串流 partial-read 行為。[ApiDispatchers](https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/server/ApiDispatchers.cpp) 容許 WriteConsole 部分消耗後失敗，reply 驗證保留該結果。
 - 無 payload log、全域設定、Linux／WSL、Ptyra runtime 變更。只驗固定 x64 ABI 子集；最新 RustSec 刷新限制及 TASK-253 native 故障注入限制不變。
 
+# Windows Console client ownership — TASK-255（2026-12-10）
+
+- 無 dependency／feature／lock 變更。私有 `clients.rs` 使用 std BTreeMap、禁止 unsafe，限制 client／pending 數量；單調 token 及 generation ticket 只係 opaque 整數，唔轉成 pointer。
+- 沿用固定 upstream `f88b209f1e57e1d8ca35977260c3cddacccaeb31` 嘅 per-process WaitQueue／WaitBlock 斷線清理契約。取消只移除自身 pending；adapter 嘗試回 STATUS_THREAD_IS_TERMINATING，容許已斷線 pipe completion 失敗，唔取消共用 server 上另一 client 嘅 request。
+- 無新增 FFI API；既有 owned process duplicate 改為最多兩個 handles，未確認 host IO 取消時只終止自己建立嘅 children，再 abort 保留 kernel buffer lifetime。正常 DISCONNECT 唔觸發 server-wide CancelIoEx。
+- 真雙 client 測試只驗正常 A 斷線後 B pending／新請求繼續，未注入強制終止 A 嘅 native pending 競態；完整 access／inheritance 屬 TASK-256。無 payload log、全域設定、Linux／WSL 或 Ptyra runtime 變更，既有 RustSec 刷新限制保留。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

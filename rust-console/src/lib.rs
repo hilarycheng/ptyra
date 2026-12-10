@@ -4,6 +4,8 @@
 pub mod probe;
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod clients;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod handles;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod pending;

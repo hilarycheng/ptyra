@@ -1752,3 +1752,42 @@ Ready for [x]: YES（使用者明確批准 TASK-254 豁免及完成標記）
 Logs: `target/task254-decoder-red.log`、`target/task254-decoder-test.log`、`target/task254-console-tests.log`、`target/task254-windows-tests.log`、`target/task254-consumer.log`、`target/task254-windows-clippy.log`、`target/task254-consumer-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-254 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-255；上文未提交／未勾選為批准前記錄。原 FAIL 及 driver 故障注入限制保留。
+- TASK-254 已提交：`8a681df`（`feat(console): 驗證有界 Windows Console request 與 reply`），沒有 push。
+
+# TASK-255 — client 連接及斷線（2026-12-10）
+
+```text
+TASK: TASK-255
+Status: DONE（本 TASK 測試通過；使用者批准既有 Clipboard 環境豁免及完成標記）
+Dependencies: satisfied（TASK-254 已 [x]，commit 8a681df）
+Changed files: rust-console/src/{lib.rs,clients.rs,protocol.rs,probe.rs,probe/native.rs},
+  rust-console/tests/native_probe.rs, rust-console/README.md,
+  DEPENDENCIES.md, TASKS.md, VERIFICATION.md
+Unit test: cargo test --workspace rust_console_client_disconnect_cancels_own_requests --locked --offline -j 1
+Result: PASS（先 RED：Registry／Ticket／Tokens／pair probe 未實作；實作後 PASS）
+Workspace tests: Windows FAIL；332 PASS、1 FAIL、5 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 25 PASS、integration 4 PASS／1 controller child helper ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer，all-targets、-D warnings）
+Manual / Integration checks: 真雙 client attach／正常 disconnect 隔離、原單 client、
+  ConDrv pending／cancel 及獨立 consumer PASS；Windows 11 24H2 build 26100.7462 x64。
+Security / Privacy impact: registry forbid(unsafe_code)，reply 核對 owner／ID／generation，
+  每 client 獨立 tokens；無 client pointer 解參考、payload log 或全域設定變更。
+Known limitations: 受控 clients／固定 API 子集，完整 Console 未交付；
+  未注入強制終止帶 native pending 嘅 client 競態；完整 access／inheritance 留待 TASK-256。
+Ready for [x]: YES（使用者明確批准 TASK-255 豁免及完成標記）
+```
+
+- 按既有 TASK-250–255 實作授權，完成 TASK-254 標記／提交後只處理 TASK-255，沒有開始 TASK-256。Scope 包括私有 registry、decoder token caller、native completion gate、雙 client probe export／report／tests；沒有改 Ptyra runtime、Linux／WSL、dependencies、features 或 locks。
+- Tests 先加入並確認編譯 RED；其後實作 Registry／Tokens／pair probe。Registry 限制 16 clients、256 一般 pending，另外最多 16 個 DISCONNECT 控制 ticket，每 owner 只准一個。審查發現原上限會令滿 queue 拒絕 DISCONNECT；新增 `full_request_queue_still_allows_each_client_to_disconnect` 先重現 RED，再修正並驗兩個 owner 各自清理、總上限 272、重複 owner 拒絕及控制槽釋放。7 項 registry tests 全 PASS。
+- CONNECT 只接受已登記 PID／TID，token 不重用；begin 在 checked counters／容量／身份驗證後先改狀態。Reply ticket 同時核對 owner／ID／generation，避免取消後重用 ID 接受舊 reply；完成 native IO 後先 finish。DISCONNECT 移除 client 同其他自身 pending，但保留自己嘅 reply ticket，B 嘅 ticket／token 仍有效。
+- 原 decoder 身份測試移到 registry；新增兩組 client object tokens 互拒及正確 client 接受，保留 global object=0 查詢。原 malformed／reply bounds 測試維持；Unicode NumBytes=Information=1、4-byte UTF-16 input 嘅 odd progress rejection 亦驗成功及失敗 status。
+- Native 沿用同一 ConDrv server、為兩個自行建立嘅 clients 分別持有 Reference／process handles。所有正常／錯誤 reply 經 ticket gate；斷線取消清單由 registry 撤銷後嘗試回 `STATUS_THREAD_IS_TERMINATING`。參照固定上游 ProcessList／WaitQueue／WaitBlock，容許已斷線 pipe completion 失敗；不呼叫 server-wide CancelIoEx 取消另一 client 嘅工作。未確認 host OVERLAPPED 取消嘅 abort 保護改為持有兩個 owned duplicates，維持原 lifetime 契約。
+- `windows_rust_console_two_clients_detach_independently` 真正啟動兩個 native clients，分別取得獨立 tokens。Barrier 保留兩個首個 GetMode，先回 A；A 正常 DISCONNECT 完成後再回 B，繼續接收 B 新 GetMode，最後兩者正常退出。`PairReport::verify` 要求不同 PID、重疊連接、跨斷線 pending、新請求及兩份有效 Report；fake report 缺證據會拒絕。無 sleeps 或額外 event-loop thread。
+- Windows 全量 `cargo test --workspace --no-fail-fast --locked --offline -j 1 -- --test-threads=1` 在沙箱外執行，包含 25 library／4 integration Console tests。唯一 FAIL 仍係 `windows_clipboard_native_headless` 建立私人 station 嘅 `CreateWindowStationW` 回 OS error 5；沒有 skip 該 test 或接觸真 Clipboard。5 ignored 包括既有 4 項及由 controllers 實際啟動嘅 1 child helper。
+- 獨立 consumer：`cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --target-dir target/task255-consumer -j 1` PASS；host PID 14372、client PID 1560、connected=true、mode_calls=2、disconnected=true、client_exit=0。沿用舊 public API，獨立 workspace／lock／minimal features；workspace／consumer fmt 及 Clippy all-targets -D warnings PASS。
+- TASK-255 未提交、checkbox 保留 `[ ]`，等待本 TASK Clipboard 環境豁免及完成標記批准。無 Linux／WSL、release、push、workspace 外實體複製重驗或最新 RustSec 刷新；未注入強制終止 native pending client、driver 失敗 completion／拒絕取消嘅真 abort。正常雙 client 隔離結果唔代表完整 Console／任意 process attach／handle access policy 已驗收。
+
+Logs: `target/task255-client-test.log`、`target/task255-windows-tests.log`、`target/task255-windows-clippy.log`、`target/task255-consumer.log`、`target/task255-consumer-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-255 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-256；上文未提交／未勾選為批准前記錄。原 FAIL 及原生故障注入限制保留。

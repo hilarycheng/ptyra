@@ -1329,10 +1329,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 豁免、完成標記、git commit 及繼續 TASK-255；原 FAIL 及 driver 故障注入限制保留。
 
-- [ ] **TASK-255 — 管理 client 連接及斷線**
+- [x] **TASK-255 — 管理 client 連接及斷線**
   - **Dependencies:** `TASK-254` | **Unit Test:** `rust_console_client_disconnect_cancels_own_requests`
   - **Done:** 管理多 client attach／detach、身份及所屬 pending requests；斷線只取消自身工作，避免跨 client 洩漏或誤回覆。
   - **Source / verification:** session registry／fake client sequence；原生雙 client attach／斷線驗收。
+  - **Execution 2026-12-10:** Dependency TASK-254 已 `[x]`／commit `8a681df`。新增有界 client registry、每 client 獨立 tokens、owner／ID／generation reply gate；DISCONNECT 只撤銷自身 pending，另保留有界控制槽避免滿 queue 阻止斷線。指定測試及滿 queue 修正均先 RED 後 PASS。Windows Console 25 library＋4 integration PASS；真雙 client barrier 驗 A 正常斷線後 B pending 及新 GetMode 成功、兩者 exit 0。Windows workspace 332 PASS、1 既有 Clipboard station FAIL（OS error 5）、5 ignored；獨立 consumer、workspace／consumer fmt／Clippy PASS。強制終止帶 native pending 嘅 client 競態未注入；保留 `[ ]` 等本 TASK 環境失敗豁免及完成標記批准，詳見 `VERIFICATION.md` TASK-255。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續下一個 TASK；原 FAIL 及強制終止 native pending client 競態限制保留。
 
 - [ ] **TASK-256 — 路由 Console handle 及標準串流**
   - **Dependencies:** `TASK-255` | **Unit Test:** `rust_console_object_handles_preserve_access_and_inheritance`
