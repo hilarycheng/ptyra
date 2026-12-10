@@ -1,10 +1,6 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
-#[path = "../rust-console/probe.rs"]
-mod evidence;
-#[path = "../rust-console/probe/native.rs"]
-mod native;
-use evidence::Report;
+use rust_console::probe::{self as native, Report};
 
 #[test]
 fn rust_console_native_attach_probe_reports_real_backend() {

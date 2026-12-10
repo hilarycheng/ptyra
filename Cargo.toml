@@ -3,6 +3,12 @@ name = "ptyra"
 version = "0.0.1"
 edition = "2024"
 
+[workspace]
+members = ["rust-console"]
+default-members = ["."]
+exclude = ["rust-console/fixtures/consumer"]
+resolver = "3"
+
 [features]
 renderer-probe = []
 gles-probe = ["renderer-probe"]

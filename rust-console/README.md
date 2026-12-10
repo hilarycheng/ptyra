@@ -1,6 +1,6 @@
 # Rust Console 相容性盤點
 
-此目錄記錄 TASK-250 嘅固定基線、上游表面同對應 TASK，以及 TASK-251 嘅原生接入 probe。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
+此目錄包含 TASK-250 嘅相容性清單、TASK-251 原生接入 probe 及 TASK-252 獨立 Rust 套件。**已驗證受控 Windows client 直接接入 Rust ConDrv host；未完成 Rust OpenConsole，亦未證明可以取代 Microsoft host。** pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算原生接入證據。
 
 ## 固定來源與範圍
 
@@ -13,15 +13,31 @@
 
 Windows Console driver、Win32／NT／COM／TSF、字型及 GPU APIs 仍係原生依賴。Rust 重寫唔等於重寫 OS driver，亦唔代表零 native dependencies。
 
-## TASK-251 接入 probe
+## TASK-252 套件邊界
 
-由 repository 根目錄執行 `cargo run --example rust_console_probe --locked --offline`。只支援 Windows x64；本機實測 Windows 11 24H2、build `26100.7462`。此階段共用 Ptyra 嘅 Cargo dependency，獨立套件邊界留待 TASK-252。
+`rust-console` library 同 `rust-console-host` executable 由本目錄嘅自含 `Cargo.toml` 建立，`publish = false`。沒有 Ptyra、UI、TabId 或 runtime dependency；根 workspace 只納入共同檢查，預設 build／run 仍係 Ptyra。
 
-- `probe/native.rs` 直接開啟 `\Device\ConDrv\Server`，用 `PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE` 啟動同一 executable 嘅受控 client；沒有呼叫 `CreatePseudoConsole`、Microsoft OpenConsole／conhost 或 Shell。
+- Library：`src/lib.rs` 只喺 Windows x64 公開 `probe::{Report, run, client}`；native module 私有，唔暴露 handle／FFI types。
+- Host：`cargo run -p rust-console --bin rust-console-host --locked --offline`。只包裝已驗證 probe，其他平台入口明確失敗。
+- 外部 consumer：`cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline`。fixture 自有 workspace／lock，唯一直接 dependency 係 `rust-console`，用另一組 child args 驗證 library contract。
+- 可將整個 `rust-console/` 複製到 Ptyra workspace 外，再於該目錄 `cargo run --bin rust-console-host --locked --offline`。已實際驗證獨立 build、host／client 往返及 native tests，唔需要根 `Cargo.toml`、`src/` 或 UI dependencies；`--offline` 要求本機已有兩個 Windows crates。
+- repo 內 Cargo 使用根 `Cargo.lock`；本目錄嘅最小 `Cargo.lock` 供獨立複製使用，consumer 亦有獨立 lock。更新依賴時要同步三者並重跑隔離 build，避免 workspace feature 合併掩蓋缺項。
+
+`probe::run(args)` 會啟動**目前 executable**；caller 必須識別該組 args、呼叫 `probe::client()` 並以成功／失敗 exit code 結束。只供隔離 probe 使用：固定 modes／UTF-8、輸出 sink 等限制維持；IO 無法確認取消時可能終止目前 process，唔應喺互動 app 主 process 呼叫。本 TASK 未建立完整嵌入 API、重構 handle ownership 或加入 decoder framework。
+
+程式採用本目錄 [MIT LICENSE](LICENSE)；上游 ABI 宣告來源保留 [LICENSE.upstream](LICENSE.upstream)。沿用 Microsoft [windows-rs](https://github.com/microsoft/windows-rs) 嘅 `windows-sys =0.61.2` 及 `windows-link 0.2.1`（MIT OR Apache-2.0），無新增第三方版本。本地 package metadata／授權檔已核對；來源 commit 為 [sys 32c3144](https://github.com/microsoft/windows-rs/tree/32c3144490c016fe496a0aed769bce60987a2e9d/crates/libs/sys)／[link d468916](https://github.com/microsoft/windows-rs/tree/d468916ac27a36fb8a12bafc1bf5c0ec2fe92238/crates/libs/link)。只啟用 Foundation、Security、Console、IO、Threading bindings，獨立 consumer graph 亦只有上述 crates。
+
+RustSec 沿用 TASK-228 嘅完整 [snapshot 05e4504](https://github.com/RustSec/advisory-db/tree/05e4504a7e156a2c313ce29dd5b4c15cd76ce1dc) 對兩個 crate 無 entry 嘅記錄；2026-12-10 刷新官方 tree 因代理 HTTP 502 失敗，未執行 cargo-audit，唔宣稱最新漏洞審計通過。官方來源仍可讀，但快取頁面唔足以確認最新維護日期。
+
+## TASK-251 接入 probe（現已搬入套件）
+
+由 repository 根目錄執行上述 host 命令。只支援 Windows x64；本機實測 Windows 11 24H2、build `26100.7462`。舊 `rust_console_probe` example 已由獨立 host 取代。
+
+- `src/probe/native.rs` 直接開啟 `\Device\ConDrv\Server`，用 `PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE` 啟動同一 executable 嘅受控 client；沒有呼叫 `CreatePseudoConsole`、Microsoft OpenConsole／conhost 或 Shell。
 - CONNECT 核對實際 child PID／TID，之後只接受該 session 分配嘅 opaque tokens；client 真正呼叫輸入及輸出 `GetConsoleMode`，host 完成回覆後計數。兩種 mode 都成功、DISCONNECT 回覆完成及 child exit 0，先會返回有效 Report。
 - mode 固定為 input `7`／output `3`；呢兩個值唔係 host 識別碼。接入證據來自本 process 擁有嘅 server handle、匹配嘅 CONNECT 及後續 request 路由。
 - 測試 harness 所需嘅 `GetConsoleCP` 固定回覆 UTF-8；`GetConsoleLangId`／`GetConsoleScreenBufferInfo` 明確回覆 `STATUS_NOT_SUPPORTED`。WriteConsole／raw write 只進有界 sink，唔儲存內容、唔實作畫面。其餘未知 API／錯誤 ABI 令 probe 失敗。
-- 原生自動驗收 `cargo test --test rust_console_probe --locked --offline` 預設執行 controller；標記 ignored 嘅 child helper 只由 controller 喺隔離 Console 中啟動，唔代表跳過原生測試。
+- 原生自動驗收 `cargo test -p rust-console --test native_probe --locked --offline` 預設執行 controller；標記 ignored 嘅 child helper 只由 controller 喺隔離 Console 中啟動，唔代表跳過原生測試。
 
 FFI 只涉及固定 x64 layout、NT open、ConDrv IOCTL 同 Win32 process／event APIs；來源為固定 upstream 嘅 `dep/Console/condrv.h`、`conmsgl1.h`、`conmsgl2.h`、`src/server/Entrypoints.cpp` 同 `ConDrvDeviceComm.cpp`。上游 header 公開唔代表 Windows 保證 ABI 穩定；不同 OS build／架構須重新驗證，未知 request 唔會靜默 fallback。
 

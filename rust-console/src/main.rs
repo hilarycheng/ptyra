@@ -1,11 +1,5 @@
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-#[path = "../rust-console/probe.rs"]
-mod evidence;
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-#[path = "../rust-console/probe/native.rs"]
-mod native;
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-use evidence::Report;
+use rust_console::probe as native;
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 fn main() -> std::process::ExitCode {

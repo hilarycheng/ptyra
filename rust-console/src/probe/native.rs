@@ -1,5 +1,5 @@
 //! TASK-251：只驗證固定 x64 ConDrv ABI；唔提供完整 Console 行為。
-//! ABI 來源：Microsoft Terminal f88b209f1e57e1d8ca35977260c3cddacccaeb31，授權見 ../LICENSE.upstream。
+//! ABI 來源：Microsoft Terminal f88b209f1e57e1d8ca35977260c3cddacccaeb31，授權見 ../../LICENSE.upstream。
 use std::{
     cell::Cell,
     ffi::c_void,

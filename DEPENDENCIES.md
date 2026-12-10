@@ -756,6 +756,13 @@ upload/decoder integration or untrusted-font hardening is added by this task.
 - 新 FFI 邊界依 [GetClipboardData](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboarddata)、[GlobalSize](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalsize) 及 [GetClipboardSequenceNumber](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber)。
 - 限制：GetClipboardData 係同步 API，延遲 render owner 可令 UI 暫停；無 busy retry loop、無背景 Clipboard polling，亦不存取無關格式。
 
+# 獨立 Windows Rust Console 套件 — TASK-252（2026-12-10）
+
+- 新本地 `rust-console` package 只沿用 `windows-sys =0.61.2`／`windows-link 0.2.1`，無新第三方版本。Microsoft windows-rs、MIT OR Apache-2.0 metadata／授權檔已核對；只啟用 Foundation、Security、Console、IO、Threading。consumer 獨立 workspace graph 無 Ptyra／UI，隔離編譯驗證唔依賴根 features。
+- 根 lock 只新增本地 package；`rust-console/Cargo.lock` 同 consumer lock 固定最小獨立依賴。來源 commit、用途、MIT／upstream 聲明見 [套件 README](rust-console/README.md#task-252-套件邊界)。
+- 沿用 TASK-228 RustSec snapshot `05e4504` 嘅查核記錄；今次刷新官方 tree 因代理 HTTP 502 失敗，未執行 cargo-audit，唔視為最新漏洞審計 PASS。
+- TASK-251 FFI 原樣搬到 `rust-console/src/probe/native.rs`，只改授權相對路徑；handle／pending IO／child 清理及 safety comments 保留，無新增 unsafe。native module 私有；公開 API 明確只供隔離 probe，取消無法確認時可能終止 caller process，尚未接入 Ptyra runtime。
+
 # Dependency and unsafe-boundary review — TASK-238 (2026-12-03)
 
 - 沿用 `windows-sys =0.61.2`，只增加 `Win32_UI_Input_Ime` feature，同步 feature allowlist；無新增 crate／版本／Cargo.lock 變更。沿用既有 Microsoft 維護、MIT OR Apache-2.0 授權及 RustSec 查核紀錄；本次未重跑完整漏洞審計。

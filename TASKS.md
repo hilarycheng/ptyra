@@ -1305,10 +1305,13 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
   - **Acceptance 2026-12-10:** 使用者明確批准本 TASK 沿用既有 Clipboard station OS error 5 環境豁免、標記 `[x]`、git commit 及繼續 TASK-252；原 FAIL 保留，唔代表 Clipboard 修復或完整 Console 已交付。
 
-- [ ] **TASK-252 — 建立獨立 Rust Console 套件邊界**
+- [x] **TASK-252 — 建立獨立 Rust Console 套件邊界**
   - **Dependencies:** `TASK-251` | **Unit Test:** `rust_console_build_boundary_has_no_ptyra_dependency`
   - **Done:** 建立獨立 `rust-console/` 目錄及可獨立 build 嘅 Cargo 套件；分開 library 與 host executable，唔依賴 Ptyra UI、TabId 或 runtime。只建立已驗證需要嘅介面；記錄 dependency 授權、來源及 unsafe 邊界。
   - **Source / verification:** `rust-console/Cargo.toml`、`rust-console/src/`、最小外部 consumer fixture；唔預建插件框架或發布 crate。
+  - **Execution 2026-12-10:** Dependency TASK-251 已 `[x]`／commit `cbe77fc`。已建立自含 `rust-console` library／`rust-console-host`，搬移既有 probe 及測試；新增最小 consumer 獨立 workspace／lock。指定 boundary test 先 RED（缺 manifest）後 PASS；套件複製到 Ptyra workspace 外嘅 host、consumer 及原生 tests PASS，graph 無 Ptyra／UI dependency。Windows workspace 306 PASS、1 既有 Clipboard station FAIL（OS error 5）、5 ignored；workspace／consumer fmt、Clippy PASS。保留 `[ ]` 等使用者批准該環境失敗豁免及完成標記；完整結果見 `VERIFICATION.md` TASK-252。
+
+  - **Acceptance 2026-12-10:** 使用者明確批准既有 Clipboard station OS error 5 環境豁免、完成標記、git commit 及繼續 TASK-253；原 FAIL 同 RustSec 刷新限制保留。
 
 - [ ] **TASK-253 — 封裝 native handle ownership**
   - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_handles_close_once_on_failure`

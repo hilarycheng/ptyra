@@ -1630,3 +1630,47 @@ Ready for [x]: YES（使用者已明確批准 TASK-251 環境豁免及狀態更�
 Logs: `target/task251-native-probe.log`、`target/task251-probe-tests.log`、`target/task251-windows-tests.log`、`target/task251-windows-tests-unrestricted.log`、`target/task251-windows-clippy.log`。
 
 - 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-251 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-252；上文未提交／未勾選為批准前記錄。原 FAIL 保留，新 TASK 自身驗證仍須通過。
+
+- TASK-251 已提交：`cbe77fc`（`feat(console): 驗證 Rust host 原生 ConDrv 接入`），沒有 push。
+
+# TASK-252 — 獨立 Rust Console library／host（2026-12-10）
+
+```text
+TASK: TASK-252
+Status: DONE（套件邊界驗證通過；使用者批准既有 Clipboard 環境失敗豁免及完成標記）
+Dependencies: satisfied（TASK-251 已 [x]，commit cbe77fc）
+Changed files: Cargo.toml, Cargo.lock, .gitignore, DEPENDENCIES.md,
+  rust-console/Cargo.toml, rust-console/Cargo.lock, rust-console/LICENSE,
+  rust-console/src/{lib.rs,main.rs,probe.rs,probe/native.rs},
+  rust-console/tests/native_probe.rs, rust-console/fixtures/consumer/{Cargo.toml,Cargo.lock,src/main.rs},
+  tests/rust_console_boundary.rs, rust-console/README.md, TASKS.md, VERIFICATION.md；
+  舊 examples/rust_console_probe.rs、tests/rust_console_probe.rs、rust-console/probe* 已搬移。
+Unit test: cargo test --workspace --locked --offline rust_console_build_boundary_has_no_ptyra_dependency -j 1 -- --test-threads=1
+Result: PASS（先 RED：缺少獨立 Cargo.toml；建立後 PASS）
+Workspace tests: Windows FAIL；306 PASS、1 FAIL、5 ignored。
+  Ptyra library 297 PASS／1 Clipboard FAIL／4 ignored；root integration 4 PASS；
+  rust-console library 1 PASS、integration 2 PASS／1 controller child helper ignored；doc 2 PASS。
+Format / Clippy: PASS（workspace 及獨立 consumer；all-targets、-D warnings）
+Manual / Integration checks: workspace 外獨立 host、consumer、native test PASS；
+  Windows 11 24H2 build 26100.7462 x64，無 Ptyra source／Cargo／features 依賴。
+Security / Privacy impact: 無新增 unsafe 或第三方版本；保留既有 FFI safety 邊界，
+  native module 私有，不公開裸 handle；無發布、Ptyra runtime／系統設定修改。
+Known limitations: 只包裝已驗證 probe，唔係完整 Console；只驗指定 Windows x64。
+  最新 RustSec 官方 tree 刷新因代理 HTTP 502 失敗；沿用既有 snapshot，未跑 cargo-audit。
+Ready for [x]: YES（使用者明確批准 TASK-252 豁免及狀態更新）
+```
+
+- 新 package metadata／dependencies 都自含，沒有 workspace inheritance 或回指根 source。root workspace 只加 member，`default-members = ["."]` 保留 Ptyra 預設 build／run。根 lock 只加本地 `rust-console`；另保留最小 standalone／consumer lock 供獨立建置，沒有更新第三方版本。
+- 原 910 行 native adapter 完整搬到 `src/probe/native.rs`，只修正授權相對路徑；未重構 handle／decoder。公開 `probe::{Report,run,client}`，明列 run 啟動 current executable／child 分支契約及取消無法確認時可能 abort 嘅限制；host 同外部 fixture 都透過 library，唔再用跨目錄 `#[path]` 複製編譯 native implementation。
+- boundary test 驗自含 metadata、library／host target、唯一 Windows dependency；direct／renamed／dev／build Ptyra dependency 注入及 workspace inheritance 反例均被拒。第一次編譯修正 test 使用不支援嘅 TOML `values_mut` 後，確認真正 RED 為缺少 package manifest，才建立套件。
+- 外部 consumer 自有 workspace，`cargo metadata --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --format-version 1` 實際 graph 只含 consumer、rust-console、windows-sys 0.61.2、windows-link 0.2.1。Windows features 只係 Foundation／Security／Console／IO／Threading 及其父節點；唔靠 Ptyra 合併 features 編譯。
+- repo 內 consumer `cargo run --manifest-path rust-console/fixtures/consumer/Cargo.toml --locked --offline --target-dir target/task252-consumer -j 1` PASS：host PID 35668、client PID 29716，兩種 mode、斷線及 exit 0。
+- 將 package 自含檔案複製到系統暫存目錄 `ptyra-task252-ddd2febac42c491d8339917e1d2f7839`，沒有複製根 Cargo／src／UI。獨立 host `--locked --offline` PASS：host 13948、client 12980；該副本嘅 consumer 同樣 PASS：host 29344、client 24004。兩次皆 connected=true、mode_calls=2、disconnected=true、client_exit=0；隔離 package test 亦 3 PASS、1 child helper ignored。獨立產生嘅最小 lock 已保留回 package，供之後複製直接 locked build。
+- 沙箱限制已由前 TASK 證實，今次全量 Windows 回歸直接依批准在沙箱外執行：`cargo test --workspace --no-fail-fast --locked --offline -j 1 -- --test-threads=1`。唯一 FAIL 仍係 `windows_clipboard_native_headless` 嘅私人 CreateWindowStationW OS error 5；沒有 skip 或使用真 Clipboard。新 crate 原生 controller 在預設 regression 實際執行。
+- workspace `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -j 1 -- -D warnings` PASS；consumer 獨立 fmt／Clippy 同樣 PASS。無 Linux／WSL 執行、完整 Shell／Console 相容驗收、release／發布或 git push。
+- 授權檔及精確 package 來源已核對；windows-sys／windows-link 沿用 Microsoft windows-rs、MIT OR Apache-2.0。RustSec 沿用 TASK-228 完整 snapshot `05e4504` 對兩者無 entry 嘅既有記錄；最新 tree 讀取在沙箱拒絕後提升權限重試，代理 HTTP 502，不能聲稱最新漏洞審計通過。詳細來源同 unsafe 邊界已記錄於 package README／DEPENDENCIES.md。
+- TASK-252 改動未提交，checkbox 保留 `[ ]`；TASK-253–255 實作授權仍有效，未越過本 TASK completion gate。
+
+Logs: `target/task252-boundary-red.log`、`target/task252-boundary-test.log`、`target/task252-consumer.log`、`target/task252-consumer-metadata.json`、`target/task252-isolated-host.log`、`target/task252-isolated-consumer.log`、`target/task252-isolated-tests.log`、`target/task252-windows-tests.log`、`target/task252-windows-clippy.log`、`target/task252-consumer-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-252 既有 Clipboard station OS error 5 豁免、完成標記、提交及繼續 TASK-253；上文未提交／未勾選為批准前記錄。原 FAIL 及 RustSec 刷新限制不變。

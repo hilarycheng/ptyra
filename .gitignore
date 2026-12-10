@@ -1,4 +1,5 @@
 *.[zZ][iI][pP]
 /target
+/rust-console/fixtures/consumer/target
 /ptyra
 ptyra.exe

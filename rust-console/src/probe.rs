@@ -1,4 +1,12 @@
+//! 只供隔離 probe 使用：固定 modes／UTF-8，輸出丟棄，並非 Ptyra runtime adapter。
+//!
+//! `run(args)` 會啟動目前 executable；caller 必須識別該組 args，呼叫 `client()` 後退出。
+//! IO 取消無法確認時會終止目前 process；唔應嵌入互動 app 嘅主 process。
+
 use std::io;
+
+mod native;
+pub use native::{client, run};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Report {
