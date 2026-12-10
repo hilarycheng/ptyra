@@ -1270,6 +1270,307 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 - **Kitty Keyboard:** `TASK-180`–`TASK-183` 後，官方 protocol probes 驗 query/negotiation/stack、Shift+Enter、press/repeat/release、screen/tab isolation 同 IME collision；只宣告有 byte-level 同 native 證據嘅 flags subset。
 - **Kitty Graphics:** `TASK-184`–`TASK-190` 後，官方 direct PNG/RGBA probes 驗 chunks、query/quiet replies、placement/clip/delete、screen/tab/resize lifecycle 同限額；file/temp/shared-memory 一律保持不支援。Keyboard PASS 唔代表 Graphics PASS。
 
+## Rust 重寫 OpenConsole（2026-12-10 使用者 APPROVE 規劃）
+
+**授權：** 今次只批准記錄及拆分 TASK，唔批准 Rust／C++ 實作、編譯、測試、搬移上游程式碼或發布。以下全部保持 `[ ]`；實作每次另指定一個 TASK 並檢查 Dependencies。
+
+**實作授權更新 2026-12-10：** 使用者已明確 `APPROVE TASK 250 to 255`，批准順序實作及測試；每項完成狀態仍須另行確認。其他 TASK 只屬規劃，唔切換 Ptyra runtime、改全域設定或發布。
+
+**平台更正 2026-12-10：** 使用者明確要求本批只做 Windows OpenConsole；TASK-250–255 均為 Windows Only，只執行 Windows 檢查，唔改 Linux 程式碼或跑 Linux／WSL 回歸。此要求優先於一般雙平台 regression 規則。
+
+**目標：** 用 Rust 重現固定上游版本嘅完整 OpenConsole 行為，放入獨立 `rust-console/` 目錄，可供 Ptyra 同其他程式重用；唔係 Rust wrapper、只包 Microsoft binary，亦唔係重寫 Windows Terminal App。Windows OS APIs／driver 仍係 native dependency，唔承諾純 Rust OS stack。
+
+**現有工作關係：** `TASK-248` 保留原有「自帶 Microsoft OpenConsole」定義及未完成狀態，與本組分開；本組唔依賴佢，亦唔自動實作佢。現有 Ptyra runtime 同 `TASK-242` 依賴暫不改動，遷移決策由 `TASK-289` 處理。
+
+**邊界：** 下列係初步拆分，未完成 upstream source audit，唔代表已列齊所有相容性細節。先過 `TASK-250`／`TASK-251`，再實作依賴項；私有介面不可行就記錄 blocker，唔偷偷換成 pipe-only Shell。獨立傳統視窗亦列入完整重寫範圍；細項超過一個獨立變更時先再拆 TASK，唔縮減「完整」定義。
+
+**驗證規則：** 每項 Unit Test 名稱只係規劃，全部 NOT RUN。Pure logic 使用 fake adapters／clock／streams；native API、driver、GPU、Clipboard、IME 必須另有 Windows 真機證據。以固定 upstream commit／OS build 作 baseline，現有 Ptyra tests 唔當作新 host 已通過；完整覆蓋由 `TASK-283` 阻擋，唔靠一個 cmd smoke test 判定完成。
+
+**預計接觸範圍：** 新套件 `rust-console/`（含 fixtures／獨立 consumer）；接入時先核對 `src/pty/windows{.rs,_native.rs,_io.rs,_shutdown.rs}`、`src/tabs.rs`、Windows runtime、Cargo、packaging／CI 及實際 callers。今次只改規劃文件，以上目錄結構仍待底層可行性確認。
+
+**參考：** [Microsoft Terminal／OpenConsole 原始碼](https://github.com/microsoft/terminal)、[Console API 清單](https://learn.microsoft.com/en-us/windows/console/console-functions)、[Pseudoconsole lifecycle](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session)。文件係盤點入口，唔代表私有 host protocol 已獲公開穩定性保證。
+
+- [x] **TASK-250 — 鎖定 OpenConsole 重寫相容性清單**
+  - **Dependencies:** 無（獨立重寫規劃入口） | **Unit Test:** `rust_console_inventory_has_no_unclassified_surface`
+  - **Done:** 固定 Microsoft Terminal upstream commit，逐項盤點 OpenConsole executable、server、host、VT、傳統視窗及相關 conpty 元件；列 API／ABI、Windows 私有介面、OS／架構、授權、現有 Rust 可重用部分及每項對應 TASK。Windows Terminal App UI 不當成 OpenConsole。未涵蓋項目必須新增細項，唔可直接排除再宣稱完整重寫。
+  - **Source / verification:** 相容性 manifest／fixtures；測重複、缺漏、未分類項目會阻擋完整交付。
+  - **Execution 2026-12-10:** 已固定 upstream `v1.25.3131.0`／`f88b209f1e57e1d8ca35977260c3cddacccaeb31`；新增 `rust-console/` 相容性清單（34 組、517 項）、來源索引、授權及重用／安全差異說明，缺項拆成 TASK-290–304。指定測試先 RED 後 PASS，Windows fmt／Clippy PASS；沙箱外 workspace 297 PASS、1 FAIL、4 ignored，唯一失敗係既有私人 Clipboard station `OS error 5`。未改 runtime，使用者指定 Windows Only，無執行 Linux 測試；checkbox 保留 `[ ]`，詳見 `VERIFICATION.md` TASK-250。
+  - **Acceptance 2026-12-10:** 使用者明確批准豁免該既有 Clipboard 環境失敗作為本 TASK 完成門檻、標記 `[x]`、git commit 及繼續下一 TASK；原有 FAIL 結果保留，唔聲稱 Clipboard 已修復。
+
+- [ ] **TASK-251 — 驗證 Rust host 接入 Windows Console transport**
+  - **Dependencies:** `TASK-250` | **Unit Test:** `rust_console_native_attach_probe_reports_real_backend`
+  - **Done:** 以最小 Rust probe 驗證 Windows console driver／server 接入、啟動握手及 request／reply；查明 ConDrv 等內部介面嘅版本依賴。真原生 client 必須實際連到 Rust host，唔接受轉交 Microsoft OpenConsole／conhost 冒充成功；不可行時記錄 blocker，後續依賴停止。
+  - **Source / verification:** 隔離 probe／fake handshake；真 Windows 11 x64 API 呼叫及程序證據，唔改系統預設 Console host。
+
+- [ ] **TASK-252 — 建立獨立 Rust Console 套件邊界**
+  - **Dependencies:** `TASK-251` | **Unit Test:** `rust_console_build_boundary_has_no_ptyra_dependency`
+  - **Done:** 建立獨立 `rust-console/` 目錄及可獨立 build 嘅 Cargo 套件；分開 library 與 host executable，唔依賴 Ptyra UI、TabId 或 runtime。只建立已驗證需要嘅介面；記錄 dependency 授權、來源及 unsafe 邊界。
+  - **Source / verification:** `rust-console/Cargo.toml`、`rust-console/src/`、最小外部 consumer fixture；唔預建插件框架或發布 crate。
+
+- [ ] **TASK-253 — 封裝 native handle ownership**
+  - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_handles_close_once_on_failure`
+  - **Done:** 集中 OS handle／FFI ownership；覆蓋借用、轉移、duplicate、錯誤回收及 cancel 後生命週期，每項 unsafe 記錄前提。唔對外暴露可誤釋放嘅裸 handle。
+  - **Source / verification:** native adapter／fake handle 計數，逐步失敗注入驗無 leak／double close。
+
+- [ ] **TASK-254 — 解碼有界 Console request**
+  - **Dependencies:** `TASK-253` | **Unit Test:** `rust_console_requests_reject_invalid_lengths`
+  - **Done:** 依 TASK-251 證據實作 transport request 解碼及 reply framing；驗證長度、alignment、offset、opcode、整數溢位及權限邊界，未知 request 明確失敗，唔解參考未驗證 client 位址。
+  - **Source / verification:** transport decoder／畸形封包 fixtures；partial request、截斷、超限及未知版本測試。
+
+- [ ] **TASK-255 — 管理 client 連接及斷線**
+  - **Dependencies:** `TASK-254` | **Unit Test:** `rust_console_client_disconnect_cancels_own_requests`
+  - **Done:** 管理多 client attach／detach、身份及所屬 pending requests；斷線只取消自身工作，避免跨 client 洩漏或誤回覆。
+  - **Source / verification:** session registry／fake client sequence；原生雙 client attach／斷線驗收。
+
+- [ ] **TASK-256 — 路由 Console handle 及標準串流**
+  - **Dependencies:** `TASK-255` | **Unit Test:** `rust_console_object_handles_preserve_access_and_inheritance`
+  - **Done:** 實作 console input／output object 查找、存取權、duplicate／inheritance 及標準 handle 路由；區分 console handle 同已重導 pipe／file，保留無效 handle 錯誤。
+  - **Source / verification:** object table／fake process fixtures；原生 inheritance、CONIN$／CONOUT$、redirect 場景。
+
+- [ ] **TASK-257 — 建立有界 screen buffer 狀態**
+  - **Dependencies:** `TASK-252` | **Unit Test:** `rust_console_screen_buffers_are_bounded_and_isolated`
+  - **Done:** 實作獨立 screen buffer 建立、選取及關閉；先評估現有 Rust core 能否表達 Win32 cell／attribute 語義，有差距先記錄，唔盲目複製 Ptyra core。限制 buffer 數目同 cell 總量。
+  - **Source / verification:** screen model／多 buffer fixtures；空尺寸、超限及切換隔離測試。
+
+- [ ] **TASK-258 — 處理 cursor 及文字屬性**
+  - **Dependencies:** `TASK-257` | **Unit Test:** `rust_console_cursor_and_attributes_follow_buffer_state`
+  - **Done:** 實作 cursor 位置／可見性／形狀及 cell attributes 查詢更新；依固定 upstream baseline 驗邊界、無效座標及每 buffer 狀態。
+  - **Source / verification:** cursor／attributes reducer；原生 API differential fixtures。
+
+- [ ] **TASK-259 — 處理矩形及連續 cell 讀取**
+  - **Dependencies:** `TASK-258`, `TASK-256` | **Unit Test:** `rust_console_output_reads_clip_without_overflow`
+  - **Done:** 實作 ReadConsoleOutput／Character／Attribute 類讀取；驗 clipping、回傳數量、矩形 stride 及不完整 client buffer。
+  - **Source / verification:** output-read dispatch／邊界 fixtures，對照固定 upstream 回傳值及錯誤。
+
+- [ ] **TASK-260 — 處理 cell 寫入及填充**
+  - **Dependencies:** `TASK-259` | **Unit Test:** `rust_console_output_writes_preserve_untouched_cells`
+  - **Done:** 實作 WriteConsoleOutput／Character／Attribute 同 Fill 類 API；文字與屬性更新依 API 分開，越界行為依 baseline，唔破壞矩形外 cell。
+  - **Source / verification:** output-write dispatch／局部寫入、fill 及 failure fixtures。
+
+- [ ] **TASK-261 — 處理 screen buffer 捲動及尺寸**
+  - **Dependencies:** `TASK-260` | **Unit Test:** `rust_console_buffer_resize_and_scroll_preserve_contract`
+  - **Done:** 實作 buffer／viewport 尺寸更新同 ScrollConsoleScreenBuffer；分清 buffer 與 window 尺寸、重疊移動及填充值，失敗保持一致狀態。
+  - **Source / verification:** resize／scroll reducers；縮小、邊界、重疊及錯誤回滾測試。
+
+- [ ] **TASK-262 — 處理 Unicode 及 code page 邊界**
+  - **Dependencies:** `TASK-260` | **Unit Test:** `rust_console_text_encoding_preserves_split_sequences`
+  - **Done:** 實作 Console A／W 介面及 code page 轉換；明確 UTF-16 surrogate、分段文字、CJK cell 同無法轉換情況嘅 baseline 行為，唔私自 normalize。
+  - **Source / verification:** encoding adapter／繁體中文、supplementary、combining、code-page fixtures。
+
+- [ ] **TASK-263 — 維護 Console modes**
+  - **Dependencies:** `TASK-256`, `TASK-257` | **Unit Test:** `rust_console_modes_validate_flags_per_handle`
+  - **Done:** 實作 input／output Get／SetConsoleMode，依 handle 類型及 baseline 驗證 flags；mode 更新只影響對應 object，未知能力唔假成功。
+  - **Source / verification:** mode reducer／flags 組合及錯誤 handle fixtures。
+
+- [ ] **TASK-264 — 提供 input record queue**
+  - **Dependencies:** `TASK-263` | **Unit Test:** `rust_console_input_queue_preserves_order_and_waits`
+  - **Done:** 實作 Read／Peek／WriteConsoleInput、event count 同 flush；保留 key、mouse、focus、resize record 順序，等待可取消，queue 有上限。
+  - **Source / verification:** input queue／fake wake sequence；partial reads、peek／flush、斷線測試。
+
+- [ ] **TASK-265 — 提供 cooked／raw 文字讀取**
+  - **Dependencies:** `TASK-264`, `TASK-262`, `TASK-258` | **Unit Test:** `rust_console_text_reads_obey_line_echo_and_cancel_modes`
+  - **Done:** 實作 ReadConsole／相關 ReadFile console 路徑，處理 line／raw mode、echo、編輯鍵、部分 buffer 同 cancel；唔代替 Shell 寫命令語法。
+  - **Source / verification:** line discipline／fake input sequences；原生 cmd／PowerShell 輸入驗收。
+
+- [ ] **TASK-266 — 提供文字輸出語義**
+  - **Dependencies:** `TASK-262`, `TASK-263`, `TASK-261` | **Unit Test:** `rust_console_text_writes_obey_wrap_and_processed_modes`
+  - **Done:** 實作 WriteConsole／相關 WriteFile console 路徑；按 output modes 處理換行、wrap、控制字元及部分進度，CJK 邊界依 baseline。
+  - **Source / verification:** text-output reducer／分段輸出及最後一欄 fixtures。
+
+- [ ] **TASK-267 — 傳遞 Console control events**
+  - **Dependencies:** `TASK-255`, `TASK-264` | **Unit Test:** `rust_console_control_events_respect_process_groups`
+  - **Done:** 實作 Ctrl+C／Ctrl+Break 及 process-group 路由需要嘅 host 行為；區分輸入字元與 control event，保留 handler／ignore 語義，唔誤終止其他 session。
+  - **Source / verification:** control routing／fake groups；原生 parent／child／grandchild 驗收。
+
+- [ ] **TASK-268 — 管理 Console process lifecycle**
+  - **Dependencies:** `TASK-256`, `TASK-267` | **Unit Test:** `rust_console_process_exit_releases_only_owned_session`
+  - **Done:** 實作 Alloc／Attach／FreeConsole 所需 host 行為及 process list；覆蓋最後 client 離開、parent 先退出、child crash 及等待取消，唔修改系統註冊或全域 delegation。
+  - **Source / verification:** process state／fake exits；原生多程序及故障回收驗收。
+
+- [ ] **TASK-269 — 處理 title 及 Console metadata**
+  - **Dependencies:** `TASK-256`, `TASK-262` | **Unit Test:** `rust_console_metadata_roundtrips_without_unbounded_allocation`
+  - **Done:** 實作 title／original title 及盤點確認嘅非繪圖 metadata；字串有界，A／W 回傳及 buffer 長度按 baseline，日誌唔記錄內容。
+  - **Source / verification:** metadata state／空值、超限、截斷契約 fixtures；其餘 metadata 按清單另拆 TASK。
+
+- [ ] **TASK-270 — 處理 Console aliases**
+  - **Dependencies:** `TASK-265` | **Unit Test:** `rust_console_aliases_are_scoped_by_executable`
+  - **Done:** 實作 alias 新增、移除、查詢及列舉；依 executable 隔離，容量及 A／W buffer 邊界可測，唔新增 Shell 自動執行能力。
+  - **Source / verification:** alias store／多 executable、刪除、超限 fixtures。
+
+- [ ] **TASK-271 — 處理 command history**
+  - **Dependencies:** `TASK-265` | **Unit Test:** `rust_console_history_respects_limits_and_session_scope`
+  - **Done:** 實作 baseline 所需 history settings、儲存及 line-edit 導航行為；限制容量，唔把輸入寫入 log／磁碟，session 結束回收。
+  - **Source / verification:** history reducer／fake line sequences，與原生 baseline 比對。
+
+- [ ] **TASK-272 — 接入可重用 Rust VT parser**
+  - **Dependencies:** `TASK-266` | **Unit Test:** `rust_console_vt_parser_preserves_state_across_chunks`
+  - **Done:** 先評估現有 Rust parser，實作 host 需要嘅 VT dispatch 同 state mapping；覆蓋分段 escape、取消、未知 sequence 及有界 payload。需要新 parser 時先記錄現有元件不足，唔順手重寫完整 ANSI parser。
+  - **Source / verification:** VT adapter／固定輸入 corpus；OSC/APC 外部動作保持安全策略。
+
+- [ ] **TASK-273 — 將 Console 狀態輸出成 VT stream**
+  - **Dependencies:** `TASK-272`, `TASK-261` | **Unit Test:** `rust_console_vt_output_preserves_screen_and_backpressure`
+  - **Done:** 實作 headless host 所需 VT encoder，覆蓋 dirty cells、cursor、attributes 同 screen 切換；partial write／backpressure 後唔丟資料，唔宣稱原始 escape bytes 完整透傳。
+  - **Source / verification:** VT encoder／fake sink；重播輸出驗最終畫面及 mode 契約。
+
+- [ ] **TASK-274 — 將 VT input 轉為 Console events**
+  - **Dependencies:** `TASK-264`, `TASK-272` | **Unit Test:** `rust_console_vt_input_decodes_keys_mouse_and_replies`
+  - **Done:** 解碼 baseline 支援嘅 VT keyboard／mouse／focus／reply，維持 input mode ownership、分段及未知輸入處理；Kitty 支援另按實測能力記錄。
+  - **Source / verification:** VT input adapter／fake byte streams；混合 key／reply 次序測試。
+
+- [ ] **TASK-275 — 建立 Rust pseudoconsole session**
+  - **Dependencies:** `TASK-268`, `TASK-273`, `TASK-274` | **Unit Test:** `rust_console_pseudoconsole_start_rolls_back_each_failure`
+  - **Done:** 按 TASK-251 證據實作自家 session 建立及 child attach contract；library／host handshake、pipe ownership、尺寸及錯誤回收可測。明確係自家 API 定相容 conpty ABI，唔將自家 handle 當系統 HPCON。
+  - **Source / verification:** session API／host entry point／fake launch；真未修改 cmd／PowerShell 連到 Rust host。
+
+- [ ] **TASK-276 — 調整 pseudoconsole 尺寸**
+  - **Dependencies:** `TASK-275` | **Unit Test:** `rust_console_pseudoconsole_resize_is_transactional`
+  - **Done:** session resize 同步 host buffer／viewport 及 client 可觀察事件，錯誤保留一致尺寸，退出期間請求有確定結果。
+  - **Source / verification:** session resize／fake request sequence；原生 size-query 與 resize event 驗收。
+
+- [ ] **TASK-277 — 關閉 pseudoconsole 並取消阻塞 I/O**
+  - **Dependencies:** `TASK-275` | **Unit Test:** `rust_console_pseudoconsole_close_drains_or_cancels_boundedly`
+  - **Done:** 明確 close／release ownership；輸出塞滿、client 未讀輸入、半關閉及 host crash 均可有界退出，回報未送資料，唔留下 owned child／handle。
+  - **Source / verification:** shutdown state／fake clock 與 blocked pipes；原生壓力退出驗收。
+
+- [ ] **TASK-278 — 提供獨立傳統 Console 視窗**
+  - **Dependencies:** `TASK-261`, `TASK-268`, `TASK-269` | **Unit Test:** `rust_console_window_events_preserve_session_ownership`
+  - **Done:** 為完整 OpenConsole 範圍提供可獨立啟動嘅原生視窗 lifecycle／DPI／window API 行為；唔把 Ptyra 視窗當成已完成傳統 Console UI。先核對可重用 adapter，超出一個變更嘅子功能依清單再拆分。
+  - **Source / verification:** 獨立 window adapter／fake events；真原生視窗、GetConsoleWindow 類契約獨立驗收。
+
+- [ ] **TASK-279 — 繪製傳統 Console 畫面**
+  - **Dependencies:** `TASK-278`, `TASK-258`, `TASK-262` | **Unit Test:** `rust_console_window_render_model_matches_buffer`
+  - **Done:** 將 host screen state 接入獨立 native renderer，驗字型、CJK、cursor、resize、DPI 及無變化時不忙 redraw；可抽取已證明需要嘅共用繪圖元件，唔反向依賴 Ptyra App。
+  - **Source / verification:** render model／fake frame tests；GPU／字型／多 DPI 真機驗收，font／display API 缺項另拆。
+
+- [ ] **TASK-280 — 處理傳統視窗選取及 Clipboard**
+  - **Dependencies:** `TASK-279` | **Unit Test:** `rust_console_selection_copy_preserves_unicode_and_wrap`
+  - **Done:** 提供傳統 Console selection／copy／paste 及 selection API；保留 Unicode、換行及 ownership，Clipboard 錯誤可見，唔記錄 payload。
+  - **Source / verification:** selection／Clipboard adapters；fake ownership tests 同真 Windows Clipboard 驗收。
+
+- [ ] **TASK-281 — 處理傳統視窗鍵鼠及 IME**
+  - **Dependencies:** `TASK-279`, `TASK-274` | **Unit Test:** `rust_console_window_ime_commits_once_to_owned_session`
+  - **Done:** 接入原生鍵鼠及中文 IME，preedit 唔入 Console input，commit 一次，focus／session 隔離；候選位置跟隨 cursor，傳統視窗設定能力缺項按 inventory 再拆。
+  - **Source / verification:** native input／IME adapters；fake composition sequence，真繁體中文 IME 驗收。
+
+- [ ] **TASK-282 — 建立上游差異測試工具**
+  - **Dependencies:** `TASK-275`, `TASK-250` | **Unit Test:** `rust_console_diff_runner_detects_result_and_state_mismatch`
+  - **Done:** 同一 native client fixture 分別連固定版 Microsoft baseline 同 Rust host，比較 API 結果、錯誤、狀態及事件；timeout、crash、缺測全部當未通過，結果包含 OS／版本／fixture ID。
+  - **Source / verification:** 獨立 compatibility runner／人工植入 mismatch fixtures；唔以畫面相似代替 API 相容。
+
+- [ ] **TASK-283 — 補齊完整 OpenConsole 相容性缺項**
+  - **Dependencies:** `TASK-282`, `TASK-276`, `TASK-277`, `TASK-270`, `TASK-271`, `TASK-280`, `TASK-281`, `TASK-290`, `TASK-291`, `TASK-292`, `TASK-293`, `TASK-294`, `TASK-295`, `TASK-296`, `TASK-297`, `TASK-298`, `TASK-299`, `TASK-300`, `TASK-301`, `TASK-302`, `TASK-303`, `TASK-304` | **Unit Test:** `rust_console_coverage_gate_rejects_unmapped_or_unverified_entries`
+  - **Done:** 逐項核對 TASK-250 清單，涵蓋私有／legacy API、設定、accessibility、自動啟動／delegation 等實際上游表面；每個差異建立獨立永久 TASK 再修正。本 TASK 只做覆蓋 gate，唔包攬未拆出嘅實作；不可用 headless 子集冒充完整 OpenConsole。
+  - **Source / verification:** coverage manifest／缺測及不適用判定 fixtures；改變完整範圍須另獲使用者批准。
+
+- [ ] **TASK-284 — 將 Rust Console 接入 Ptyra**
+  - **Dependencies:** `TASK-276`, `TASK-277`, `TASK-282`, `TASK-229`, `TASK-230`, `TASK-231`, `TASK-232`, `TASK-233` | **Unit Test:** `ptyra_rust_console_backend_preserves_tab_ownership`
+  - **Done:** 透過獨立套件公開 API 接入現有 TabPty／spawn／read／write／resize／shutdown；保持 TabId、bounded I/O 及錯誤 metadata。明確選用 Rust host，唔靜默 fallback；接入試驗唔代表已通過完整替代 gate。
+  - **Source / verification:** `src/pty/windows*`、實際 callers／Cargo 配置／fake backend tests；Windows 多 Tabs，同時保留 Linux regression。
+
+- [ ] **TASK-285 — 驗證非 Ptyra consumer 重用**
+  - **Dependencies:** `TASK-275`, `TASK-276`, `TASK-277` | **Unit Test:** `rust_console_external_consumer_needs_no_ptyra_modules`
+  - **Done:** 提供最小獨立 consumer fixture，只依賴 rust-console 公開 API 完成啟動、收發、resize、關閉；唔依賴 repo cwd、Ptyra assets／TabId／UI。
+  - **Source / verification:** external consumer fixture／fake lifecycle；在獨立目錄執行原生 smoke check。
+
+- [ ] **TASK-286 — 驗證不可信請求及資源上限**
+  - **Dependencies:** `TASK-283`, `TASK-285` | **Unit Test:** `rust_console_adversarial_streams_stay_within_limits`
+  - **Done:** 對 transport／VT／input queues／screen allocations 加固定 seed 畸形 corpus 同 failure injection；驗跨 client 存取、取消競態及記憶體限額，無 panic、無界分配或 payload logs。
+  - **Source / verification:** security corpus／fake counters；native handle／process isolation 及 fuzz 結果獨立記錄。
+
+- [ ] **TASK-287 — 量測 Rust host 穩定性及成本**
+  - **Dependencies:** `TASK-284`, `TASK-286` | **Unit Test:** `rust_console_metrics_include_host_and_child_boundaries`
+  - **Done:** 同機同 workload 比較固定 Microsoft baseline 與 Rust host；記錄 host／Ptyra CPU、working set、private bytes、handle／thread、延遲與吞吐量，長時間多 session／close／resize soak。無量測證據唔宣稱 Rust 更快或更省 RAM。
+  - **Source / verification:** benchmark collector／fake counter tests；固定時長、版本及 workload 嘅 Windows 原生 evidence。
+
+- [ ] **TASK-288 — 建立獨立 Rust Console 發佈包**
+  - **Dependencies:** `TASK-283`, `TASK-285`, `TASK-286` | **Unit Test:** `rust_console_package_is_relocatable_and_licensed`
+  - **Done:** 固定版本、授權、checksum、host executable 及所需 assets；可獨立使用及由 Ptyra package 引用，唔夾帶 Microsoft host 冒充 Rust 實作。驗中文路徑、任意 cwd、缺檔、版本不符；唔改 PATH／registry 或自動下載。
+  - **Source / verification:** package manifest／fixtures；乾淨 Windows 解壓執行，發布仍需另行授權。
+
+- [ ] **TASK-289 — 驗收 Ptyra 改用 Rust 後端**
+  - **Dependencies:** `TASK-284`, `TASK-287`, `TASK-288`, `TASK-283` | **Unit Test:** `ptyra_rust_console_release_gate_requires_all_evidence`
+  - **Done:** 核對完整覆蓋、真 cmd／PowerShell／既有 TUI、多 Tabs、Clipboard、IME、退出及資源證據；評估 TASK-248 同 TASK-242 依賴遷移，先提出具體替換變更再批准實作。未完成前現有 backend 保留，唔更新任何舊 TASK checkbox 或聲稱完整替代。
+  - **Source / verification:** release gate manifest／missing-evidence fixtures；Windows 真機驗收同 Linux 回歸分開，完成狀態另待批准。
+
+### TASK-250 上游盤點新增缺口（只新增規劃，未批准實作）
+
+固定 upstream commit 盤點發現原 TASK-250–289 未獨立覆蓋以下表面；依 TASK-250 Done 條件補項。全部 Windows Only，純 fixtures 可雙平台執行；新項目實作另需批准，唔包含喺今次 TASK-250–255 授權內。
+
+- [ ] **TASK-290 — 傳統 Console accessibility provider**
+  - **Dependencies:** `TASK-278`, `TASK-279` | **Unit Test:** `rust_console_accessibility_ranges_track_buffer`
+  - **Done:** 提供 UI Automation provider、文字範圍及變更事件；檢查位置、選取、CJK、buffer lifecycle 同 UIAccess 權限，唔記錄敏感文字。
+  - **Source / verification:** src/interactivity/win32/*Uia*、src/types/*Uia*；fake range／event tests，真 Windows accessibility client 驗收。
+
+- [ ] **TASK-291 — Console registry 設定讀取及 precedence**
+  - **Dependencies:** `TASK-250`, `TASK-269` | **Unit Test:** `rust_console_registry_settings_preserve_precedence`
+  - **Done:** 盤點並重現固定 upstream 設定值、預設及覆寫次序；讀取失敗／無效值明確處理，唔修改使用者全域設定。
+  - **Source / verification:** src/propslib/RegistrySerialization.cpp、src/host/settings.cpp；fake registry fixtures。
+
+- [ ] **TASK-292 — Console shortcut 設定序列化**
+  - **Dependencies:** `TASK-291` | **Unit Test:** `rust_console_shortcut_settings_roundtrip_unknown_fields`
+  - **Done:** 讀寫指定測試副本嘅 .lnk Console 設定，保留未知欄位及原檔安全，失敗唔破壞資料；實際使用者捷徑寫入另需明確批准。
+  - **Source / verification:** src/propslib/ShortcutSerialization.cpp；暫存 shortcut roundtrip、錯誤及未知欄位 fixtures。
+
+- [ ] **TASK-293 — 傳統 Console Property Sheet**
+  - **Dependencies:** `TASK-291`, `TASK-292`, `TASK-278` | **Unit Test:** `rust_console_properties_cancel_preserves_settings`
+  - **Done:** 提供 baseline 對應設定頁及 apply／cancel 行為；fake persistence 驗只套用已確認欄位，真機測試只用隔離設定副本。
+  - **Source / verification:** src/propsheet/；fake settings transaction，原生頁面互動與 accessibility 驗收。
+
+- [ ] **TASK-294 — Console font／display API**
+  - **Dependencies:** `TASK-279` | **Unit Test:** `rust_console_font_display_queries_match_selected_state`
+  - **Done:** 補齊 current-font、font-size、largest-window、display-mode 查詢／設定，驗 DPI、無效值及 headless 行為，唔聲稱支援未實測硬件。
+  - **Source / verification:** src/server/ApiSorter.cpp、src/interactivity/win32/；fake font/display fixtures 同原生差異測試。
+
+- [ ] **TASK-295 — Console COM handoff**
+  - **Dependencies:** `TASK-268`, `TASK-275` | **Unit Test:** `rust_console_handoff_validates_interface_and_handle_ownership`
+  - **Done:** 處理固定版本 IConsoleHandoff／ITerminalHandoff 各介面版本、接收次序及 handle ownership；區分 OpenConsole 同 WindowsInbox branding，唔修改預設 Terminal 或 COM 全域註冊。
+  - **Source / verification:** src/host/proxy/*.idl、src/host/exe/CConsoleHandoff.cpp；fake COM contract、隔離原生 handoff。
+
+- [ ] **TASK-296 — ConPTY 額外 ABI 行為**
+  - **Dependencies:** `TASK-275`, `TASK-276`, `TASK-277` | **Unit Test:** `rust_console_extended_conpty_exports_validate_ownership`
+  - **Done:** 逐項覆蓋 CreateAsUser、Clear、ShowHide、Reparent、Pack 及 compatibility aliases；先確認 Win32 token／parent 權限契約及 API/ABI 是否可完整重現，每個不可獨立交付嘅行為再拆 TASK。
+  - **Source / verification:** src/winconpty/dll/winconpty.def、winconpty.cpp；fake exports／錯誤／ownership fixtures，原生差異測試。
+
+- [ ] **TASK-297 — Console process security 及 UIAccess 邊界**
+  - **Dependencies:** `TASK-255`, `TASK-256` | **Unit Test:** `rust_console_process_policy_rejects_cross_client_access`
+  - **Done:** 驗證 client 身份、process integrity／AppModel 同 UIAccess 所需授權；記錄上游公開 policy stubs 嘅 permissive 行為，唔以 stub 冒充隔離保證。與 baseline 安全差異明列，唔降低 Ptyra 既有策略。
+  - **Source / verification:** src/server/ProcessPolicy.cpp、src/internal/stubs.cpp、ConDrvDeviceComm.cpp；fake identities／權限矩陣，隔離原生測試。
+
+- [ ] **TASK-298 — 有界 Sixel 解碼及呈現**
+  - **Dependencies:** `TASK-272`, `TASK-279` | **Unit Test:** `rust_console_sixel_rejects_unbounded_images`
+  - **Done:** 覆蓋 upstream Sixel dispatch、pixel／palette／placement lifecycle，同時限制 decode bytes／dimensions／儲存；不把 Kitty Graphics parser 當成 Sixel 支援。
+  - **Source / verification:** src/terminal/adapter/SixelParser.*；小型固定 corpus、超限及 malformed fixtures，真畫面差異驗收。
+
+- [ ] **TASK-299 — 下載式 soft fonts**
+  - **Dependencies:** `TASK-272`, `TASK-279` | **Unit Test:** `rust_console_soft_fonts_preserve_character_set_lifecycle`
+  - **Done:** 覆蓋 DECDLD、soft-font 儲存、選字及 reset lifecycle；glyph 數量／大小有上限，唔將收到字型寫入系統。
+  - **Source / verification:** src/terminal/adapter/FontBuffer.*；fake glyph buffer、分段／reset／超限 fixtures。
+
+- [ ] **TASK-300 — VT macro 定義及執行**
+  - **Dependencies:** `TASK-272` | **Unit Test:** `rust_console_macros_bound_expansion_and_recursion`
+  - **Done:** 覆蓋 DECDMAC／DECINVM、macro buffer/reset/query；限制容量、展開步數及遞迴，記錄與 upstream 嘅安全差異，唔執行 Shell command。
+  - **Source / verification:** src/terminal/adapter/MacroBuffer.*；固定 macro corpus、遞迴／超限 fixtures。
+
+- [ ] **TASK-301 — VT pages／矩形操作及 status reports**
+  - **Dependencies:** `TASK-272`, `TASK-261` | **Unit Test:** `rust_console_vt_pages_and_reports_preserve_state`
+  - **Done:** 逐項覆蓋 ITermDispatch 清單中 page、矩形編輯、mode／DA／DSR／status reports；每項 sequence 對照 baseline，缺項先拆 TASK，唔用一個 parser smoke test 當全數完成。
+  - **Source / verification:** src/terminal/adapter/ITermDispatch.hpp、PageManager.*、adaptDispatch.cpp；固定 sequence/state/reply corpus。
+
+- [ ] **TASK-302 — VT 外部作用及安全差異**
+  - **Dependencies:** `TASK-272`, `TASK-280` | **Unit Test:** `rust_console_vt_external_effects_require_explicit_policy`
+  - **Done:** 逐項分類 OSC Clipboard、hyperlinks、bell／DECPS 等作用；Ptyra OSC 52 預設拒絕保持不變，與 upstream 預設 ClipboardWrite 差異明列。輸出唔自動開 URL／執行程式，聲音／Clipboard 用 fake sink 驗授權。
+  - **Source / verification:** src/terminal/adapter/adaptDispatch.cpp、src/interactivity/；policy fixtures，原生外部作用獨立驗收。
+
+- [ ] **TASK-303 — 傳統 Console TSF IME lifecycle**
+  - **Dependencies:** `TASK-281` | **Unit Test:** `rust_console_tsf_sessions_preserve_composition_ownership`
+  - **Done:** 盤點並接通固定 upstream TSF context／edit session／composition 契約，與 IMM32 路徑明確分工，focus 變更只取消原 session，commit 唔重送。
+  - **Source / verification:** src/tsf/Implementation.*、Handle.*；fake COM／composition sequence，真繁中輸入法驗收。
+
+- [ ] **TASK-304 — Deprecated Console API 及錯誤語義**
+  - **Dependencies:** `TASK-254` | **Unit Test:** `rust_console_deprecated_slots_preserve_status_and_layout`
+  - **Done:** 保留全部 deprecated API slot 編號及 ABI 尺寸；與 baseline 比對非法 layer／opcode、過短 descriptor、NTSTATUS/HRESULT 特例，唔移除空位造成後續 API 編號錯位。
+  - **Source / verification:** src/server/ApiSorter.cpp、dep/Console/conmsgl*.h；固定 slot／length／error fixtures。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text

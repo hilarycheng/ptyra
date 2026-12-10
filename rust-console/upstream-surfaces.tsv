@@ -1,0 +1,520 @@
+# TASK-250: pinned source symbols, not proof of behavioral completeness or implementation.
+# upstream f88b209f1e57e1d8ca35977260c3cddacccaeb31 (v1.25.3131.0)
+# id	upstream_path	source_line	native_symbol
+api-l1-00	src/server/ApiSorter.cpp	44	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleCP, CONSOLE_GETCP_MSG, "GetConsoleCP")
+api-l1-01	src/server/ApiSorter.cpp	45	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleMode, CONSOLE_MODE_MSG, "GetConsoleMode")
+api-l1-02	src/server/ApiSorter.cpp	46	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleMode, CONSOLE_MODE_MSG, "SetConsoleMode")
+api-l1-03	src/server/ApiSorter.cpp	47	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetNumberOfInputEvents, CONSOLE_GETNUMBEROFINPUTEVENTS_MSG, "GetNumberOfConsoleInputEvents")
+api-l1-04	src/server/ApiSorter.cpp	48	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleInput, CONSOLE_GETCONSOLEINPUT_MSG, "GetConsoleInput")
+api-l1-05	src/server/ApiSorter.cpp	49	CONSOLE_API_STRUCT(ApiDispatchers::ServerReadConsole, CONSOLE_READCONSOLE_MSG, "ReadConsole")
+api-l1-06	src/server/ApiSorter.cpp	50	CONSOLE_API_STRUCT(ApiDispatchers::ServerWriteConsole, CONSOLE_WRITECONSOLE_MSG, "WriteConsole")
+api-l1-07	src/server/ApiSorter.cpp	51	CONSOLE_API_DEPRECATED_NO_PARAM(), // ApiDispatchers::ServerConsoleNotifyLastClose
+api-l1-08	src/server/ApiSorter.cpp	52	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleLangId, CONSOLE_LANGID_MSG, "GetConsoleLangId")
+api-l1-09	src/server/ApiSorter.cpp	53	CONSOLE_API_DEPRECATED(CONSOLE_MAPBITMAP_MSG)
+api-l2-00	src/server/ApiSorter.cpp	57	CONSOLE_API_STRUCT(ApiDispatchers::ServerFillConsoleOutput, CONSOLE_FILLCONSOLEOUTPUT_MSG, "FillConsoleOutput")
+api-l2-01	src/server/ApiSorter.cpp	58	CONSOLE_API_STRUCT(ApiDispatchers::ServerGenerateConsoleCtrlEvent, CONSOLE_CTRLEVENT_MSG, "GenerateConsoleCtrlEvent")
+api-l2-02	src/server/ApiSorter.cpp	59	CONSOLE_API_NO_PARAMETER(ApiDispatchers::ServerSetConsoleActiveScreenBuffer, "SetConsoleActiveScreenBuffer")
+api-l2-03	src/server/ApiSorter.cpp	60	CONSOLE_API_NO_PARAMETER(ApiDispatchers::ServerFlushConsoleInputBuffer, "FlushConsoleInputBuffer")
+api-l2-04	src/server/ApiSorter.cpp	61	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleCP, CONSOLE_SETCP_MSG, "SetConsoleCP")
+api-l2-05	src/server/ApiSorter.cpp	62	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleCursorInfo, CONSOLE_GETCURSORINFO_MSG, "GetConsoleCursorInfo")
+api-l2-06	src/server/ApiSorter.cpp	63	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleCursorInfo, CONSOLE_SETCURSORINFO_MSG, "SetConsoleCursorInfo")
+api-l2-07	src/server/ApiSorter.cpp	64	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleScreenBufferInfo, CONSOLE_SCREENBUFFERINFO_MSG, "GetConsoleScreenBufferInfo")
+api-l2-08	src/server/ApiSorter.cpp	65	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleScreenBufferInfo, CONSOLE_SCREENBUFFERINFO_MSG, "SetConsoleScreenBufferInfo")
+api-l2-09	src/server/ApiSorter.cpp	66	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleScreenBufferSize, CONSOLE_SETSCREENBUFFERSIZE_MSG, "SetConsoleScreenBufferSize")
+api-l2-10	src/server/ApiSorter.cpp	67	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleCursorPosition, CONSOLE_SETCURSORPOSITION_MSG, "SetConsoleCursorPosition")
+api-l2-11	src/server/ApiSorter.cpp	68	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetLargestConsoleWindowSize, CONSOLE_GETLARGESTWINDOWSIZE_MSG, "GetLargestConsoleWindowSize")
+api-l2-12	src/server/ApiSorter.cpp	69	CONSOLE_API_STRUCT(ApiDispatchers::ServerScrollConsoleScreenBuffer, CONSOLE_SCROLLSCREENBUFFER_MSG, "ScrollConsoleScreenBuffer")
+api-l2-13	src/server/ApiSorter.cpp	70	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleTextAttribute, CONSOLE_SETTEXTATTRIBUTE_MSG, "SetConsoleTextAttribute")
+api-l2-14	src/server/ApiSorter.cpp	71	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleWindowInfo, CONSOLE_SETWINDOWINFO_MSG, "SetConsoleWindowInfo")
+api-l2-15	src/server/ApiSorter.cpp	72	CONSOLE_API_STRUCT(ApiDispatchers::ServerReadConsoleOutputString, CONSOLE_READCONSOLEOUTPUTSTRING_MSG, "ReadConsoleOutputString")
+api-l2-16	src/server/ApiSorter.cpp	73	CONSOLE_API_STRUCT(ApiDispatchers::ServerWriteConsoleInput, CONSOLE_WRITECONSOLEINPUT_MSG, "WriteConsoleInput")
+api-l2-17	src/server/ApiSorter.cpp	74	CONSOLE_API_STRUCT(ApiDispatchers::ServerWriteConsoleOutput, CONSOLE_WRITECONSOLEOUTPUT_MSG, "WriteConsoleOutput")
+api-l2-18	src/server/ApiSorter.cpp	75	CONSOLE_API_STRUCT(ApiDispatchers::ServerWriteConsoleOutputString, CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG, "WriteConsoleOutputString")
+api-l2-19	src/server/ApiSorter.cpp	76	CONSOLE_API_STRUCT(ApiDispatchers::ServerReadConsoleOutput, CONSOLE_READCONSOLEOUTPUT_MSG, "ReadConsoleOutput")
+api-l2-20	src/server/ApiSorter.cpp	77	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleTitle, CONSOLE_GETTITLE_MSG, "GetConsoleTitle")
+api-l2-21	src/server/ApiSorter.cpp	78	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleTitle, CONSOLE_SETTITLE_MSG, "SetConsoleTitle")
+api-l3-00	src/server/ApiSorter.cpp	82	CONSOLE_API_DEPRECATED(CONSOLE_GETNUMBEROFFONTS_MSG)
+api-l3-01	src/server/ApiSorter.cpp	83	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleMouseInfo, CONSOLE_GETMOUSEINFO_MSG, "GetNumberOfConsoleMouseButtons")
+api-l3-02	src/server/ApiSorter.cpp	84	CONSOLE_API_DEPRECATED(CONSOLE_GETFONTINFO_MSG)
+api-l3-03	src/server/ApiSorter.cpp	85	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleFontSize, CONSOLE_GETFONTSIZE_MSG, "GetConsoleFontSize")
+api-l3-04	src/server/ApiSorter.cpp	86	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleCurrentFont, CONSOLE_CURRENTFONT_MSG, "GetCurrentConsoleFont")
+api-l3-05	src/server/ApiSorter.cpp	87	CONSOLE_API_DEPRECATED(CONSOLE_SETFONT_MSG)
+api-l3-06	src/server/ApiSorter.cpp	88	CONSOLE_API_DEPRECATED(CONSOLE_SETICON_MSG)
+api-l3-07	src/server/ApiSorter.cpp	89	CONSOLE_API_DEPRECATED(CONSOLE_INVALIDATERECT_MSG)
+api-l3-08	src/server/ApiSorter.cpp	90	CONSOLE_API_DEPRECATED(CONSOLE_VDM_MSG)
+api-l3-09	src/server/ApiSorter.cpp	91	CONSOLE_API_DEPRECATED(CONSOLE_SETCURSOR_MSG)
+api-l3-10	src/server/ApiSorter.cpp	92	CONSOLE_API_DEPRECATED(CONSOLE_SHOWCURSOR_MSG)
+api-l3-11	src/server/ApiSorter.cpp	93	CONSOLE_API_DEPRECATED(CONSOLE_MENUCONTROL_MSG)
+api-l3-12	src/server/ApiSorter.cpp	94	CONSOLE_API_DEPRECATED(CONSOLE_SETPALETTE_MSG)
+api-l3-13	src/server/ApiSorter.cpp	95	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleDisplayMode, CONSOLE_SETDISPLAYMODE_MSG, "SetConsoleDisplayMode")
+api-l3-14	src/server/ApiSorter.cpp	96	CONSOLE_API_DEPRECATED(CONSOLE_REGISTERVDM_MSG)
+api-l3-15	src/server/ApiSorter.cpp	97	CONSOLE_API_DEPRECATED(CONSOLE_GETHARDWARESTATE_MSG)
+api-l3-16	src/server/ApiSorter.cpp	98	CONSOLE_API_DEPRECATED(CONSOLE_SETHARDWARESTATE_MSG)
+api-l3-17	src/server/ApiSorter.cpp	99	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleDisplayMode, CONSOLE_GETDISPLAYMODE_MSG, "GetConsoleDisplayMode")
+api-l3-18	src/server/ApiSorter.cpp	100	CONSOLE_API_STRUCT(ApiDispatchers::ServerAddConsoleAlias, CONSOLE_ADDALIAS_MSG, "AddConsoleAlias")
+api-l3-19	src/server/ApiSorter.cpp	101	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleAlias, CONSOLE_GETALIAS_MSG, "GetConsoleAlias")
+api-l3-20	src/server/ApiSorter.cpp	102	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleAliasesLength, CONSOLE_GETALIASESLENGTH_MSG, "GetConsoleAliasesLength")
+api-l3-21	src/server/ApiSorter.cpp	103	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleAliasExesLength, CONSOLE_GETALIASEXESLENGTH_MSG, "GetConsoleAliasExesLength")
+api-l3-22	src/server/ApiSorter.cpp	104	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleAliases, CONSOLE_GETALIASES_MSG, "GetConsoleAliases")
+api-l3-23	src/server/ApiSorter.cpp	105	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleAliasExes, CONSOLE_GETALIASEXES_MSG, "GetConsoleAliasExes")
+api-l3-24	src/server/ApiSorter.cpp	106	CONSOLE_API_STRUCT(ApiDispatchers::ServerExpungeConsoleCommandHistory, CONSOLE_EXPUNGECOMMANDHISTORY_MSG, "ExpungeConsoleCommandHistory")
+api-l3-25	src/server/ApiSorter.cpp	107	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleNumberOfCommands, CONSOLE_SETNUMBEROFCOMMANDS_MSG, "SetConsoleNumberOfCommands")
+api-l3-26	src/server/ApiSorter.cpp	108	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleCommandHistoryLength, CONSOLE_GETCOMMANDHISTORYLENGTH_MSG, "GetConsoleCommandHistoryLength")
+api-l3-27	src/server/ApiSorter.cpp	109	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleCommandHistory, CONSOLE_GETCOMMANDHISTORY_MSG, "GetConsoleCommandHistory")
+api-l3-28	src/server/ApiSorter.cpp	110	CONSOLE_API_DEPRECATED(CONSOLE_SETKEYSHORTCUTS_MSG)
+api-l3-29	src/server/ApiSorter.cpp	111	CONSOLE_API_DEPRECATED(CONSOLE_SETMENUCLOSE_MSG)
+api-l3-30	src/server/ApiSorter.cpp	112	CONSOLE_API_DEPRECATED(CONSOLE_GETKEYBOARDLAYOUTNAME_MSG)
+api-l3-31	src/server/ApiSorter.cpp	113	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleWindow, CONSOLE_GETCONSOLEWINDOW_MSG, "GetConsoleWindow")
+api-l3-32	src/server/ApiSorter.cpp	114	CONSOLE_API_DEPRECATED(CONSOLE_CHAR_TYPE_MSG)
+api-l3-33	src/server/ApiSorter.cpp	115	CONSOLE_API_DEPRECATED(CONSOLE_LOCAL_EUDC_MSG)
+api-l3-34	src/server/ApiSorter.cpp	116	CONSOLE_API_DEPRECATED(CONSOLE_CURSOR_MODE_MSG)
+api-l3-35	src/server/ApiSorter.cpp	117	CONSOLE_API_DEPRECATED(CONSOLE_CURSOR_MODE_MSG)
+api-l3-36	src/server/ApiSorter.cpp	118	CONSOLE_API_DEPRECATED(CONSOLE_REGISTEROS2_MSG)
+api-l3-37	src/server/ApiSorter.cpp	119	CONSOLE_API_DEPRECATED(CONSOLE_SETOS2OEMFORMAT_MSG)
+api-l3-38	src/server/ApiSorter.cpp	120	CONSOLE_API_DEPRECATED(CONSOLE_NLS_MODE_MSG)
+api-l3-39	src/server/ApiSorter.cpp	121	CONSOLE_API_DEPRECATED(CONSOLE_NLS_MODE_MSG)
+api-l3-40	src/server/ApiSorter.cpp	122	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleSelectionInfo, CONSOLE_GETSELECTIONINFO_MSG, "GetConsoleSelectionInfo")
+api-l3-41	src/server/ApiSorter.cpp	123	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleProcessList, CONSOLE_GETCONSOLEPROCESSLIST_MSG, "GetConsoleProcessList")
+api-l3-42	src/server/ApiSorter.cpp	124	CONSOLE_API_STRUCT(ApiDispatchers::ServerGetConsoleHistory, CONSOLE_HISTORY_MSG, "GetConsoleHistory")
+api-l3-43	src/server/ApiSorter.cpp	125	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleHistory, CONSOLE_HISTORY_MSG, "SetConsoleHistory")
+api-l3-44	src/server/ApiSorter.cpp	126	CONSOLE_API_STRUCT(ApiDispatchers::ServerSetConsoleCurrentFont, CONSOLE_CURRENTFONT_MSG, "SetConsoleCurrentFont")
+io-user_defined	src/server/IoSorter.cpp	32	CONSOLE_IO_USER_DEFINED
+io-connect	src/server/IoSorter.cpp	36	CONSOLE_IO_CONNECT
+io-disconnect	src/server/IoSorter.cpp	40	CONSOLE_IO_DISCONNECT
+io-create_object	src/server/IoSorter.cpp	44	CONSOLE_IO_CREATE_OBJECT
+io-close_object	src/server/IoSorter.cpp	48	CONSOLE_IO_CLOSE_OBJECT
+io-raw_write	src/server/IoSorter.cpp	52	CONSOLE_IO_RAW_WRITE
+io-raw_read	src/server/IoSorter.cpp	69	CONSOLE_IO_RAW_READ
+io-raw_flush	src/server/IoSorter.cpp	87	CONSOLE_IO_RAW_FLUSH
+ioctl-read_io	dep/Console/condrv.h	183	IOCTL_CONDRV_READ_IO
+ioctl-complete_io	dep/Console/condrv.h	186	IOCTL_CONDRV_COMPLETE_IO
+ioctl-read_input	dep/Console/condrv.h	189	IOCTL_CONDRV_READ_INPUT
+ioctl-write_output	dep/Console/condrv.h	192	IOCTL_CONDRV_WRITE_OUTPUT
+ioctl-issue_user_io	dep/Console/condrv.h	195	IOCTL_CONDRV_ISSUE_USER_IO
+ioctl-disconnect_pipe	dep/Console/condrv.h	198	IOCTL_CONDRV_DISCONNECT_PIPE
+ioctl-set_server_information	dep/Console/condrv.h	201	IOCTL_CONDRV_SET_SERVER_INFORMATION
+ioctl-get_server_pid	dep/Console/condrv.h	204	IOCTL_CONDRV_GET_SERVER_PID
+ioctl-get_display_size	dep/Console/condrv.h	207	IOCTL_CONDRV_GET_DISPLAY_SIZE
+ioctl-update_display	dep/Console/condrv.h	210	IOCTL_CONDRV_UPDATE_DISPLAY
+ioctl-set_cursor	dep/Console/condrv.h	213	IOCTL_CONDRV_SET_CURSOR
+ioctl-allow_via_uiaccess	dep/Console/condrv.h	216	IOCTL_CONDRV_ALLOW_VIA_UIACCESS
+ioctl-launch_server	dep/Console/condrv.h	219	IOCTL_CONDRV_LAUNCH_SERVER
+ioctl-get_font_size	dep/Console/condrv.h	222	IOCTL_CONDRV_GET_FONT_SIZE
+export-ConptyCreatePseudoConsole	src/winconpty/dll/winconpty.def	3	ConptyCreatePseudoConsole
+export-ConptyCreatePseudoConsoleAsUser	src/winconpty/dll/winconpty.def	4	ConptyCreatePseudoConsoleAsUser
+export-ConptyResizePseudoConsole	src/winconpty/dll/winconpty.def	5	ConptyResizePseudoConsole
+export-ConptyClosePseudoConsole	src/winconpty/dll/winconpty.def	6	ConptyClosePseudoConsole
+export-ConptyClearPseudoConsole	src/winconpty/dll/winconpty.def	7	ConptyClearPseudoConsole
+export-ConptyShowHidePseudoConsole	src/winconpty/dll/winconpty.def	8	ConptyShowHidePseudoConsole
+export-ConptyReparentPseudoConsole	src/winconpty/dll/winconpty.def	9	ConptyReparentPseudoConsole
+export-ConptyReleasePseudoConsole	src/winconpty/dll/winconpty.def	10	ConptyReleasePseudoConsole
+export-ConptyPackPseudoConsole	src/winconpty/dll/winconpty.def	11	ConptyPackPseudoConsole
+export-CreatePseudoConsole	src/winconpty/dll/winconpty.def	16	CreatePseudoConsole = ConptyCreatePseudoConsole
+export-ResizePseudoConsole	src/winconpty/dll/winconpty.def	17	ResizePseudoConsole = ConptyResizePseudoConsole
+export-ClosePseudoConsole	src/winconpty/dll/winconpty.def	18	ClosePseudoConsole = ConptyClosePseudoConsole
+export-ClearPseudoConsole	src/winconpty/dll/winconpty.def	19	ClearPseudoConsole = ConptyClearPseudoConsole
+export-ReleasePseudoConsole	src/winconpty/dll/winconpty.def	20	ReleasePseudoConsole = ConptyReleasePseudoConsole
+host-GetConsoleInputCodePageImpl	src/server/IApiRoutines.h	43	GetConsoleInputCodePageImpl
+host-GetConsoleOutputCodePageImpl	src/server/IApiRoutines.h	45	GetConsoleOutputCodePageImpl
+host-GetConsoleInputModeImpl	src/server/IApiRoutines.h	47	GetConsoleInputModeImpl
+host-GetConsoleOutputModeImpl	src/server/IApiRoutines.h	50	GetConsoleOutputModeImpl
+host-SetConsoleInputModeImpl	src/server/IApiRoutines.h	53	SetConsoleInputModeImpl
+host-SetConsoleOutputModeImpl	src/server/IApiRoutines.h	56	SetConsoleOutputModeImpl
+host-GetNumberOfConsoleInputEventsImpl	src/server/IApiRoutines.h	59	GetNumberOfConsoleInputEventsImpl
+host-GetConsoleInputImpl	src/server/IApiRoutines.h	62	GetConsoleInputImpl
+host-ReadConsoleImpl	src/server/IApiRoutines.h	71	ReadConsoleImpl
+host-WriteConsoleAImpl	src/server/IApiRoutines.h	83	WriteConsoleAImpl
+host-WriteConsoleWImpl	src/server/IApiRoutines.h	88	WriteConsoleWImpl
+host-GetConsoleLangIdImpl	src/server/IApiRoutines.h	94	GetConsoleLangIdImpl
+host-FillConsoleOutputAttributeImpl	src/server/IApiRoutines.h	101	FillConsoleOutputAttributeImpl
+host-FillConsoleOutputCharacterAImpl	src/server/IApiRoutines.h	108	FillConsoleOutputCharacterAImpl
+host-FillConsoleOutputCharacterWImpl	src/server/IApiRoutines.h	114	FillConsoleOutputCharacterWImpl
+host-SetConsoleActiveScreenBufferImpl	src/server/IApiRoutines.h	121	SetConsoleActiveScreenBufferImpl
+host-FlushConsoleInputBuffer	src/server/IApiRoutines.h	123	FlushConsoleInputBuffer
+host-SetConsoleInputCodePageImpl	src/server/IApiRoutines.h	125	SetConsoleInputCodePageImpl
+host-SetConsoleOutputCodePageImpl	src/server/IApiRoutines.h	127	SetConsoleOutputCodePageImpl
+host-GetConsoleCursorInfoImpl	src/server/IApiRoutines.h	129	GetConsoleCursorInfoImpl
+host-SetConsoleCursorInfoImpl	src/server/IApiRoutines.h	133	SetConsoleCursorInfoImpl
+host-GetConsoleScreenBufferInfoExImpl	src/server/IApiRoutines.h	138	GetConsoleScreenBufferInfoExImpl
+host-SetConsoleScreenBufferInfoExImpl	src/server/IApiRoutines.h	141	SetConsoleScreenBufferInfoExImpl
+host-SetConsoleScreenBufferSizeImpl	src/server/IApiRoutines.h	144	SetConsoleScreenBufferSizeImpl
+host-SetConsoleCursorPositionImpl	src/server/IApiRoutines.h	147	SetConsoleCursorPositionImpl
+host-GetLargestConsoleWindowSizeImpl	src/server/IApiRoutines.h	150	GetLargestConsoleWindowSizeImpl
+host-ScrollConsoleScreenBufferAImpl	src/server/IApiRoutines.h	153	ScrollConsoleScreenBufferAImpl
+host-ScrollConsoleScreenBufferWImpl	src/server/IApiRoutines.h	160	ScrollConsoleScreenBufferWImpl
+host-SetConsoleTextAttributeImpl	src/server/IApiRoutines.h	168	SetConsoleTextAttributeImpl
+host-SetConsoleWindowInfoImpl	src/server/IApiRoutines.h	171	SetConsoleWindowInfoImpl
+host-ReadConsoleOutputAttributeImpl	src/server/IApiRoutines.h	175	ReadConsoleOutputAttributeImpl
+host-ReadConsoleOutputCharacterAImpl	src/server/IApiRoutines.h	180	ReadConsoleOutputCharacterAImpl
+host-ReadConsoleOutputCharacterWImpl	src/server/IApiRoutines.h	185	ReadConsoleOutputCharacterWImpl
+host-WriteConsoleInputAImpl	src/server/IApiRoutines.h	190	WriteConsoleInputAImpl
+host-WriteConsoleInputWImpl	src/server/IApiRoutines.h	195	WriteConsoleInputWImpl
+host-WriteConsoleOutputAImpl	src/server/IApiRoutines.h	200	WriteConsoleOutputAImpl
+host-WriteConsoleOutputWImpl	src/server/IApiRoutines.h	205	WriteConsoleOutputWImpl
+host-WriteConsoleOutputAttributeImpl	src/server/IApiRoutines.h	210	WriteConsoleOutputAttributeImpl
+host-WriteConsoleOutputCharacterAImpl	src/server/IApiRoutines.h	215	WriteConsoleOutputCharacterAImpl
+host-WriteConsoleOutputCharacterWImpl	src/server/IApiRoutines.h	220	WriteConsoleOutputCharacterWImpl
+host-ReadConsoleOutputAImpl	src/server/IApiRoutines.h	225	ReadConsoleOutputAImpl
+host-ReadConsoleOutputWImpl	src/server/IApiRoutines.h	230	ReadConsoleOutputWImpl
+host-GetConsoleTitleAImpl	src/server/IApiRoutines.h	235	GetConsoleTitleAImpl
+host-GetConsoleTitleWImpl	src/server/IApiRoutines.h	239	GetConsoleTitleWImpl
+host-GetConsoleOriginalTitleAImpl	src/server/IApiRoutines.h	243	GetConsoleOriginalTitleAImpl
+host-GetConsoleOriginalTitleWImpl	src/server/IApiRoutines.h	247	GetConsoleOriginalTitleWImpl
+host-SetConsoleTitleAImpl	src/server/IApiRoutines.h	251	SetConsoleTitleAImpl
+host-SetConsoleTitleWImpl	src/server/IApiRoutines.h	253	SetConsoleTitleWImpl
+host-GetNumberOfConsoleMouseButtonsImpl	src/server/IApiRoutines.h	258	GetNumberOfConsoleMouseButtonsImpl
+host-GetConsoleFontSizeImpl	src/server/IApiRoutines.h	260	GetConsoleFontSizeImpl
+host-GetCurrentConsoleFontExImpl	src/server/IApiRoutines.h	265	GetCurrentConsoleFontExImpl
+host-SetConsoleDisplayModeImpl	src/server/IApiRoutines.h	269	SetConsoleDisplayModeImpl
+host-GetConsoleDisplayModeImpl	src/server/IApiRoutines.h	273	GetConsoleDisplayModeImpl
+host-AddConsoleAliasAImpl	src/server/IApiRoutines.h	275	AddConsoleAliasAImpl
+host-AddConsoleAliasWImpl	src/server/IApiRoutines.h	279	AddConsoleAliasWImpl
+host-GetConsoleAliasAImpl	src/server/IApiRoutines.h	283	GetConsoleAliasAImpl
+host-GetConsoleAliasWImpl	src/server/IApiRoutines.h	288	GetConsoleAliasWImpl
+host-GetConsoleAliasesLengthAImpl	src/server/IApiRoutines.h	293	GetConsoleAliasesLengthAImpl
+host-GetConsoleAliasesLengthWImpl	src/server/IApiRoutines.h	296	GetConsoleAliasesLengthWImpl
+host-GetConsoleAliasExesLengthAImpl	src/server/IApiRoutines.h	299	GetConsoleAliasExesLengthAImpl
+host-GetConsoleAliasExesLengthWImpl	src/server/IApiRoutines.h	301	GetConsoleAliasExesLengthWImpl
+host-GetConsoleAliasesAImpl	src/server/IApiRoutines.h	303	GetConsoleAliasesAImpl
+host-GetConsoleAliasesWImpl	src/server/IApiRoutines.h	307	GetConsoleAliasesWImpl
+host-GetConsoleAliasExesAImpl	src/server/IApiRoutines.h	311	GetConsoleAliasExesAImpl
+host-GetConsoleAliasExesWImpl	src/server/IApiRoutines.h	314	GetConsoleAliasExesWImpl
+host-ExpungeConsoleCommandHistoryAImpl	src/server/IApiRoutines.h	319	ExpungeConsoleCommandHistoryAImpl
+host-ExpungeConsoleCommandHistoryWImpl	src/server/IApiRoutines.h	321	ExpungeConsoleCommandHistoryWImpl
+host-SetConsoleNumberOfCommandsAImpl	src/server/IApiRoutines.h	323	SetConsoleNumberOfCommandsAImpl
+host-SetConsoleNumberOfCommandsWImpl	src/server/IApiRoutines.h	326	SetConsoleNumberOfCommandsWImpl
+host-GetConsoleCommandHistoryLengthAImpl	src/server/IApiRoutines.h	329	GetConsoleCommandHistoryLengthAImpl
+host-GetConsoleCommandHistoryLengthWImpl	src/server/IApiRoutines.h	332	GetConsoleCommandHistoryLengthWImpl
+host-GetConsoleCommandHistoryAImpl	src/server/IApiRoutines.h	335	GetConsoleCommandHistoryAImpl
+host-GetConsoleCommandHistoryWImpl	src/server/IApiRoutines.h	339	GetConsoleCommandHistoryWImpl
+host-GetConsoleWindowImpl	src/server/IApiRoutines.h	345	GetConsoleWindowImpl
+host-GetConsoleSelectionInfoImpl	src/server/IApiRoutines.h	347	GetConsoleSelectionInfoImpl
+host-GetConsoleHistoryInfoImpl	src/server/IApiRoutines.h	349	GetConsoleHistoryInfoImpl
+host-SetConsoleHistoryInfoImpl	src/server/IApiRoutines.h	351	SetConsoleHistoryInfoImpl
+host-SetCurrentConsoleFontExImpl	src/server/IApiRoutines.h	353	SetCurrentConsoleFontExImpl
+vt-UnknownSequence	src/terminal/adapter/ITermDispatch.hpp	38	UnknownSequence
+vt-Print	src/terminal/adapter/ITermDispatch.hpp	39	Print
+vt-PrintString	src/terminal/adapter/ITermDispatch.hpp	40	PrintString
+vt-CursorUp	src/terminal/adapter/ITermDispatch.hpp	42	CursorUp
+vt-CursorDown	src/terminal/adapter/ITermDispatch.hpp	43	CursorDown
+vt-CursorForward	src/terminal/adapter/ITermDispatch.hpp	44	CursorForward
+vt-CursorBackward	src/terminal/adapter/ITermDispatch.hpp	45	CursorBackward
+vt-CursorNextLine	src/terminal/adapter/ITermDispatch.hpp	46	CursorNextLine
+vt-CursorPrevLine	src/terminal/adapter/ITermDispatch.hpp	47	CursorPrevLine
+vt-CursorHorizontalPositionAbsolute	src/terminal/adapter/ITermDispatch.hpp	48	CursorHorizontalPositionAbsolute
+vt-VerticalLinePositionAbsolute	src/terminal/adapter/ITermDispatch.hpp	49	VerticalLinePositionAbsolute
+vt-HorizontalPositionRelative	src/terminal/adapter/ITermDispatch.hpp	50	HorizontalPositionRelative
+vt-VerticalPositionRelative	src/terminal/adapter/ITermDispatch.hpp	51	VerticalPositionRelative
+vt-CursorPosition	src/terminal/adapter/ITermDispatch.hpp	52	CursorPosition
+vt-CursorSaveState	src/terminal/adapter/ITermDispatch.hpp	53	CursorSaveState
+vt-CursorRestoreState	src/terminal/adapter/ITermDispatch.hpp	54	CursorRestoreState
+vt-InsertCharacter	src/terminal/adapter/ITermDispatch.hpp	55	InsertCharacter
+vt-DeleteCharacter	src/terminal/adapter/ITermDispatch.hpp	56	DeleteCharacter
+vt-ScrollUp	src/terminal/adapter/ITermDispatch.hpp	57	ScrollUp
+vt-ScrollDown	src/terminal/adapter/ITermDispatch.hpp	58	ScrollDown
+vt-NextPage	src/terminal/adapter/ITermDispatch.hpp	59	NextPage
+vt-PrecedingPage	src/terminal/adapter/ITermDispatch.hpp	60	PrecedingPage
+vt-PagePositionAbsolute	src/terminal/adapter/ITermDispatch.hpp	61	PagePositionAbsolute
+vt-PagePositionRelative	src/terminal/adapter/ITermDispatch.hpp	62	PagePositionRelative
+vt-PagePositionBack	src/terminal/adapter/ITermDispatch.hpp	63	PagePositionBack
+vt-RequestDisplayedExtent	src/terminal/adapter/ITermDispatch.hpp	64	RequestDisplayedExtent
+vt-InsertLine	src/terminal/adapter/ITermDispatch.hpp	65	InsertLine
+vt-DeleteLine	src/terminal/adapter/ITermDispatch.hpp	66	DeleteLine
+vt-InsertColumn	src/terminal/adapter/ITermDispatch.hpp	67	InsertColumn
+vt-DeleteColumn	src/terminal/adapter/ITermDispatch.hpp	68	DeleteColumn
+vt-SetKeypadMode	src/terminal/adapter/ITermDispatch.hpp	69	SetKeypadMode
+vt-SetAnsiMode	src/terminal/adapter/ITermDispatch.hpp	70	SetAnsiMode
+vt-SetKittyKeyboardProtocol	src/terminal/adapter/ITermDispatch.hpp	71	SetKittyKeyboardProtocol
+vt-QueryKittyKeyboardProtocol	src/terminal/adapter/ITermDispatch.hpp	72	QueryKittyKeyboardProtocol
+vt-PushKittyKeyboardProtocol	src/terminal/adapter/ITermDispatch.hpp	73	PushKittyKeyboardProtocol
+vt-PopKittyKeyboardProtocol	src/terminal/adapter/ITermDispatch.hpp	74	PopKittyKeyboardProtocol
+vt-SetTopBottomScrollingMargins	src/terminal/adapter/ITermDispatch.hpp	75	SetTopBottomScrollingMargins
+vt-SetLeftRightScrollingMargins	src/terminal/adapter/ITermDispatch.hpp	76	SetLeftRightScrollingMargins
+vt-EnquireAnswerback	src/terminal/adapter/ITermDispatch.hpp	77	EnquireAnswerback
+vt-WarningBell	src/terminal/adapter/ITermDispatch.hpp	78	WarningBell
+vt-CarriageReturn	src/terminal/adapter/ITermDispatch.hpp	79	CarriageReturn
+vt-LineFeed	src/terminal/adapter/ITermDispatch.hpp	80	LineFeed
+vt-ReverseLineFeed	src/terminal/adapter/ITermDispatch.hpp	81	ReverseLineFeed
+vt-BackIndex	src/terminal/adapter/ITermDispatch.hpp	82	BackIndex
+vt-ForwardIndex	src/terminal/adapter/ITermDispatch.hpp	83	ForwardIndex
+vt-SetWindowTitle	src/terminal/adapter/ITermDispatch.hpp	84	SetWindowTitle
+vt-HorizontalTabSet	src/terminal/adapter/ITermDispatch.hpp	85	HorizontalTabSet
+vt-ForwardTab	src/terminal/adapter/ITermDispatch.hpp	86	ForwardTab
+vt-BackwardsTab	src/terminal/adapter/ITermDispatch.hpp	87	BackwardsTab
+vt-TabClear	src/terminal/adapter/ITermDispatch.hpp	88	TabClear
+vt-TabSet	src/terminal/adapter/ITermDispatch.hpp	89	TabSet
+vt-SetColorTableEntry	src/terminal/adapter/ITermDispatch.hpp	90	SetColorTableEntry
+vt-RequestColorTableEntry	src/terminal/adapter/ITermDispatch.hpp	91	RequestColorTableEntry
+vt-ResetColorTable	src/terminal/adapter/ITermDispatch.hpp	92	ResetColorTable
+vt-ResetColorTableEntry	src/terminal/adapter/ITermDispatch.hpp	93	ResetColorTableEntry
+vt-SetXtermColorResource	src/terminal/adapter/ITermDispatch.hpp	94	SetXtermColorResource
+vt-RequestXtermColorResource	src/terminal/adapter/ITermDispatch.hpp	95	RequestXtermColorResource
+vt-ResetXtermColorResource	src/terminal/adapter/ITermDispatch.hpp	96	ResetXtermColorResource
+vt-AssignColor	src/terminal/adapter/ITermDispatch.hpp	97	AssignColor
+vt-EraseInDisplay	src/terminal/adapter/ITermDispatch.hpp	99	EraseInDisplay
+vt-EraseInLine	src/terminal/adapter/ITermDispatch.hpp	100	EraseInLine
+vt-EraseCharacters	src/terminal/adapter/ITermDispatch.hpp	101	EraseCharacters
+vt-SelectiveEraseInDisplay	src/terminal/adapter/ITermDispatch.hpp	102	SelectiveEraseInDisplay
+vt-SelectiveEraseInLine	src/terminal/adapter/ITermDispatch.hpp	103	SelectiveEraseInLine
+vt-ChangeAttributesRectangularArea	src/terminal/adapter/ITermDispatch.hpp	105	ChangeAttributesRectangularArea
+vt-ReverseAttributesRectangularArea	src/terminal/adapter/ITermDispatch.hpp	106	ReverseAttributesRectangularArea
+vt-CopyRectangularArea	src/terminal/adapter/ITermDispatch.hpp	107	CopyRectangularArea
+vt-FillRectangularArea	src/terminal/adapter/ITermDispatch.hpp	108	FillRectangularArea
+vt-EraseRectangularArea	src/terminal/adapter/ITermDispatch.hpp	109	EraseRectangularArea
+vt-SelectiveEraseRectangularArea	src/terminal/adapter/ITermDispatch.hpp	110	SelectiveEraseRectangularArea
+vt-SelectAttributeChangeExtent	src/terminal/adapter/ITermDispatch.hpp	111	SelectAttributeChangeExtent
+vt-RequestChecksumRectangularArea	src/terminal/adapter/ITermDispatch.hpp	112	RequestChecksumRectangularArea
+vt-SetGraphicsRendition	src/terminal/adapter/ITermDispatch.hpp	114	SetGraphicsRendition
+vt-SetLineRendition	src/terminal/adapter/ITermDispatch.hpp	115	SetLineRendition
+vt-SetCharacterProtectionAttribute	src/terminal/adapter/ITermDispatch.hpp	116	SetCharacterProtectionAttribute
+vt-PushGraphicsRendition	src/terminal/adapter/ITermDispatch.hpp	118	PushGraphicsRendition
+vt-PopGraphicsRendition	src/terminal/adapter/ITermDispatch.hpp	119	PopGraphicsRendition
+vt-SetMode	src/terminal/adapter/ITermDispatch.hpp	121	SetMode
+vt-ResetMode	src/terminal/adapter/ITermDispatch.hpp	122	ResetMode
+vt-RequestMode	src/terminal/adapter/ITermDispatch.hpp	123	RequestMode
+vt-DeviceStatusReport	src/terminal/adapter/ITermDispatch.hpp	125	DeviceStatusReport
+vt-DeviceAttributes	src/terminal/adapter/ITermDispatch.hpp	126	DeviceAttributes
+vt-SecondaryDeviceAttributes	src/terminal/adapter/ITermDispatch.hpp	127	SecondaryDeviceAttributes
+vt-TertiaryDeviceAttributes	src/terminal/adapter/ITermDispatch.hpp	128	TertiaryDeviceAttributes
+vt-Vt52DeviceAttributes	src/terminal/adapter/ITermDispatch.hpp	129	Vt52DeviceAttributes
+vt-RequestTerminalParameters	src/terminal/adapter/ITermDispatch.hpp	130	RequestTerminalParameters
+vt-DesignateCodingSystem	src/terminal/adapter/ITermDispatch.hpp	132	DesignateCodingSystem
+vt-Designate94Charset	src/terminal/adapter/ITermDispatch.hpp	133	Designate94Charset
+vt-Designate96Charset	src/terminal/adapter/ITermDispatch.hpp	134	Designate96Charset
+vt-LockingShift	src/terminal/adapter/ITermDispatch.hpp	135	LockingShift
+vt-LockingShiftRight	src/terminal/adapter/ITermDispatch.hpp	136	LockingShiftRight
+vt-SingleShift	src/terminal/adapter/ITermDispatch.hpp	137	SingleShift
+vt-AcceptC1Controls	src/terminal/adapter/ITermDispatch.hpp	138	AcceptC1Controls
+vt-SendC1Controls	src/terminal/adapter/ITermDispatch.hpp	139	SendC1Controls
+vt-AnnounceCodeStructure	src/terminal/adapter/ITermDispatch.hpp	140	AnnounceCodeStructure
+vt-SoftReset	src/terminal/adapter/ITermDispatch.hpp	142	SoftReset
+vt-HardReset	src/terminal/adapter/ITermDispatch.hpp	143	HardReset
+vt-ScreenAlignmentPattern	src/terminal/adapter/ITermDispatch.hpp	144	ScreenAlignmentPattern
+vt-SetCursorStyle	src/terminal/adapter/ITermDispatch.hpp	146	SetCursorStyle
+vt-SetClipboard	src/terminal/adapter/ITermDispatch.hpp	148	SetClipboard
+vt-WindowManipulation	src/terminal/adapter/ITermDispatch.hpp	151	WindowManipulation
+vt-AddHyperlink	src/terminal/adapter/ITermDispatch.hpp	155	AddHyperlink
+vt-EndHyperlink	src/terminal/adapter/ITermDispatch.hpp	156	EndHyperlink
+vt-DoConEmuAction	src/terminal/adapter/ITermDispatch.hpp	158	DoConEmuAction
+vt-DoITerm2Action	src/terminal/adapter/ITermDispatch.hpp	160	DoITerm2Action
+vt-DoFinalTermAction	src/terminal/adapter/ITermDispatch.hpp	162	DoFinalTermAction
+vt-DoVsCodeAction	src/terminal/adapter/ITermDispatch.hpp	164	DoVsCodeAction
+vt-DoWTAction	src/terminal/adapter/ITermDispatch.hpp	166	DoWTAction
+vt-DefineSixelImage	src/terminal/adapter/ITermDispatch.hpp	168	DefineSixelImage
+vt-DownloadDRCS	src/terminal/adapter/ITermDispatch.hpp	172	DownloadDRCS
+vt-RequestUserPreferenceCharset	src/terminal/adapter/ITermDispatch.hpp	181	RequestUserPreferenceCharset
+vt-AssignUserPreferenceCharset	src/terminal/adapter/ITermDispatch.hpp	182	AssignUserPreferenceCharset
+vt-DefineMacro	src/terminal/adapter/ITermDispatch.hpp	184	DefineMacro
+vt-InvokeMacro	src/terminal/adapter/ITermDispatch.hpp	187	InvokeMacro
+vt-RequestTerminalStateReport	src/terminal/adapter/ITermDispatch.hpp	189	RequestTerminalStateReport
+vt-RestoreTerminalState	src/terminal/adapter/ITermDispatch.hpp	190	RestoreTerminalState
+vt-RequestSetting	src/terminal/adapter/ITermDispatch.hpp	192	RequestSetting
+vt-RequestPresentationStateReport	src/terminal/adapter/ITermDispatch.hpp	194	RequestPresentationStateReport
+vt-RestorePresentationState	src/terminal/adapter/ITermDispatch.hpp	195	RestorePresentationState
+vt-PlaySounds	src/terminal/adapter/ITermDispatch.hpp	197	PlaySounds
+vt-SetOptionalFeatures	src/terminal/adapter/ITermDispatch.hpp	199	SetOptionalFeatures
+entry-main	src/host/exe/exemain.cpp	219	int CALLBACK wWinMain(
+entry-handle-validation	src/host/exe/exemain.cpp	55	[[nodiscard]] static HRESULT ValidateServerHandle(const HANDLE handle)
+entry-commandline	src/server/Entrypoints.cpp	23	[[nodiscard]] HRESULT Entrypoints::StartConsoleForCmdLine(_In_ PCWSTR pwszCmdLine,
+entry-server	src/server/Entrypoints.cpp	12	[[nodiscard]] HRESULT Entrypoints::StartConsoleForServerHandle(const HANDLE ServerHandle,
+native-server-handle	src/server/DeviceHandle.cpp	54	DeviceHandle::CreateServerHandle(
+native-client-handle	src/server/DeviceHandle.cpp	28	DeviceHandle::CreateClientHandle(
+native-ntopenfile	src/server/WinNTControl.cpp	16	_NtOpenFile(reinterpret_cast<PfnNtOpenFile>(THROW_LAST_ERROR_IF_NULL(GetProcAddress(_NtDllDll.get(), "NtOpenFile"))))
+native-ntopenprocess	src/host/ntprivapi.cpp	63	static auto pfn = (PfnNtOpenProcess)GetProcAddress(hNtDll, "NtOpenProcess");
+native-ntqueryprocess	src/host/ntprivapi.cpp	86	static auto pfn = (PfnNtQueryInformationProcess)GetProcAddress(hNtDll, "NtQueryInformationProcess");
+native-ntclose	src/host/ntprivapi.cpp	105	static auto pfn = (PfnNtClose)GetProcAddress(hNtDll, "NtClose");
+native-console-control	src/interactivity/win32/ConsoleControl.cpp	21	_consoleControl = reinterpret_cast<PfnConsoleControl>(GetProcAddress(user32, "ConsoleControl"));
+native-reader-mode	src/interactivity/win32/ConsoleControl.cpp	22	_enterReaderModeHelper = reinterpret_cast<PfnEnterReaderModeHelper>(GetProcAddress(user32, "EnterReaderModeHelper"));
+native-translate-message	src/interactivity/win32/ConsoleControl.cpp	23	_translateMessageEx = reinterpret_cast<PfnTranslateMessageEx>(GetProcAddress(user32, "TranslateMessageEx"));
+process-policy	src/server/ProcessPolicy.cpp	33	ConsoleProcessPolicy ConsoleProcessPolicy::s_CreateInstance(const HANDLE hProcess)
+policy-appmodel-stub	src/internal/stubs.cpp	10	[[nodiscard]] HRESULT ProcessPolicy::CheckAppModelPolicy(const HANDLE /*hToken*/,
+policy-integrity-stub	src/internal/stubs.cpp	17	[[nodiscard]] HRESULT ProcessPolicy::CheckIntegrityLevelPolicy(const HANDLE /*hOtherToken*/,
+vt-io	src/host/VtIo.hpp	15	class VtIo
+vt-input-thread	src/host/VtInputThread.hpp	21	class VtInputThread
+vt-signal-thread	src/interactivity/base/HostSignalInputThread.hpp	22	class HostSignalInputThread final
+vt-sixel-parser	src/terminal/adapter/SixelParser.hpp	26	class SixelParser
+vt-font-buffer	src/terminal/adapter/FontBuffer.hpp	18	class FontBuffer
+vt-macro-buffer	src/terminal/adapter/MacroBuffer.hpp	28	class MacroBuffer
+vt-page-manager	src/terminal/adapter/PageManager.hpp	45	class PageManager
+vt-clipboard-default	src/terminal/adapter/adaptDispatch.hpp	320	til::enumset<OptionalFeature> _optionalFeatures = { OptionalFeature::ClipboardWrite };
+native-window-class	src/interactivity/win32/window.hpp	32	class WindowUiaProvider;
+native-find	src/interactivity/win32/find.h	19	void DoFind();
+native-clipboard	src/interactivity/win32/clipboard.hpp	27	class Clipboard
+render-atlas	src/renderer/atlas/AtlasEngine.h	16	class AtlasEngine final : public IRenderEngine
+render-gdi	src/renderer/gdi/gdirenderer.hpp	22	class GdiEngine final : public RenderEngineBase
+uia-window	src/interactivity/win32/windowUiaProvider.hpp	36	class WindowUiaProvider final :
+uia-screen	src/interactivity/win32/screenInfoUiaProvider.hpp	32	class ScreenInfoUiaProvider final : public Microsoft::Console::Types::ScreenInfoUiaProviderBase
+uia-text-range	src/interactivity/win32/uiaTextRange.hpp	24	class UiaTextRange final : public Microsoft::Console::Types::UiaTextRangeBase
+uia-pseudo-window	src/interactivity/base/PseudoConsoleWindowAccessibilityProvider.hpp	10	class PseudoConsoleWindowAccessibilityProvider final :
+settings-registry	src/propslib/RegistrySerialization.hpp	25	class RegistrySerialization
+settings-shortcut	src/propslib/ShortcutSerialization.hpp	24	class ShortcutSerialization
+settings-host	src/host/settings.hpp	34	class Settings
+handoff-console	src/host/proxy/IConsoleHandoff.idl	23	] interface IConsoleHandoff : IUnknown
+handoff-marker	src/host/proxy/IConsoleHandoff.idl	36	] interface IDefaultTerminalMarker : IUnknown
+handoff-terminal1	src/host/proxy/ITerminalHandoff.idl	38	] interface ITerminalHandoff : IUnknown
+handoff-terminal2	src/host/proxy/ITerminalHandoff.idl	55	] interface ITerminalHandoff2 : IUnknown
+handoff-terminal3	src/host/proxy/ITerminalHandoff.idl	73	] interface ITerminalHandoff3 : IUnknown
+handoff-implementation	src/host/exe/CConsoleHandoff.cpp	32	HRESULT CConsoleHandoff::EstablishHandoff(HANDLE server,
+handoff-delegation	src/propslib/DelegationConfig.cpp	158	[[nodiscard]] HRESULT DelegationConfig::s_GetAvailablePackages(std::vector<DelegationPackage>& packages, DelegationPackage& def) noexcept
+tsf-context	src/tsf/Implementation.h	17	struct Implementation : ITfContextOwner, ITfContextOwnerCompositionSink, ITfTextEditSink
+platform-x86	src/common.build.pre.props	29	<Platform>Win32</Platform>
+platform-x64	src/common.build.pre.props	41	<Platform>x64</Platform>
+platform-arm64	src/common.build.pre.props	61	<Platform>ARM64</Platform>
+platform-sdk	src/common.build.pre.props	78	<WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.26100.0</WindowsTargetPlatformVersion>
+platform-min-sdk	src/common.build.pre.props	79	<WindowsTargetPlatformMinVersion Condition="'$(WindowsTargetPlatformMinVersion)' == ''">10.0.18362.0</WindowsTargetPlatformMinVersion>
+license-upstream	LICENSE	3	MIT License
+cli-headless_arg	src/host/ConsoleArguments.cpp	10	const std::wstring_view ConsoleArguments::HEADLESS_ARG = L"--headless";
+cli-server_handle_arg	src/host/ConsoleArguments.cpp	11	const std::wstring_view ConsoleArguments::SERVER_HANDLE_ARG = L"--server";
+cli-signal_handle_arg	src/host/ConsoleArguments.cpp	12	const std::wstring_view ConsoleArguments::SIGNAL_HANDLE_ARG = L"--signal";
+cli-handle_prefix	src/host/ConsoleArguments.cpp	13	const std::wstring_view ConsoleArguments::HANDLE_PREFIX = L"0x";
+cli-client_commandline_arg	src/host/ConsoleArguments.cpp	14	const std::wstring_view ConsoleArguments::CLIENT_COMMANDLINE_ARG = L"--";
+cli-force_v1_arg	src/host/ConsoleArguments.cpp	15	const std::wstring_view ConsoleArguments::FORCE_V1_ARG = L"-ForceV1";
+cli-force_no_handoff_arg	src/host/ConsoleArguments.cpp	16	const std::wstring_view ConsoleArguments::FORCE_NO_HANDOFF_ARG = L"-ForceNoHandoff";
+cli-filepath_leader_prefix	src/host/ConsoleArguments.cpp	17	const std::wstring_view ConsoleArguments::FILEPATH_LEADER_PREFIX = L"\\??\\";
+cli-width_arg	src/host/ConsoleArguments.cpp	18	const std::wstring_view ConsoleArguments::WIDTH_ARG = L"--width";
+cli-height_arg	src/host/ConsoleArguments.cpp	19	const std::wstring_view ConsoleArguments::HEIGHT_ARG = L"--height";
+cli-inherit_cursor_arg	src/host/ConsoleArguments.cpp	20	const std::wstring_view ConsoleArguments::INHERIT_CURSOR_ARG = L"--inheritcursor";
+cli-feature_arg	src/host/ConsoleArguments.cpp	21	const std::wstring_view ConsoleArguments::FEATURE_ARG = L"--feature";
+cli-feature_pty_arg	src/host/ConsoleArguments.cpp	22	const std::wstring_view ConsoleArguments::FEATURE_PTY_ARG = L"pty";
+cli-com_server_arg	src/host/ConsoleArguments.cpp	23	const std::wstring_view ConsoleArguments::COM_SERVER_ARG = L"-Embedding";
+cli-glyph_width	src/host/ConsoleArguments.cpp	24	static constexpr std::wstring_view GLYPH_WIDTH{ L"--textMeasurement" };
+cli-ambiguous_is_wide	src/host/ConsoleArguments.cpp	25	static constexpr std::wstring_view AMBIGUOUS_IS_WIDE{ L"--ambiguousIsWide" };
+propsheet-export-CPlApplet	src/propsheet/console.def	4	CPlApplet
+propsheet-export-DllGetClassObject	src/propsheet/console.def	5	DllGetClassObject PRIVATE
+propsheet-export-DllCanUnloadNow	src/propsheet/console.def	6	DllCanUnloadNow PRIVATE
+tsf-Implementation-QueryInterface	src/tsf/Implementation.h	34	QueryInterface
+tsf-GetACPFromPoint	src/tsf/Implementation.h	39	GetACPFromPoint
+tsf-GetTextExt	src/tsf/Implementation.h	40	GetTextExt
+tsf-GetScreenExt	src/tsf/Implementation.h	41	GetScreenExt
+tsf-GetStatus	src/tsf/Implementation.h	42	GetStatus
+tsf-GetWnd	src/tsf/Implementation.h	43	GetWnd
+tsf-GetAttribute	src/tsf/Implementation.h	44	GetAttribute
+tsf-OnStartComposition	src/tsf/Implementation.h	47	OnStartComposition
+tsf-OnUpdateComposition	src/tsf/Implementation.h	48	OnUpdateComposition
+tsf-OnEndComposition	src/tsf/Implementation.h	49	OnEndComposition
+tsf-OnEndEdit	src/tsf/Implementation.h	52	OnEndEdit
+tsf-EditSessionProxyBase-QueryInterface	src/tsf/Implementation.h	61	QueryInterface
+tsf-DoEditSession	src/tsf/Implementation.h	78	DoEditSession
+tsf-AnsiInputScope-QueryInterface	src/tsf/Implementation.h	95	QueryInterface
+tsf-GetInputScopes	src/tsf/Implementation.h	100	GetInputScopes
+tsf-GetPhrase	src/tsf/Implementation.h	101	GetPhrase
+tsf-GetRegularExpression	src/tsf/Implementation.h	102	GetRegularExpression
+tsf-GetSRGS	src/tsf/Implementation.h	103	GetSRGS
+tsf-GetXML	src/tsf/Implementation.h	104	GetXML
+feature-ReceiveIncomingHandoff	src/features.xml	5	<name>Feature_ReceiveIncomingHandoff</name>
+feature-AttemptHandoff	src/features.xml	21	<name>Feature_AttemptHandoff</name>
+feature-LegacyConhost	src/features.xml	53	<name>Feature_LegacyConhost</name>
+feature-ConhostAtlasEngineCustomShaders	src/features.xml	30	<name>Feature_ConhostAtlasEngineCustomShaders</name>
+feature-NearbyFontLoading	src/features.xml	79	<name>Feature_NearbyFontLoading</name>
+feature-VtChecksumReport	src/features.xml	122	<name>Feature_VtChecksumReport</name>
+feature-UseNumpadEventsForClipboardInput	src/features.xml	39	<name>Feature_UseNumpadEventsForClipboardInput</name>
+layout-cd_io_descriptor	dep/Console/condrv.h	46	typedef struct _CD_IO_DESCRIPTOR {
+layout-cd_create_object_information	dep/Console/condrv.h	69	typedef struct _CD_CREATE_OBJECT_INFORMATION {
+layout-cd_create_server	dep/Console/condrv.h	83	typedef struct _CD_CREATE_SERVER {
+layout-cd_attach_information	dep/Console/condrv.h	88	typedef struct _CD_ATTACH_INFORMATION {
+layout-cd_attach_information64	dep/Console/condrv.h	92	typedef struct _CD_ATTACH_INFORMATION64 {
+layout-cd_connection_information	dep/Console/condrv.h	100	typedef struct _CD_CONNECTION_INFORMATION {
+layout-cd_io_buffer	dep/Console/condrv.h	110	typedef struct _CD_IO_BUFFER {
+layout-cd_io_buffer64	dep/Console/condrv.h	115	typedef struct _CD_IO_BUFFER64 {
+layout-cd_user_defined_io	dep/Console/condrv.h	120	typedef struct _CD_USER_DEFINED_IO {
+layout-cd_user_defined_io64	dep/Console/condrv.h	127	typedef struct _CD_USER_DEFINED_IO64 {
+layout-cd_io_buffer_descriptor	dep/Console/condrv.h	134	typedef struct _CD_IO_BUFFER_DESCRIPTOR {
+layout-cd_io_complete	dep/Console/condrv.h	140	typedef struct _CD_IO_COMPLETE {
+layout-cd_io_operation	dep/Console/condrv.h	146	typedef struct _CD_IO_OPERATION {
+layout-cd_io_server_information	dep/Console/condrv.h	151	typedef struct _CD_IO_SERVER_INFORMATION {
+layout-cd_io_display_size	dep/Console/condrv.h	155	typedef struct _CD_IO_DISPLAY_SIZE {
+layout-cd_io_character	dep/Console/condrv.h	160	typedef struct _CD_IO_CHARACTER {
+layout-cd_io_row_information	dep/Console/condrv.h	165	typedef struct _CD_IO_ROW_INFORMATION {
+layout-cd_io_cursor_information	dep/Console/condrv.h	171	typedef struct _CD_IO_CURSOR_INFORMATION {
+layout-cd_io_font_size	dep/Console/condrv.h	178	typedef struct _CD_IO_FONT_SIZE {
+layout-console_server_msg	dep/Console/conmsgl1.h	32	typedef struct _CONSOLE_SERVER_MSG {
+layout-console_broker_data	dep/Console/conmsgl1.h	52	typedef struct _CONSOLE_BROKER_DATA {
+layout-console_getcp_msg	dep/Console/conmsgl1.h	56	typedef struct _CONSOLE_GETCP_MSG {
+layout-console_mode_msg	dep/Console/conmsgl1.h	61	typedef struct _CONSOLE_MODE_MSG {
+layout-console_getnumberofinputevents_msg	dep/Console/conmsgl1.h	65	typedef struct _CONSOLE_GETNUMBEROFINPUTEVENTS_MSG {
+layout-console_getconsoleinput_msg	dep/Console/conmsgl1.h	69	typedef struct _CONSOLE_GETCONSOLEINPUT_MSG {
+layout-console_readconsole_msg	dep/Console/conmsgl1.h	75	typedef struct _CONSOLE_READCONSOLE_MSG {
+layout-console_writeconsole_msg	dep/Console/conmsgl1.h	85	typedef struct _CONSOLE_WRITECONSOLE_MSG {
+layout-console_langid_msg	dep/Console/conmsgl1.h	90	typedef struct _CONSOLE_LANGID_MSG {
+layout-console_mapbitmap_msg	dep/Console/conmsgl1.h	94	typedef struct _CONSOLE_MAPBITMAP_MSG {
+layout-console_mapbitmap_msg64	dep/Console/conmsgl1.h	99	typedef struct _CONSOLE_MAPBITMAP_MSG64 {
+layout-console_api_number_l1	dep/Console/conmsgl1.h	104	typedef enum _CONSOLE_API_NUMBER_L1 {
+layout-console_msg_header	dep/Console/conmsgl1.h	117	typedef struct _CONSOLE_MSG_HEADER {
+layout-console_msg_body_l1	dep/Console/conmsgl1.h	122	typedef union _CONSOLE_MSG_BODY_L1 {
+layout-console_msg_l1-l145	dep/Console/conmsgl1.h	145	typedef struct _CONSOLE_MSG_L1 {
+layout-console_msg_l1-l152	dep/Console/conmsgl1.h	152	typedef struct _CONSOLE_MSG_L1 :
+layout-console_createscreenbuffer_msg	dep/Console/conmsgl2.h	29	typedef struct _CONSOLE_CREATESCREENBUFFER_MSG {
+layout-console_fillconsoleoutput_msg	dep/Console/conmsgl2.h	40	typedef struct _CONSOLE_FILLCONSOLEOUTPUT_MSG {
+layout-console_ctrlevent_msg	dep/Console/conmsgl2.h	47	typedef struct _CONSOLE_CTRLEVENT_MSG {
+layout-console_setcp_msg	dep/Console/conmsgl2.h	52	typedef struct _CONSOLE_SETCP_MSG {
+layout-console_getcursorinfo_msg	dep/Console/conmsgl2.h	57	typedef struct _CONSOLE_GETCURSORINFO_MSG {
+layout-console_setcursorinfo_msg	dep/Console/conmsgl2.h	62	typedef struct _CONSOLE_SETCURSORINFO_MSG {
+layout-console_screenbufferinfo_msg	dep/Console/conmsgl2.h	67	typedef struct _CONSOLE_SCREENBUFFERINFO_MSG {
+layout-console_setscreenbuffersize_msg	dep/Console/conmsgl2.h	79	typedef struct _CONSOLE_SETSCREENBUFFERSIZE_MSG {
+layout-console_setcursorposition_msg	dep/Console/conmsgl2.h	83	typedef struct _CONSOLE_SETCURSORPOSITION_MSG {
+layout-console_getlargestwindowsize_msg	dep/Console/conmsgl2.h	87	typedef struct _CONSOLE_GETLARGESTWINDOWSIZE_MSG {
+layout-console_scrollscreenbuffer_msg	dep/Console/conmsgl2.h	91	typedef struct _CONSOLE_SCROLLSCREENBUFFER_MSG {
+layout-console_settextattribute_msg	dep/Console/conmsgl2.h	100	typedef struct _CONSOLE_SETTEXTATTRIBUTE_MSG {
+layout-console_setwindowinfo_msg	dep/Console/conmsgl2.h	104	typedef struct _CONSOLE_SETWINDOWINFO_MSG {
+layout-console_readconsoleoutputstring_msg	dep/Console/conmsgl2.h	109	typedef struct _CONSOLE_READCONSOLEOUTPUTSTRING_MSG {
+layout-console_writeconsoleinput_msg	dep/Console/conmsgl2.h	115	typedef struct _CONSOLE_WRITECONSOLEINPUT_MSG {
+layout-console_writeconsoleoutputstring_msg	dep/Console/conmsgl2.h	121	typedef struct _CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG {
+layout-console_writeconsoleoutput_msg	dep/Console/conmsgl2.h	127	typedef struct _CONSOLE_WRITECONSOLEOUTPUT_MSG {
+layout-console_readconsoleoutput_msg	dep/Console/conmsgl2.h	132	typedef struct _CONSOLE_READCONSOLEOUTPUT_MSG {
+layout-console_gettitle_msg	dep/Console/conmsgl2.h	137	typedef struct _CONSOLE_GETTITLE_MSG {
+layout-console_settitle_msg	dep/Console/conmsgl2.h	143	typedef struct _CONSOLE_SETTITLE_MSG {
+layout-console_api_number_l2	dep/Console/conmsgl2.h	147	typedef enum _CONSOLE_API_NUMBER_L2 {
+layout-console_msg_body_l2	dep/Console/conmsgl2.h	172	typedef union _CONSOLE_MSG_BODY_L2 {
+layout-console_msg_l2-l196	dep/Console/conmsgl2.h	196	typedef struct _CONSOLE_MSG_L2 {
+layout-console_msg_l2-l203	dep/Console/conmsgl2.h	203	typedef struct _CONSOLE_MSG_L2 :
+layout-console_getnumberoffonts_msg	dep/Console/conmsgl3.h	31	typedef struct _CONSOLE_GETNUMBEROFFONTS_MSG {
+layout-console_getselectioninfo_msg	dep/Console/conmsgl3.h	35	typedef struct _CONSOLE_GETSELECTIONINFO_MSG {
+layout-console_getmouseinfo_msg	dep/Console/conmsgl3.h	39	typedef struct _CONSOLE_GETMOUSEINFO_MSG {
+layout-console_getfontinfo_msg	dep/Console/conmsgl3.h	43	typedef struct _CONSOLE_GETFONTINFO_MSG {
+layout-console_getfontsize_msg	dep/Console/conmsgl3.h	48	typedef struct _CONSOLE_GETFONTSIZE_MSG {
+layout-console_currentfont_msg	dep/Console/conmsgl3.h	53	typedef struct _CONSOLE_CURRENTFONT_MSG {
+layout-console_setfont_msg	dep/Console/conmsgl3.h	62	typedef struct _CONSOLE_SETFONT_MSG {
+layout-console_seticon_msg	dep/Console/conmsgl3.h	66	typedef struct _CONSOLE_SETICON_MSG {
+layout-console_seticon_msg64	dep/Console/conmsgl3.h	70	typedef struct _CONSOLE_SETICON_MSG64 {
+layout-console_addalias_msg	dep/Console/conmsgl3.h	74	typedef struct _CONSOLE_ADDALIAS_MSG {
+layout-console_getalias_msg	dep/Console/conmsgl3.h	81	typedef struct _CONSOLE_GETALIAS_MSG {
+layout-console_getaliaseslength_msg	dep/Console/conmsgl3.h	88	typedef struct _CONSOLE_GETALIASESLENGTH_MSG {
+layout-console_getaliasexeslength_msg	dep/Console/conmsgl3.h	93	typedef struct _CONSOLE_GETALIASEXESLENGTH_MSG {
+layout-console_getaliases_msg	dep/Console/conmsgl3.h	98	typedef struct _CONSOLE_GETALIASES_MSG {
+layout-console_getaliasexes_msg	dep/Console/conmsgl3.h	103	typedef struct _CONSOLE_GETALIASEXES_MSG {
+layout-console_expungecommandhistory_msg	dep/Console/conmsgl3.h	108	typedef struct _CONSOLE_EXPUNGECOMMANDHISTORY_MSG {
+layout-console_setnumberofcommands_msg	dep/Console/conmsgl3.h	112	typedef struct _CONSOLE_SETNUMBEROFCOMMANDS_MSG {
+layout-console_getcommandhistorylength_msg	dep/Console/conmsgl3.h	117	typedef struct _CONSOLE_GETCOMMANDHISTORYLENGTH_MSG {
+layout-console_getcommandhistory_msg	dep/Console/conmsgl3.h	122	typedef struct _CONSOLE_GETCOMMANDHISTORY_MSG {
+layout-console_invalidaterect_msg	dep/Console/conmsgl3.h	127	typedef struct _CONSOLE_INVALIDATERECT_MSG {
+layout-console_vdm_msg	dep/Console/conmsgl3.h	131	typedef struct _CONSOLE_VDM_MSG {
+layout-console_setcursor_msg	dep/Console/conmsgl3.h	138	typedef struct _CONSOLE_SETCURSOR_MSG {
+layout-console_setcursor_msg64	dep/Console/conmsgl3.h	142	typedef struct _CONSOLE_SETCURSOR_MSG64 {
+layout-console_showcursor_msg	dep/Console/conmsgl3.h	146	typedef struct _CONSOLE_SHOWCURSOR_MSG {
+layout-console_menucontrol_msg	dep/Console/conmsgl3.h	151	typedef struct _CONSOLE_MENUCONTROL_MSG {
+layout-console_menucontrol_msg64	dep/Console/conmsgl3.h	157	typedef struct _CONSOLE_MENUCONTROL_MSG64 {
+layout-console_setpalette_msg	dep/Console/conmsgl3.h	163	typedef struct _CONSOLE_SETPALETTE_MSG {
+layout-console_setpalette_msg64	dep/Console/conmsgl3.h	168	typedef struct _CONSOLE_SETPALETTE_MSG64 {
+layout-console_setdisplaymode_msg	dep/Console/conmsgl3.h	173	typedef struct _CONSOLE_SETDISPLAYMODE_MSG {
+layout-console_registervdm_msg	dep/Console/conmsgl3.h	178	typedef struct _CONSOLE_REGISTERVDM_MSG {
+layout-console_registervdm_msg64	dep/Console/conmsgl3.h	188	typedef struct _CONSOLE_REGISTERVDM_MSG64 {
+layout-console_gethardwarestate_msg	dep/Console/conmsgl3.h	198	typedef struct _CONSOLE_GETHARDWARESTATE_MSG {
+layout-console_sethardwarestate_msg	dep/Console/conmsgl3.h	203	typedef struct _CONSOLE_SETHARDWARESTATE_MSG {
+layout-console_getdisplaymode_msg	dep/Console/conmsgl3.h	208	typedef struct _CONSOLE_GETDISPLAYMODE_MSG {
+layout-console_getkeyboardlayoutname_msg	dep/Console/conmsgl3.h	212	typedef struct _CONSOLE_GETKEYBOARDLAYOUTNAME_MSG {
+layout-console_setkeyshortcuts_msg	dep/Console/conmsgl3.h	220	typedef struct _CONSOLE_SETKEYSHORTCUTS_MSG {
+layout-console_setmenuclose_msg	dep/Console/conmsgl3.h	225	typedef struct _CONSOLE_SETMENUCLOSE_MSG {
+layout-console_char_type_msg	dep/Console/conmsgl3.h	229	typedef struct _CONSOLE_CHAR_TYPE_MSG {
+layout-console_local_eudc_msg	dep/Console/conmsgl3.h	234	typedef struct _CONSOLE_LOCAL_EUDC_MSG {
+layout-console_cursor_mode_msg	dep/Console/conmsgl3.h	239	typedef struct _CONSOLE_CURSOR_MODE_MSG {
+layout-console_registeros2_msg	dep/Console/conmsgl3.h	244	typedef struct _CONSOLE_REGISTEROS2_MSG {
+layout-console_setos2oemformat_msg	dep/Console/conmsgl3.h	248	typedef struct _CONSOLE_SETOS2OEMFORMAT_MSG {
+layout-console_nls_mode_msg	dep/Console/conmsgl3.h	252	typedef struct _CONSOLE_NLS_MODE_MSG {
+layout-console_getconsolewindow_msg	dep/Console/conmsgl3.h	257	typedef struct _CONSOLE_GETCONSOLEWINDOW_MSG {
+layout-console_getconsolewindow_msg64	dep/Console/conmsgl3.h	261	typedef struct _CONSOLE_GETCONSOLEWINDOW_MSG64 {
+layout-console_getprocesslist_msg	dep/Console/conmsgl3.h	265	typedef struct _CONSOLE_GETPROCESSLIST_MSG {
+layout-console_gethistory_msg	dep/Console/conmsgl3.h	269	typedef struct _CONSOLE_GETHISTORY_MSG {
+layout-console_api_number_l3	dep/Console/conmsgl3.h	275	typedef enum _CONSOLE_API_NUMBER_L3 {
+layout-console_msg_body_l3	dep/Console/conmsgl3.h	323	typedef union _CONSOLE_MSG_BODY_L3 {
+layout-console_msg_l3-l381	dep/Console/conmsgl3.h	381	typedef struct _CONSOLE_MSG_L3 {
+layout-console_msg_l3-l388	dep/Console/conmsgl3.h	388	typedef struct _CONSOLE_MSG_L3 :

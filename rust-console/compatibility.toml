@@ -1,0 +1,348 @@
+# TASK-250：僅分類及對應待辦；尚未實作 Rust OpenConsole。
+[upstream]
+repository = "https://github.com/microsoft/terminal"
+commit = "f88b209f1e57e1d8ca35977260c3cddacccaeb31"
+tag = "v1.25.3131.0"
+license = "MIT"
+target = "Windows 11 x64"
+coverage = "classified-not-implemented"
+
+[[surface]]
+id = "launch"
+behavior = "OpenConsole executable、命令列、server handle 驗證、headless 啟動及 child attach。"
+reuse = "src/pty/windows_native.rs 僅提供既有 client 啟動模式參考；尚無 Rust Console server。"
+boundary = "Windows native transport／程序啟動；不改系統預設 host；CLI 相容包括 quoting 與無效參數。"
+verification = "TASK-251 原生接入、TASK-275 啟動失敗注入、固定命令列 corpus。"
+abi = "mixed"
+tasks = [251, 253, 268, 275]
+symbols = ["entry-main", "entry-handle-validation", "entry-commandline", "entry-server", "cli-headless_arg", "cli-server_handle_arg", "cli-signal_handle_arg", "cli-handle_prefix", "cli-client_commandline_arg", "cli-force_v1_arg", "cli-force_no_handoff_arg", "cli-filepath_leader_prefix", "cli-width_arg", "cli-height_arg", "cli-inherit_cursor_arg", "cli-feature_arg", "cli-feature_pty_arg", "cli-com_server_arg", "cli-glyph_width", "cli-ambiguous_is_wide"]
+
+[[surface]]
+id = "transport"
+behavior = "ConDrv request/reply framing、驅動 IOCTL、buffer 長度及生命週期。"
+reuse = "windows-sys 0.61.2 已存在；私有 CD_* layout 無現成已驗證 Rust 實作。"
+boundary = "ConDrv／ntdll 是 OS 依賴；所有 pointer、alignment、size 與 token 都視為不可信。"
+verification = "TASK-251 驅動握手；TASK-254 截斷／溢位；TASK-286 adversarial corpus。"
+abi = "private"
+tasks = [251, 253, 254, 286]
+symbols = ["layout-cd_io_descriptor", "layout-cd_create_object_information", "layout-cd_create_server", "layout-cd_attach_information", "layout-cd_attach_information64", "layout-cd_connection_information", "layout-cd_io_buffer", "layout-cd_io_buffer64", "layout-cd_user_defined_io", "layout-cd_user_defined_io64", "layout-cd_io_buffer_descriptor", "layout-cd_io_complete", "layout-cd_io_operation", "layout-cd_io_server_information", "layout-cd_io_display_size", "layout-cd_io_character", "layout-cd_io_row_information", "layout-cd_io_cursor_information", "layout-cd_io_font_size", "layout-console_server_msg", "layout-console_broker_data", "layout-console_getcp_msg", "layout-console_mode_msg", "layout-console_getnumberofinputevents_msg", "layout-console_getconsoleinput_msg", "layout-console_readconsole_msg", "layout-console_writeconsole_msg", "layout-console_langid_msg", "layout-console_mapbitmap_msg", "layout-console_mapbitmap_msg64", "layout-console_api_number_l1", "layout-console_msg_header", "layout-console_msg_body_l1", "layout-console_msg_l1-l145", "layout-console_msg_l1-l152", "layout-console_createscreenbuffer_msg", "layout-console_fillconsoleoutput_msg", "layout-console_ctrlevent_msg", "layout-console_setcp_msg", "layout-console_getcursorinfo_msg", "layout-console_setcursorinfo_msg", "layout-console_screenbufferinfo_msg", "layout-console_setscreenbuffersize_msg", "layout-console_setcursorposition_msg", "layout-console_getlargestwindowsize_msg", "layout-console_scrollscreenbuffer_msg", "layout-console_settextattribute_msg", "layout-console_setwindowinfo_msg", "layout-console_readconsoleoutputstring_msg", "layout-console_writeconsoleinput_msg", "layout-console_writeconsoleoutputstring_msg", "layout-console_writeconsoleoutput_msg", "layout-console_readconsoleoutput_msg", "layout-console_gettitle_msg", "layout-console_settitle_msg", "layout-console_api_number_l2", "layout-console_msg_body_l2", "layout-console_msg_l2-l196", "layout-console_msg_l2-l203", "layout-console_getnumberoffonts_msg", "layout-console_getselectioninfo_msg", "layout-console_getmouseinfo_msg", "layout-console_getfontinfo_msg", "layout-console_getfontsize_msg", "layout-console_currentfont_msg", "layout-console_setfont_msg", "layout-console_seticon_msg", "layout-console_seticon_msg64", "layout-console_addalias_msg", "layout-console_getalias_msg", "layout-console_getaliaseslength_msg", "layout-console_getaliasexeslength_msg", "layout-console_getaliases_msg", "layout-console_getaliasexes_msg", "layout-console_expungecommandhistory_msg", "layout-console_setnumberofcommands_msg", "layout-console_getcommandhistorylength_msg", "layout-console_getcommandhistory_msg", "layout-console_invalidaterect_msg", "layout-console_vdm_msg", "layout-console_setcursor_msg", "layout-console_setcursor_msg64", "layout-console_showcursor_msg", "layout-console_menucontrol_msg", "layout-console_menucontrol_msg64", "layout-console_setpalette_msg", "layout-console_setpalette_msg64", "layout-console_setdisplaymode_msg", "layout-console_registervdm_msg", "layout-console_registervdm_msg64", "layout-console_gethardwarestate_msg", "layout-console_sethardwarestate_msg", "layout-console_getdisplaymode_msg", "layout-console_getkeyboardlayoutname_msg", "layout-console_setkeyshortcuts_msg", "layout-console_setmenuclose_msg", "layout-console_char_type_msg", "layout-console_local_eudc_msg", "layout-console_cursor_mode_msg", "layout-console_registeros2_msg", "layout-console_setos2oemformat_msg", "layout-console_nls_mode_msg", "layout-console_getconsolewindow_msg", "layout-console_getconsolewindow_msg64", "layout-console_getprocesslist_msg", "layout-console_gethistory_msg", "layout-console_api_number_l3", "layout-console_msg_body_l3", "layout-console_msg_l3-l381", "layout-console_msg_l3-l388", "io-user_defined", "ioctl-read_io", "ioctl-complete_io", "ioctl-read_input", "ioctl-write_output", "ioctl-issue_user_io", "ioctl-disconnect_pipe", "ioctl-set_server_information", "ioctl-get_server_pid", "ioctl-get_display_size", "ioctl-update_display", "ioctl-set_cursor", "ioctl-launch_server", "ioctl-get_font_size", "native-server-handle", "native-ntopenfile"]
+
+[[surface]]
+id = "clients"
+behavior = "client attach/detach、process/object ownership、標準流及 pending wait。"
+reuse = "src/pty/windows_shutdown.rs 只有 consumer lifecycle，可參考有界取消但不可當 server。"
+boundary = "driver Process/Object 是回送 token；不直接解參考未驗證值，不混淆 native HANDLE。"
+verification = "雙 client attach/detach、跨 client 拒絕、close/inheritance/wait failure injection。"
+abi = "private"
+tasks = [253, 255, 256, 268, 277]
+symbols = ["io-connect", "io-disconnect", "io-create_object", "io-close_object", "native-client-handle", "native-ntopenprocess", "native-ntqueryprocess", "native-ntclose"]
+
+[[surface]]
+id = "text-io"
+behavior = "Console 文字及 ReadFile/WriteFile 路徑；cooked/raw、echo、partial progress。"
+reuse = "src/terminal.rs 有 alacritty_terminal adapter；未提供 Win32 cooked ReadConsole 契約。"
+boundary = "Win32 API 同 VT state 不能互相冒充；Unicode 字元數及 byte count 分開。"
+verification = "A/W 分段文字、line discipline、取消與最尾欄差異測試。"
+abi = "mixed"
+tasks = [262, 265, 266]
+symbols = ["api-l1-05", "api-l1-06", "io-raw_write", "io-raw_read", "host-ReadConsoleImpl", "host-WriteConsoleAImpl", "host-WriteConsoleWImpl"]
+
+[[surface]]
+id = "codepages"
+behavior = "input/output code page 及語言 ID。"
+reuse = "Windows Globalization 已啟用；src/clipboard/windows.rs UTF-16 邊界只可作參考。"
+boundary = "A/W、DBCS、surrogate、LangId 依上游實際回傳契約；不得 normalize。"
+verification = "固定 code-page／繁中／無效序列與 buffer 邊界 corpus。"
+abi = "mixed"
+tasks = [262]
+symbols = ["api-l1-00", "api-l1-08", "api-l2-04", "host-GetConsoleInputCodePageImpl", "host-GetConsoleOutputCodePageImpl", "host-GetConsoleLangIdImpl", "host-SetConsoleInputCodePageImpl", "host-SetConsoleOutputCodePageImpl"]
+
+[[surface]]
+id = "modes"
+behavior = "Console input/output mode 查詢、更新及 handle 類型驗證。"
+reuse = "src/terminal.rs 已有部分 terminal modes；不能代替 Win32 flags。"
+boundary = "每 object mode 隔離；未知 flags 不假成功。"
+verification = "flags 組合、錯誤 handle、buffer 切換差異測試。"
+abi = "mixed"
+tasks = [263]
+symbols = ["api-l1-01", "api-l1-02", "host-GetConsoleInputModeImpl", "host-GetConsoleOutputModeImpl", "host-SetConsoleInputModeImpl", "host-SetConsoleOutputModeImpl"]
+
+[[surface]]
+id = "input-records"
+behavior = "Console input queue、peek/read/write、event count、flush 及 mouse metadata。"
+reuse = "src/input/windows.rs 可參考鍵鼠正規化；未實作 Console INPUT_RECORD queue。"
+boundary = "保留 event ordering、等待取消、A/W record 轉換及容量上限。"
+verification = "fake input queue、peek/flush、mouse-button metadata 與 native event fixtures。"
+abi = "mixed"
+tasks = [264, 281]
+symbols = ["api-l1-03", "api-l1-04", "api-l2-03", "api-l2-16", "api-l3-01", "io-raw_flush", "host-GetNumberOfConsoleInputEventsImpl", "host-GetConsoleInputImpl", "host-FlushConsoleInputBuffer", "host-WriteConsoleInputAImpl", "host-WriteConsoleInputWImpl", "host-GetNumberOfConsoleMouseButtonsImpl", "feature-UseNumpadEventsForClipboardInput"]
+
+[[surface]]
+id = "screen"
+behavior = "screen buffers、cursor、attributes、viewport、矩形／線性 cell 讀寫及捲動。"
+reuse = "alacritty_terminal 0.26.0 與 src/terminal/grid_ops.rs 可評估；Win32 buffer/attribute 相容性未驗證。"
+boundary = "獨立 buffer 上限、CHAR_INFO/DBCS、clipping、權限；不得共享 Ptyra App state。"
+verification = "TASK-257–261 deterministic reducer tests，加 native API differential fixtures。"
+abi = "mixed"
+tasks = [257, 258, 259, 260, 261]
+symbols = ["api-l2-00", "api-l2-02", "api-l2-05", "api-l2-06", "api-l2-07", "api-l2-08", "api-l2-09", "api-l2-10", "api-l2-11", "api-l2-12", "api-l2-13", "api-l2-14", "api-l2-15", "api-l2-17", "api-l2-18", "api-l2-19", "host-FillConsoleOutputAttributeImpl", "host-FillConsoleOutputCharacterAImpl", "host-FillConsoleOutputCharacterWImpl", "host-SetConsoleActiveScreenBufferImpl", "host-GetConsoleCursorInfoImpl", "host-SetConsoleCursorInfoImpl", "host-GetConsoleScreenBufferInfoExImpl", "host-SetConsoleScreenBufferInfoExImpl", "host-SetConsoleScreenBufferSizeImpl", "host-SetConsoleCursorPositionImpl", "host-GetLargestConsoleWindowSizeImpl", "host-ScrollConsoleScreenBufferAImpl", "host-ScrollConsoleScreenBufferWImpl", "host-SetConsoleTextAttributeImpl", "host-SetConsoleWindowInfoImpl", "host-ReadConsoleOutputAttributeImpl", "host-ReadConsoleOutputCharacterAImpl", "host-ReadConsoleOutputCharacterWImpl", "host-WriteConsoleOutputAImpl", "host-WriteConsoleOutputWImpl", "host-WriteConsoleOutputAttributeImpl", "host-WriteConsoleOutputCharacterAImpl", "host-WriteConsoleOutputCharacterWImpl", "host-ReadConsoleOutputAImpl", "host-ReadConsoleOutputWImpl"]
+
+[[surface]]
+id = "control-events"
+behavior = "Console control events、process groups、foreground/owner/control notification。"
+reuse = "src/pty/windows_shutdown.rs 只有 child 結束路徑，不能代替 console control delivery。"
+boundary = "ConsoleControl 等私有 user32 entry points 要明確 unavailable；不波及其他 session。"
+verification = "parent/child/grandchild group routing、Ctrl+C/Break、退出競態。"
+abi = "mixed"
+tasks = [267, 268, 297]
+symbols = ["api-l2-01", "native-console-control"]
+
+[[surface]]
+id = "metadata"
+behavior = "title/original title、Console HWND、process list 及 selection metadata。"
+reuse = "src/terminal.rs title、src/window/windows.rs HWND、src/selection.rs 可作參考。"
+boundary = "原生 HWND／dummy pseudoconsole window 與 Ptyra 視窗分開；字串有界。"
+verification = "A/W title 長度、process list 小 buffer、GetConsoleWindow/SelectionInfo 真機比對。"
+abi = "mixed"
+tasks = [268, 269, 278, 280]
+symbols = ["api-l2-20", "api-l2-21", "api-l3-31", "api-l3-40", "api-l3-41", "host-GetConsoleTitleAImpl", "host-GetConsoleTitleWImpl", "host-GetConsoleOriginalTitleAImpl", "host-GetConsoleOriginalTitleWImpl", "host-SetConsoleTitleAImpl", "host-SetConsoleTitleWImpl", "host-GetConsoleWindowImpl", "host-GetConsoleSelectionInfoImpl"]
+
+[[surface]]
+id = "aliases"
+behavior = "按 executable 分隔 aliases，包含 A/W 長度及列舉。"
+reuse = "目前沒有可直接重用嘅 Win32 alias store。"
+boundary = "容量、刪除、錯誤狀態及 executable scope；不加入自動執行。"
+verification = "固定 upstream alias API fixtures；STATUS_BUFFER_TOO_SMALL 特殊回傳。"
+abi = "mixed"
+tasks = [270, 304]
+symbols = ["api-l3-18", "api-l3-19", "api-l3-20", "api-l3-21", "api-l3-22", "api-l3-23", "host-AddConsoleAliasAImpl", "host-AddConsoleAliasWImpl", "host-GetConsoleAliasAImpl", "host-GetConsoleAliasWImpl", "host-GetConsoleAliasesLengthAImpl", "host-GetConsoleAliasesLengthWImpl", "host-GetConsoleAliasExesLengthAImpl", "host-GetConsoleAliasExesLengthWImpl", "host-GetConsoleAliasesAImpl", "host-GetConsoleAliasesWImpl", "host-GetConsoleAliasExesAImpl", "host-GetConsoleAliasExesWImpl"]
+
+[[surface]]
+id = "history"
+behavior = "command history 查詢、設定、清除、容量及 line-edit 導航。"
+reuse = "目前沒有獨立 Console history store；不用 shell history 假代替。"
+boundary = "session/executable isolation；不記錄 payload 或寫到磁碟。"
+verification = "history A/W 長度、容量、expunge、多 executable fixtures。"
+abi = "mixed"
+tasks = [265, 271]
+symbols = ["api-l3-24", "api-l3-25", "api-l3-26", "api-l3-27", "api-l3-42", "api-l3-43", "host-ExpungeConsoleCommandHistoryAImpl", "host-ExpungeConsoleCommandHistoryWImpl", "host-SetConsoleNumberOfCommandsAImpl", "host-SetConsoleNumberOfCommandsWImpl", "host-GetConsoleCommandHistoryLengthAImpl", "host-GetConsoleCommandHistoryLengthWImpl", "host-GetConsoleCommandHistoryAImpl", "host-GetConsoleCommandHistoryWImpl", "host-GetConsoleHistoryInfoImpl", "host-SetConsoleHistoryInfoImpl"]
+
+[[surface]]
+id = "font-display"
+behavior = "Console font size/current-font、display mode、traditional font metrics。"
+reuse = "src/font/windows.rs、src/font.rs、ab_glyph 0.2.32、ttf-parser 0.25.1 可評估。"
+boundary = "GDI/Atlas/DWrite 等上游實作不自動移植；API 可觀察行為及 DPI 仍須重現。"
+verification = "字型/display API differential fixtures，加 CJK/font/DPI 真機驗收。"
+abi = "mixed"
+tasks = [279, 294]
+symbols = ["api-l3-03", "api-l3-04", "api-l3-13", "api-l3-17", "api-l3-44", "host-GetConsoleFontSizeImpl", "host-GetCurrentConsoleFontExImpl", "host-SetConsoleDisplayModeImpl", "host-GetConsoleDisplayModeImpl", "host-SetCurrentConsoleFontExImpl", "feature-NearbyFontLoading"]
+
+[[surface]]
+id = "legacy-errors"
+behavior = "全部 deprecated API slots、unknown opcode、HRESULT/NTSTATUS 轉換。"
+reuse = "Rust Result 可用；現有 Ptyra 錯誤類型不等於 Win32 API error contract。"
+boundary = "保留 slot 編號同明確拒絕；deprecated 不代表刪除 ABI 項目。"
+verification = "26 deprecated slots、未知層/索引、大小錯誤及 NTSTATUS 特例。"
+abi = "private"
+tasks = [254, 304]
+symbols = ["api-l1-07", "api-l1-09", "api-l3-00", "api-l3-02", "api-l3-05", "api-l3-06", "api-l3-07", "api-l3-08", "api-l3-09", "api-l3-10", "api-l3-11", "api-l3-12", "api-l3-14", "api-l3-15", "api-l3-16", "api-l3-28", "api-l3-29", "api-l3-30", "api-l3-32", "api-l3-33", "api-l3-34", "api-l3-35", "api-l3-36", "api-l3-37", "api-l3-38", "api-l3-39"]
+
+[[surface]]
+id = "conpty-core"
+behavior = "ConPTY Create/Resize/Close/Release 及 kernel32-compatible aliases。"
+reuse = "src/pty/windows_native.rs 已消費系統 ConPTY；不代表獨立 Rust host。"
+boundary = "HPCON layout/API provenance 分開；own Rust session 不偽裝 OS HPCON。"
+verification = "固定 DLL export/ABI、建立回滾、resize、close/backpressure native fixtures。"
+abi = "public"
+tasks = [275, 276, 277]
+symbols = ["export-ConptyCreatePseudoConsole", "export-ConptyResizePseudoConsole", "export-ConptyClosePseudoConsole", "export-ConptyReleasePseudoConsole", "export-CreatePseudoConsole", "export-ResizePseudoConsole", "export-ClosePseudoConsole", "export-ReleasePseudoConsole"]
+
+[[surface]]
+id = "conpty-extra"
+behavior = "ConPTY CreateAsUser/Clear/ShowHide/Reparent/Pack 及額外 alias。"
+reuse = "目前沒有等價 Rust server/session API。"
+boundary = "token、window、inbound handoff handles 的 ownership 必須清楚；不得提權。"
+verification = "每個 export 的成功／無效 handle／失敗回收與 side-effect fixtures。"
+abi = "public"
+tasks = [296]
+symbols = ["export-ConptyCreatePseudoConsoleAsUser", "export-ConptyClearPseudoConsole", "export-ConptyShowHidePseudoConsole", "export-ConptyReparentPseudoConsole", "export-ConptyPackPseudoConsole", "export-ClearPseudoConsole"]
+
+[[surface]]
+id = "vt-core"
+behavior = "VT parser/dispatch、文字、cursor、modes、colors、charsets、reset 與控制字元。"
+reuse = "alacritty_terminal 0.26.0 已使用；TASK-272 先評估 adapter，唔重寫整個 ANSI parser。"
+boundary = "每個 callback 係盤點入口，參數組合及實際 host 支援須另驗；payload 有界。"
+verification = "分段、取消、未知序列、mode/screen 切換與 upstream 差異 corpus。"
+abi = "internal"
+tasks = [262, 263, 272, 273, 274]
+symbols = ["vt-UnknownSequence", "vt-Print", "vt-PrintString", "vt-CursorUp", "vt-CursorDown", "vt-CursorForward", "vt-CursorBackward", "vt-CursorNextLine", "vt-CursorPrevLine", "vt-CursorHorizontalPositionAbsolute", "vt-VerticalLinePositionAbsolute", "vt-HorizontalPositionRelative", "vt-VerticalPositionRelative", "vt-CursorPosition", "vt-CursorSaveState", "vt-CursorRestoreState", "vt-InsertCharacter", "vt-DeleteCharacter", "vt-ScrollUp", "vt-ScrollDown", "vt-InsertLine", "vt-DeleteLine", "vt-InsertColumn", "vt-DeleteColumn", "vt-SetKeypadMode", "vt-SetAnsiMode", "vt-SetTopBottomScrollingMargins", "vt-SetLeftRightScrollingMargins", "vt-CarriageReturn", "vt-LineFeed", "vt-ReverseLineFeed", "vt-BackIndex", "vt-ForwardIndex", "vt-HorizontalTabSet", "vt-ForwardTab", "vt-BackwardsTab", "vt-TabClear", "vt-TabSet", "vt-SetColorTableEntry", "vt-RequestColorTableEntry", "vt-ResetColorTable", "vt-ResetColorTableEntry", "vt-SetXtermColorResource", "vt-RequestXtermColorResource", "vt-ResetXtermColorResource", "vt-AssignColor", "vt-EraseInDisplay", "vt-EraseInLine", "vt-EraseCharacters", "vt-SelectiveEraseInDisplay", "vt-SelectiveEraseInLine", "vt-SetGraphicsRendition", "vt-SetLineRendition", "vt-SetCharacterProtectionAttribute", "vt-PushGraphicsRendition", "vt-PopGraphicsRendition", "vt-SetMode", "vt-ResetMode", "vt-DesignateCodingSystem", "vt-Designate94Charset", "vt-Designate96Charset", "vt-LockingShift", "vt-LockingShiftRight", "vt-SingleShift", "vt-AcceptC1Controls", "vt-SendC1Controls", "vt-AnnounceCodeStructure", "vt-SoftReset", "vt-HardReset", "vt-ScreenAlignmentPattern", "vt-SetCursorStyle", "vt-RequestUserPreferenceCharset", "vt-AssignUserPreferenceCharset"]
+
+[[surface]]
+id = "vt-pages-reports"
+behavior = "VT pages、rectangular operations、terminal/presentation state、DA/DSR/status/query。"
+reuse = "src/terminal/queries.rs 有部分查詢；未證明 DEC pages/rectangular/state 相容。"
+boundary = "capability 回覆只宣告真正實作；checksum/readback 遵從安全策略。"
+verification = "逐 callback、參數邊界、screen state 及 reply bytes 差異測試。"
+abi = "internal"
+tasks = [301]
+symbols = ["vt-NextPage", "vt-PrecedingPage", "vt-PagePositionAbsolute", "vt-PagePositionRelative", "vt-PagePositionBack", "vt-RequestDisplayedExtent", "vt-EnquireAnswerback", "vt-ChangeAttributesRectangularArea", "vt-ReverseAttributesRectangularArea", "vt-CopyRectangularArea", "vt-FillRectangularArea", "vt-EraseRectangularArea", "vt-SelectiveEraseRectangularArea", "vt-SelectAttributeChangeExtent", "vt-RequestChecksumRectangularArea", "vt-RequestMode", "vt-DeviceStatusReport", "vt-DeviceAttributes", "vt-SecondaryDeviceAttributes", "vt-TertiaryDeviceAttributes", "vt-Vt52DeviceAttributes", "vt-RequestTerminalParameters", "vt-RequestTerminalStateReport", "vt-RestoreTerminalState", "vt-RequestSetting", "vt-RequestPresentationStateReport", "vt-RestorePresentationState", "vt-page-manager", "feature-VtChecksumReport"]
+
+[[surface]]
+id = "vt-kitty"
+behavior = "上游已定義 Kitty keyboard flags/query/push/pop；input ownership 需映射。"
+reuse = "src/kitty/encode.rs、src/kitty/protocol.rs 已存在；不可據此宣稱 native console passthrough。"
+boundary = "Console client input translation 與 terminal protocol 分開，screen-scoped state。"
+verification = "TASK-274 native key/reply corpus 及 upstream flags/screen stack 比對。"
+abi = "internal"
+tasks = [263, 274]
+symbols = ["vt-SetKittyKeyboardProtocol", "vt-QueryKittyKeyboardProtocol", "vt-PushKittyKeyboardProtocol", "vt-PopKittyKeyboardProtocol"]
+
+[[surface]]
+id = "vt-sixel"
+behavior = "Sixel image parser、image state、palette 與 cell placement。"
+reuse = "png/現有 Kitty Graphics 不等同 Sixel；未確認現成可用 Rust 元件。"
+boundary = "圖片與色盤容量、整數溢位、取消／reset／screen ownership。"
+verification = "固定 Sixel corpus、resource cap、render/native differential evidence。"
+abi = "internal"
+tasks = [298]
+symbols = ["vt-DefineSixelImage", "vt-sixel-parser"]
+
+[[surface]]
+id = "vt-softfonts"
+behavior = "DECDLD downloadable soft fonts 及字元集映射。"
+reuse = "現有 font cache 不提供 DRCS；先評估可共用 raster/cache 邊界。"
+boundary = "字型 payload 有界；reset 與 session ownership；不寫系統字型。"
+verification = "DRCS 分段/畸形/上限、字元映射及畫面差異。"
+abi = "internal"
+tasks = [299]
+symbols = ["vt-DownloadDRCS", "vt-font-buffer"]
+
+[[surface]]
+id = "vt-macros"
+behavior = "DECDMAC 定義、DECINVM 執行及 macro state。"
+reuse = "目前沒有 terminal macro engine；不當作 shell command。"
+boundary = "展開、遞迴、容量及時間限制；malformed input 不造成 busy loop。"
+verification = "固定 macro corpus、遞迴/巢狀/超限與 reset fixtures。"
+abi = "internal"
+tasks = [300]
+symbols = ["vt-DefineMacro", "vt-InvokeMacro", "vt-macro-buffer"]
+
+[[surface]]
+id = "vt-external-effects"
+behavior = "OSC Clipboard/title、hyperlinks、shell integration、window action、bell/DECPS、optional features。"
+reuse = "src/clipboard.rs、src/hyperlink.rs、src/terminal/queries.rs 有部分策略；需獨立重用邊界。"
+boundary = "Ptyra OSC52 預設拒絕、外部開啟須明確動作；上游 ClipboardWrite 預設不同，要記錄政策差異。"
+verification = "每項允許/拒絕/容量及副作用 fixture；不以 upstream permissive 預設覆寫產品策略。"
+abi = "mixed"
+tasks = [269, 302]
+symbols = ["vt-WarningBell", "vt-SetWindowTitle", "vt-SetClipboard", "vt-WindowManipulation", "vt-AddHyperlink", "vt-EndHyperlink", "vt-DoConEmuAction", "vt-DoITerm2Action", "vt-DoFinalTermAction", "vt-DoVsCodeAction", "vt-DoWTAction", "vt-PlaySounds", "vt-SetOptionalFeatures", "vt-clipboard-default"]
+
+[[surface]]
+id = "vt-stream"
+behavior = "host VT input/output、pipe scheduling、signal packets 及 backpressure。"
+reuse = "src/pty/windows_io.rs、windows_pipe.rs 可參考有界 I/O；server VT encoder 不存在。"
+boundary = "狀態編碼不保證原始 escape byte 透傳；owned pipe／取消界線。"
+verification = "VT replay 最終畫面、partial writes、blocked close、signal races。"
+abi = "mixed"
+tasks = [273, 274, 276, 277]
+symbols = ["vt-io", "vt-input-thread", "vt-signal-thread"]
+
+[[surface]]
+id = "native-window"
+behavior = "獨立 traditional window、DPI、menu/find、keyboard/mouse、selection 與 Clipboard。"
+reuse = "src/window/windows.rs、src/input/windows.rs、src/clipboard/windows.rs、src/selection.rs 可評估抽取。"
+boundary = "獨立 library 不依賴 Ptyra UI/TabId/runtime；不改全域設定。"
+verification = "fake window/session ownership 加 native DPI/Clipboard/鍵鼠/視窗操作驗收。"
+abi = "mixed"
+tasks = [278, 280, 281]
+symbols = ["native-reader-mode", "native-translate-message", "native-window-class", "native-find", "native-clipboard"]
+
+[[surface]]
+id = "rendering"
+behavior = "host render model、GDI/Atlas font/render 行為、UIA render notifications。"
+reuse = "src/renderer.rs、glow 0.16.0、font cache 可評估；不承諾與上游 renderer 行為全等。"
+boundary = "保留 native calibration、font/display API；renderer 實作可不同但需狀態/畫面驗證。"
+verification = "CJK、cursor、dirty frame、DPI/GPU 真機測試及資源量測。"
+abi = "internal"
+tasks = [279, 290, 294]
+symbols = ["render-atlas", "render-gdi", "feature-ConhostAtlasEngineCustomShaders"]
+
+[[surface]]
+id = "accessibility"
+behavior = "UIA window/screen/text ranges、events 及 pseudoconsole accessibility provider。"
+reuse = "windows-sys Win32_UI_Accessibility 已啟用；現有 Ptyra 沒有等價 UIA text provider。"
+boundary = "COM lifetime、UIAccess、讀取權限與 session isolation；不切除無障礙表面。"
+verification = "text-range movement/selection/event fake cases 及 native screen-reader/UIA 驗收。"
+abi = "mixed"
+tasks = [290, 297]
+symbols = ["uia-window", "uia-screen", "uia-text-range", "uia-pseudo-window"]
+
+[[surface]]
+id = "registry-settings"
+behavior = "Console registry settings、startup-info/default/title precedence、host settings。"
+reuse = "src/config/*.rs 為 Ptyra TOML，唔等於 Windows Console registry 格式。"
+boundary = "唯讀盤點；實作寫 registry 仍受明確授權及使用者操作邊界限制。"
+verification = "隔離 fake registry、型別/缺值/precedence、無自動全域寫入。"
+abi = "mixed"
+tasks = [291]
+symbols = ["settings-registry", "settings-host"]
+
+[[surface]]
+id = "shortcut-settings"
+behavior = "Console shortcut (.lnk) serialization 及 host startup 設定。"
+reuse = "目前沒有可重用 Console shortcut serializer。"
+boundary = "COM／ShellLink 與 console property blocks；只處理明確指定檔案。"
+verification = "受控 shortcut fixtures、缺塊/畸形/未知資料保留、A/W 路徑。"
+abi = "mixed"
+tasks = [292]
+symbols = ["settings-shortcut"]
+
+[[surface]]
+id = "properties-ui"
+behavior = "Console property-sheet DLL exports、font/layout/options/colors 設定介面。"
+reuse = "現有 Ptyra 設定 UI 不等同 Console Property Sheet；可評估 Win32 adapter。"
+boundary = "不重寫 Windows Terminal App UI；不自動註冊 shell extension 或修改系統設定。"
+verification = "export/COM lifetime、fake settings model、native property-page 操作。"
+abi = "mixed"
+tasks = [293, 294]
+symbols = ["propsheet-export-CPlApplet", "propsheet-export-DllGetClassObject", "propsheet-export-DllCanUnloadNow"]
+
+[[surface]]
+id = "handoff"
+behavior = "IConsoleHandoff、ITerminalHandoff 1/2/3、marker、delegation selection 與 handle transfer。"
+reuse = "現有 Ptyra 沒有 COM Console handoff；windows-sys 基礎能力需評估。"
+boundary = "保留舊 IID；版本/struct layout/native handle ownership；不得自動切換系統預設。"
+verification = "跨程序 handoff/version/duplicate-failure/peer-exit fixtures，獨立 native 驗收。"
+abi = "mixed"
+tasks = [295, 296]
+symbols = ["handoff-console", "handoff-marker", "handoff-terminal1", "handoff-terminal2", "handoff-terminal3", "handoff-implementation", "handoff-delegation", "feature-ReceiveIncomingHandoff"]
+
+[[surface]]
+id = "security-policy"
+behavior = "AppModel/integrity/UIAccess policy、read-output/write-input 授權及私有控制。"
+reuse = "現有 Ptyra 安全規則可重用原則；上游公開 stubs 不提供隔離。"
+boundary = "src/internal/stubs.cpp 兩個 policy check 直接允許；不得照抄後宣稱隔離完成。"
+verification = "跨 integrity/client 拒絕、token errors、UIAccess native security evidence。"
+abi = "mixed"
+tasks = [297, 286]
+symbols = ["ioctl-allow_via_uiaccess", "process-policy", "policy-appmodel-stub", "policy-integrity-stub"]
+
+[[surface]]
+id = "tsf-ime"
+behavior = "TSF context/composition/edit-session、candidate geometry、input scope 及原生 IME。"
+reuse = "src/ime/windows.rs 與 runtime/windows_ime.rs 以現有 app 輸入流程為參考，未實作 TSF server。"
+boundary = "COM apartment/lifetime、一次 commit、preedit 不入 input、focus/session ownership。"
+verification = "fake TSF sequence 加 Microsoft 繁中 IME 真機 composition/候選位置驗收。"
+abi = "mixed"
+tasks = [281, 303]
+symbols = ["tsf-context", "tsf-Implementation-QueryInterface", "tsf-GetACPFromPoint", "tsf-GetTextExt", "tsf-GetScreenExt", "tsf-GetStatus", "tsf-GetWnd", "tsf-GetAttribute", "tsf-OnStartComposition", "tsf-OnUpdateComposition", "tsf-OnEndComposition", "tsf-OnEndEdit", "tsf-EditSessionProxyBase-QueryInterface", "tsf-DoEditSession", "tsf-AnsiInputScope-QueryInterface", "tsf-GetInputScopes", "tsf-GetPhrase", "tsf-GetRegularExpression", "tsf-GetSRGS", "tsf-GetXML"]
+
+[[surface]]
+id = "platform-license"
+behavior = "固定上游授權、build/architecture、brand features、OS/native dependencies 及不可直接重用邊界。"
+reuse = "已安裝 Rust dependencies 先評估；沒有增加依賴或照搬 C++ build。"
+boundary = "Windows 11 x64 是首個目標；x86/ARM64/OneCore/inbox 只列源碼差異，不宣稱已支援。"
+verification = "固定 commit/hash/source mapping；後續 OS build、授權與 native acceptance 分開記錄。"
+abi = "mixed"
+tasks = [250, 251, 252, 283, 288]
+symbols = ["platform-x86", "platform-x64", "platform-arm64", "platform-sdk", "platform-min-sdk", "license-upstream", "feature-AttemptHandoff", "feature-LegacyConhost"]

@@ -1,0 +1,62 @@
+# Rust Console 相容性盤點
+
+此目錄記錄 TASK-250 嘅固定基線、上游表面同對應 TASK。**目前只完成分類，未實作 Rust OpenConsole，亦未證明可以取代 Microsoft host。** TASK-251 必須另外證明真 Windows native client 接入 Rust host；pipe-only shell、轉交 Microsoft OpenConsole/conhost 或 fake adapter 都唔算。
+
+## 固定來源與範圍
+
+- Repository：[microsoft/terminal](https://github.com/microsoft/terminal)。
+- 正式 release：[v1.25.3131.0](https://github.com/microsoft/terminal/releases/tag/v1.25.3131.0)。
+- Commit：[f88b209f1e57e1d8ca35977260c3cddacccaeb31](https://github.com/microsoft/terminal/tree/f88b209f1e57e1d8ca35977260c3cddacccaeb31)。此係 tag 解引用後嘅 commit；annotated tag object `82b360d0e011a3d1a9ec4b4ef079518b5b2c1b26` 唔當 commit 使用。
+- 授權：MIT；上游原文保留於 [LICENSE.upstream](LICENSE.upstream)。symbol 名稱、source 行號及少量宣告源自該固定版本。
+- 首個原生驗收目標：Windows 11 x64；具體 OS build 由 TASK-251 實測記錄。未宣稱 x86、ARM64、其他 Windows 版本或 OneCore 可用。
+- 目標包括 OpenConsole executable、server、host、ConDrv 接口、VT、傳統 Console 視窗及相關 ConPTY 元件；**不包括 Windows Terminal App UI**。
+
+Windows Console driver、Win32／NT／COM／TSF、字型及 GPU APIs 仍係原生依賴。Rust 重寫唔等於重寫 OS driver，亦唔代表零 native dependencies。
+
+## 清單格式與驗證界線
+
+[upstream-surfaces.tsv](upstream-surfaces.tsv) 每行係 `id`、上游相對路徑、1-based 行號、native symbol，共四欄。行號只適用上述 commit；官方來源連結格式係 `https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/<path>#L<line>`。
+
+[compatibility.toml](compatibility.toml) 將每個 catalog ID 歸入一個 surface。每組記錄行為、ABI 類別、可重用候選、邊界、所需驗證及永久 TASK ID。`classified-not-implemented` 只表示已分類，唔表示功能、API 或測試通過。
+
+清單以固定上游宣告機械列出以下項目，再加入啟動、原生依賴、UI／COM／TSF／設定及 feature 差異定位：
+
+| 表面 | 項目 | 來源 |
+|---|---:|---|
+| Console API slots | 77；51 live、26 deprecated | `src/server/ApiSorter.cpp`，L1=10、L2=22、L3=45 |
+| Console I/O verbs | 8 | `src/server/IoSorter.cpp` |
+| ConDrv IOCTL 定義 | 14 | `dep/Console/condrv.h` |
+| ConPTY exports／aliases | 14；9 Conpty exports、5 aliases | `src/winconpty/dll/winconpty.def` |
+| host virtual routines | 78，包含 A/W 分支 | `src/server/IApiRoutines.h` |
+| VT dispatch callbacks | 121，不計 C++ destructor | `src/terminal/adapter/ITermDispatch.hpp` |
+
+另外逐項列出 `condrv.h` 及 `conmsgl1/2/3.h` 嘅 110 項具名 struct／enum／union layout 宣告；同名 C／C++ 條件宣告以 source 行號分辨。layout 只分類 wire ABI；操作行為由 API slot／host routine 另外映射。整份 catalog 共 517 項，歸入 34 個 surface。
+
+inventory test 檢查固定基線、重複／未知／未分類 catalog ID、缺 TASK 及無效 ABI。**catalog 本身唔係完整行為證明**：參數組合、flag 值、錯誤狀態、IOCTL/struct layout、build feature、所有分支及 callback 喺 host 實際可達性，仍要由相應 TASK 差異測試與 TASK-283 coverage gate 查核。升級上游版本時須重新比對原始宣告，唔可只改 commit 字串後沿用舊清單。
+
+## 元件與重用邊界
+
+| 元件 | 上游範圍 | Ptyra／Rust 候選及限制 |
+|---|---|---|
+| 啟動、server、ConDrv | `src/host/exe/`、`src/server/`、`dep/Console/` | `windows-sys` 已存在；`src/pty/windows_native.rs` 只係既有 ConPTY consumer，無 Rust server 可直接重用 |
+| Console state／input／output | `src/host/`、`src/buffer/out/` | `alacritty_terminal` 0.26.0、`src/terminal.rs` 可評估；未證明可表示 Win32 多 buffer、CHAR_INFO、cooked input 同錯誤契約 |
+| VT parser／adapter／input | `src/terminal/{parser,adapter,input}/` | 優先評估現有 parser；唔自動授權重寫完整 ANSI parser。Sixel、soft fonts、macros、pages 另外拆 TASK |
+| VT stream／session | `src/host/VtIo.*`、`VtInputThread.*`、`src/winconpty/` | 現有 Windows bounded I/O 可參考；state-to-VT encoder 仍需另做，唔承諾原始 escape bytes 透傳 |
+| 傳統 UI／render | `src/interactivity/win32/`、`src/renderer/{base,atlas,gdi}/` | `src/window/windows.rs`、`src/renderer.rs`、`glow`、現有 font cache 可評估抽取；獨立套件不得反向依賴 Ptyra App、TabId 或 runtime |
+| Clipboard／selection／輸入 | `src/interactivity/win32/`、`src/host/selection*` | `src/clipboard/windows.rs`、`src/selection.rs`、`src/input/windows.rs` 可參考，唔等於 Console API／UI 已完成 |
+| TSF／accessibility | `src/tsf/`、Win32 UIA providers、`src/types/*Uia*` | 現有 IME commit/focus 邏輯可評估；未有等價 TSF／UIA text provider |
+| 設定／properties／delegation | `src/propslib/`、`src/propsheet/`、`src/host/proxy/` | Ptyra TOML 設定唔等於 Console registry／shortcut／COM；必須獨立實作及驗收 |
+
+上述都係重用候選，唔係已驗證可直接抽取嘅 public API。依賴版本來自目前根目錄 `Cargo.toml`；本次冇新增依賴。新套件採用或搬移依賴前，仍須核對所用版本嘅授權、維護狀態、漏洞及 `Cargo.lock`。上游含其他第三方元件；根 MIT 聲明唔代替佢哋個別授權，本次亦冇搬入 C++／第三方實作。
+
+## 原生與安全差異
+
+- `src/common.build.pre.props` 包含 Win32/x86、x64、ARM64 build；Windows SDK 預設 `10.0.26100.0`、MinVersion `10.0.18362.0`。呢啲係 build 設定，唔係各 OS／架構已通過驗收嘅證據；亦唔將 Windows Terminal README 嘅系統要求誤當 ConDrv ABI 保證。
+- ConDrv 公開於上游嘅 header 唔代表穩定公開 OS contract。`NtOpenFile`、`NtOpenProcess`、`NtQueryInformationProcess`、`NtClose`、user32 `ConsoleControl`／`EnterReaderModeHelper`／`TranslateMessageEx` 嘅可用性及行為要按 OS build 記錄。driver tokens 不可當未驗證 Rust pointer 使用。
+- `features.xml` 啟用 OpenConsole incoming handoff；outgoing inbox handoff 同 `ConhostV1.dll` fallback 只對 WindowsInbox branding 啟用。OneCore／inbox 元件要保留分類及理由，唔聲稱普通 OpenConsole build 執行所有替代平台路徑。
+- `src/internal/stubs.cpp` 嘅 AppModel／integrity policy checks 直接允許。TASK-297 要獨立驗證權限及隔離，唔把 stub 當安全保證。
+- 上游 `AdaptDispatch` 預設 `ClipboardWrite`；Ptyra 規格係 OSC 52 Read／Write 預設拒絕。此差異必須明列並驗證，唔覆寫產品安全規則或宣稱逐行為完全相同。
+- 未授權改 PATH、registry、系統預設 Console host 或全域設定。delegation／properties／shortcut 嘅盤點唔等於批准註冊或寫入。
+- Telemetry／payload logging 不隨上游搬入。native probing／差異測試只保存必要 metadata，唔記錄使用者輸入、Clipboard 或 PTY 內容。
+
+TASK-290–304 只係補齊本次盤點發現嘅規劃缺口；未批准或開始實作。TASK-250 清單測試、TASK-251 真機接入、完整 host 差異測試及最終替代驗收係不同結果，唔可以互相代替；實際執行紀錄以根目錄 `TASKS.md` 同驗證報告為準。

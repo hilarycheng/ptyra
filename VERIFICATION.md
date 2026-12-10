@@ -1558,3 +1558,35 @@ Ready for [x]: NO
 Logs: `target/task238-windows-tests.log`, `target/task238-linux-tests.log`。
 
 - Release build：`cargo build --release --locked --offline -j 1` PASS；已更新 repo 根目錄 `ptyra.exe`（1,408,000 bytes），同 `target/release/ptyra.exe` SHA-256 相同：`D13EDBF6D50BDEEC09607F7AF2612AF65C99583F6CCBD86B6A0A9D804D8610B6`。
+
+# TASK-250 — Windows OpenConsole 固定版本盤點（2026-12-10）
+
+```text
+TASK: TASK-250
+Status: DONE（使用者批准豁免既有 Clipboard 環境失敗並標記完成；原 FAIL 結果保留）
+Dependencies: satisfied（無）
+Changed files: rust-console/compatibility.toml, rust-console/upstream-surfaces.tsv,
+  rust-console/README.md, rust-console/LICENSE.upstream,
+  tests/rust_console_inventory.rs, TASKS.md, SCOPE.md, VERIFICATION.md
+Unit test: cargo test --workspace --locked --offline rust_console_inventory_has_no_unclassified_surface -j 1 -- --test-threads=1
+Result: PASS（先 RED：缺少 inventory；完成後 PASS）
+Workspace tests: Windows FAIL（library 297 PASS、1 FAIL、4 ignored；失敗後未繼續 integration/doc suites）
+Format / Clippy: Windows PASS（cargo fmt --all -- --check；all-targets、-D warnings）
+Manual / Integration checks: 上游 source/行號/符號盤點完成；Rust native host NOT RUN。
+Security / Privacy impact: 無 runtime 改動、無新 dependency／FFI；保留 MIT 聲明。
+Known limitations: source 分類唔係行為相容證明；ConDrv 接入仍待 TASK-251。
+Ready for [x]: YES（使用者已批准本 TASK 豁免及狀態更新）
+```
+
+- 固定上游正式版 `v1.25.3131.0`，commit `f88b209f1e57e1d8ca35977260c3cddacccaeb31`；來源下載只放 `target/openconsole-upstream/`，沒有搬入 C++ runtime 或更改 Ptyra 後端。
+- 清單共 34 組、517 項；包括 77 API slots（26 deprecated）、8 I/O verbs、14 ConDrv IOCTL、14 ConPTY exports／aliases、78 host virtual methods、121 VT callbacks、110 layout 宣告，以及啟動／COM／TSF／UIA／設定／授權表面。每項有對應 source location 及永久 TASK。
+- 測試涵蓋固定 upstream、reviewed catalog 指紋／數量、缺項、重複、未知 symbol、缺 TASK、無效 ABI；同步刪除 manifest／catalog 嘅反例同樣拒絕。指紋只偵測盤點漂移，唔係密碼學安全驗證。
+- 相容性缺口新增 TASK-290–304 並接入 TASK-283 gate；新項目只屬規劃。上游 permissive policy stubs、OSC 52 預設差異及 Windows build／architecture 限制明確記錄，唔宣稱完整重寫或零 native dependencies。
+- 第一次 Windows workspace 在沙箱內：286 PASS、12 FAIL、4 ignored；原生 pipe／Clipboard 存取被拒。依批准在沙箱外重跑後為 297 PASS、1 FAIL、4 ignored；唯一失敗為 `clipboard::windows::native::tests::windows_clipboard_native_headless`，`CreateWindowStationW` 回覆 `OS error 5`，與既有 TASK-236–238 記錄一致。沒有 skip 該測試或改用使用者 Clipboard。
+- Clippy 初次發現新測試 `byte_char_slices`，修正後 Clippy 及指定測試重跑 PASS。未改 production code，沒有另建 release executable、commit 或 push。
+- 使用者於執行期間明確指定 Windows Only；Linux 測試 NOT RUN。此前 WSL 只查詢工具路徑，沒有執行 Linux build／test 或改動系統；後續停止 WSL 工作。
+- TASK-251–255 已獲實作授權，但 TASK-250 尚未滿足全套回歸／checkbox gate，因此尚未開始依賴項實作。TASK-251 只做過唯讀 source feasibility 分析，未建立 probe，未聲稱原生接入成功。
+
+Logs: `target/task250-inventory-test.log`、`target/task250-windows-tests.log`、`target/task250-windows-tests-unrestricted.log`、`target/task250-windows-clippy.log`。
+
+- 後續使用者明確 `APPROVE to MARK and do git commit and process for next`：批准 TASK-250 既有 Clipboard 失敗豁免、完成標記及提交；解除下一 TASK-251 嘅 Dependency gate。此豁免唔代表 Clipboard 測試通過，亦唔授權跳過新 probe 自身失敗。
