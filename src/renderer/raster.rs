@@ -72,6 +72,9 @@ fn next_glyph_generation() -> u64 {
 
 pub struct Raster {
     fonts: Vec<FontVec>,
+    pub(crate) base_size: f64,
+    pub(crate) zoom: crate::config::FontZoom,
+    base_cell: (u32, u32),
     pub cell_width: u32,
     pub cell_height: u32,
     logical_cell: (u32, u32),
@@ -85,6 +88,16 @@ pub struct Raster {
     pub(crate) palette: Palette,
 }
 impl Raster {
+    fn metrics(font: &FontVec, size: f32) -> Result<((u32, u32), f32)> {
+        let scaled = font.as_scaled(size);
+        let width = scaled.h_advance(scaled.glyph_id('M')).ceil().max(1.0) as u32;
+        let height = (scaled.height() + scaled.line_gap()).ceil().max(1.0) as u32;
+        if width > 256 || height > 512 {
+            return Err("font metrics exceed limit");
+        }
+        Ok(((width, height), scaled.ascent()))
+    }
+
     pub fn new(fonts: Vec<FontVec>, config: &Config) -> Result<Self> {
         config
             .validate()
@@ -93,15 +106,12 @@ impl Raster {
             return Err("too many fonts");
         }
         let font = fonts.first().ok_or("no usable font")?;
-        let scaled = font.as_scaled(config.font_size as f32);
-        let cell_width = scaled.h_advance(scaled.glyph_id('M')).ceil().max(1.0) as u32;
-        let cell_height = (scaled.height() + scaled.line_gap()).ceil().max(1.0) as u32;
-        let baseline = scaled.ascent();
-        if cell_width > 256 || cell_height > 512 {
-            return Err("font metrics exceed limit");
-        }
+        let ((cell_width, cell_height), baseline) = Self::metrics(font, config.font_size as f32)?;
         Ok(Self {
             fonts,
+            base_size: config.font_size,
+            zoom: config.zoom,
+            base_cell: (cell_width, cell_height),
             palette: config.colors,
             cell_width,
             cell_height,
@@ -129,21 +139,58 @@ impl Raster {
         self.glyph_generation
     }
 
+    pub(crate) fn ui_cell(&self) -> (u32, u32) {
+        (self.base_cell.0 * self.scale, self.base_cell.1 * self.scale)
+    }
+
+    pub(crate) fn cell_for(&self, size: Option<f64>) -> Result<(u32, u32)> {
+        let Some(size) = size else {
+            return Ok(self.ui_cell());
+        };
+        let ((w, h), _) = Self::metrics(&self.fonts[0], size as f32)?;
+        Ok((w * self.scale, h * self.scale))
+    }
+
+    pub(crate) fn use_font(&mut self, size: Option<f64>) {
+        let size = size.unwrap_or(self.base_size) as f32;
+        if self.logical_size == size {
+            return;
+        }
+        // 只採用已通過字格及記憶體上限檢查嘅尺寸。
+        if let Ok((cell, baseline)) = Self::metrics(&self.fonts[0], size) {
+            self.logical_cell = cell;
+            self.logical_baseline = baseline;
+            self.logical_size = size;
+            self.apply_scale();
+        }
+    }
+
+    pub(crate) fn with_ui<T>(&mut self, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.logical_size;
+        self.use_font(None);
+        let result = draw(self);
+        self.use_font(Some(previous.into()));
+        result
+    }
+
     /// Use the same supported integer scale range on all platforms.
     pub fn set_scale(&mut self, scale: u32) {
         let scale = scale.clamp(1, 4);
         if self.scale == scale {
             return;
         }
-        self.cell_width = self.logical_cell.0 * scale;
-        self.cell_height = self.logical_cell.1 * scale;
-        self.baseline = self.logical_baseline * scale as f32;
-        self.size = self.logical_size * scale as f32;
         self.scale = scale;
+        self.apply_scale();
         self.cache.clear();
         {
             self.glyph_generation = next_glyph_generation();
         }
+    }
+    fn apply_scale(&mut self) {
+        self.cell_width = self.logical_cell.0 * self.scale;
+        self.cell_height = self.logical_cell.1 * self.scale;
+        self.baseline = self.logical_baseline * self.scale as f32;
+        self.size = self.logical_size * self.scale as f32;
     }
     pub(crate) fn paint_glyph(
         &mut self,
@@ -160,7 +207,9 @@ impl Raster {
         }
         // Raster and GL cache share keys; new fonts or scale get a new generation.
         let key = GlyphKey {
-            font_instance: u64::from(span) | (u64::from((flags & Flags::BOLD_ITALIC).bits()) << 32),
+            font_instance: (u64::from(self.size.to_bits()) << 32)
+                | (u64::from((flags & Flags::BOLD_ITALIC).bits()) << 2)
+                | u64::from(span),
             glyph: ch as u32,
         };
         let (width, height) = size;

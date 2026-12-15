@@ -88,6 +88,49 @@ fn prompt_after(app: &Runtime, id: TabId, marker: &str, prompt: &str) -> bool {
 }
 
 #[test]
+fn windows_zoom_preserves_other_tabs_and_ui() {
+    let _keyboard = KeyboardState::save();
+    let mut app = Runtime::new(Config::default()).unwrap();
+    let first = app.new_tab().unwrap();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    // 測試只同步通知自己擁有嘅隱藏視窗，唔改互動桌面焦點。
+    unsafe {
+        SendMessageW(hwnd, WM_SETFOCUS, 0, 0);
+    }
+    app.pump().unwrap();
+    let bar = app.layout().height;
+    let original = app.tabs.get(first).unwrap().pty().unwrap().current_size();
+    for _ in 0..4 {
+        press(&mut app, VK_ADD, 2);
+    }
+    app.draw().unwrap();
+    let bigger = app.tabs.get(first).unwrap().pty().unwrap().current_size();
+    assert!(bigger.rows < original.rows);
+    assert_eq!(app.layout().height, bar);
+    let second = app.new_tab().unwrap();
+    assert_eq!(
+        app.tabs.get(second).unwrap().pty().unwrap().current_size(),
+        original
+    );
+    press(&mut app, VK_TAB, 2);
+    assert_eq!(app.tabs.active(), Some(first));
+    app.draw().unwrap();
+    assert_eq!(
+        app.tabs.get(first).unwrap().pty().unwrap().current_size(),
+        bigger
+    );
+    press(&mut app, VK_0, 2);
+    assert_eq!(
+        app.tabs.get(first).unwrap().pty().unwrap().current_size(),
+        original
+    );
+    press(&mut app, VK_TAB, 3);
+    assert_eq!(app.tabs.active(), Some(second));
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}
+
+#[test]
 fn windows_keyboard_native_cmd_and_powershell() {
     let _keyboard = KeyboardState::save();
     let (cmd, _) = crate::pty::default_shell().unwrap();

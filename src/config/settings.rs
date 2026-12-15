@@ -115,7 +115,7 @@ impl SettingsDraft {
                 }
                 Setting::Binding(i) => {
                     config.bindings.0[i] =
-                        bindings::Shortcut::parse(text).map_err(|err| (index, err))?
+                        bindings::Shortcuts::parse(text).map_err(|err| (index, err))?
                 }
                 Setting::Foreground => config.colors.foreground = rgb()?,
                 Setting::Background => config.colors.background = rgb()?,
@@ -168,7 +168,7 @@ mod tests {
             row("bindings.paste"),
             row("colors.ansi.blue"),
         );
-        assert_eq!(draft.fields.len(), 33);
+        assert_eq!(draft.fields.len(), 36);
         assert_eq!(draft.fields[blue].value, "#123456");
         assert_eq!(draft.fields[copy].value, "Alt+x");
         assert_eq!(draft.fields[copy].timing, "Apply now");

@@ -27,7 +27,6 @@ pub struct Key {
 
 impl Key {
     fn action(&self, bindings: &Bindings) -> Option<BindingAction> {
-        use kbvm::ModifierMask as M;
         // 先按實際按鍵檢查設定。數字鍵盤只喺快捷鍵比對時沿用主鍵區別名。
         let ime = bindings.get(BindingAction::ImeToggle);
         if ime.matches(self.modifiers, self.symbol) || ime.matches(self.modifiers, self.base) {
@@ -41,23 +40,10 @@ impl Key {
             0xff9c => 0xff57,
             0xff9a => 0xff55,
             0xff9b => 0xff56,
-            0xff9e | 0xff63 => 0xff63,
+            0xff9e => 0xff63,
             _ => return None,
         };
-        if alias != self.symbol
-            && let Some(action) = bindings.action(self.modifiers, &[alias], &[])
-        {
-            return Some(action);
-        }
-        if alias != 0xff63 || ime.matches(self.modifiers, alias) {
-            return None;
-        }
-        let mask = M::CONTROL.0 | M::SHIFT.0 | M::ALT.0 | M::SUPER.0;
-        match self.modifiers.effective() & mask {
-            m if m == M::CONTROL.0 => Some(BindingAction::Copy),
-            m if m == M::SHIFT.0 => Some(BindingAction::Paste),
-            _ => None,
-        }
+        bindings.action(self.modifiers, &[alias], &[])
     }
 }
 

@@ -238,7 +238,10 @@ impl Runtime {
                 })
         {
             let menu = super::menu::Menu::new(event.position);
-            if menu.layout(self.paint.buffer_size, geometry.cell).is_some() {
+            if menu
+                .layout(self.paint.buffer_size, self.raster.ui_cell())
+                .is_some()
+            {
                 self.wheel.reset();
                 self.pointer_input.cancel_drag();
                 self.selection_input.cancel(&mut self.tabs);
@@ -246,6 +249,22 @@ impl Runtime {
                 self.menu = Some(menu);
                 self.sync_ime_focus();
                 self.paint.dirty = true;
+            }
+            return;
+        }
+        if let Kind::Axis { axis: 0, value } = event.kind
+            && modifiers.ctrl()
+            && !modifiers.alt()
+            && !modifiers.shift()
+            && self.input.focus.target() == Some(event.target)
+            && event.position.x() >= 0.
+            && event.position.x() < f64::from(size.0)
+            && event.position.y() >= f64::from(origin)
+            && event.position.y() < f64::from(origin + size.1)
+        {
+            let steps = self.wheel.zoom(event.target.tab, -value / 10.);
+            if steps != 0 {
+                self.zoom_font(steps);
             }
             return;
         }

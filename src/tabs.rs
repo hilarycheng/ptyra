@@ -56,6 +56,7 @@ impl TabPty for crate::pty::PtySession {
 
 pub struct Tab<P> {
     id: TabId,
+    pub(crate) font_size: Option<f64>,
     terminal: Terminal,
     pty: Option<P>,
     selections: TabSelections,
@@ -231,6 +232,7 @@ impl<P: TabPty> TabRegistry<P> {
             .map_err(|error| error.error)?;
         self.entries.push(Tab {
             id,
+            font_size: None,
             terminal,
             pty: None,
             selections: TabSelections::new(id),

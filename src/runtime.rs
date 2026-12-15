@@ -656,7 +656,7 @@ impl Runtime {
         bar::Layout::new(
             &self.tabs,
             self.paint.buffer_size,
-            (self.raster.cell_width, self.raster.cell_height),
+            self.raster.ui_cell(),
             self.paint.scale,
         )
     }
@@ -671,17 +671,14 @@ impl Runtime {
         let rows = (self.content_geometry().1.1 / self.raster.cell_height).max(1);
         let columns = (self.paint.buffer_size.0 / self.raster.cell_width).max(2);
         let requested = (rows, columns);
-        let size = u16::try_from(rows)
-            .ok()
-            .zip(u16::try_from(columns).ok())
-            .map(|(rows, columns)| PtySize { rows, columns });
         if self.tabs.active().is_none() {
             let (rows, columns) = self.tabs.initial_size(rows, columns);
             self.new_tab(PtySize { rows, columns })?;
         }
-        self.tabs
-            .set_cell_pixels((self.raster.cell_width, self.raster.cell_height));
-        let resized = size.and_then(|size| self.tabs.resize_all(size.rows, size.columns).ok());
+        let resized = self
+            .tabs
+            .resize_view(&self.raster, self.content_geometry().1)
+            .ok();
         let Some(changed) = resized else {
             if self.rejected_resize != Some(requested) {
                 eprintln!(
@@ -838,17 +835,10 @@ impl Runtime {
             .or(self.clipboard_notice)
             .or(selecting.then_some(notice::Notice::Selecting));
         let overlay_height = if prompt.is_some() {
-            paste::prompt_height(
-                self.paint.buffer_size,
-                (self.raster.cell_width, self.raster.cell_height),
-            )
+            paste::prompt_height(self.paint.buffer_size, self.raster.ui_cell())
         } else {
             notice.map_or(0, |notice| {
-                notice::height(
-                    self.paint.buffer_size,
-                    (self.raster.cell_width, self.raster.cell_height),
-                    notice,
-                )
+                notice::height(self.paint.buffer_size, self.raster.ui_cell(), notice)
             })
         };
         let tab = self.tabs.get(active).ok_or("terminal unavailable")?;
@@ -869,12 +859,10 @@ impl Runtime {
             &mut overlays,
             damage::Band::new(height - overlay_height, height),
         );
-        let menu_layout = self.menu.as_ref().and_then(|menu| {
-            menu.layout(
-                self.paint.buffer_size,
-                (self.raster.cell_width, self.raster.cell_height),
-            )
-        });
+        let menu_layout = self
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.layout(self.paint.buffer_size, self.raster.ui_cell()));
         if let Some(layout) = &menu_layout {
             damage::Band::add(&mut overlays, layout.damage());
         }
@@ -947,22 +935,24 @@ impl Runtime {
                 )?;
             }
         }
-        layout.draw_gl(&self.tabs, &mut self.raster, width, draw)?;
-        if prompt.is_none()
-            && let Some(notice) = notice
-        {
-            notice::draw_gl(&mut self.raster, self.paint.buffer_size, draw, notice)?;
-        }
-        let presented = if prompt.is_some()
-            && paste::draw_gl(&mut self.raster, self.paint.buffer_size, draw)?
-        {
-            prompt
-        } else {
-            None
-        };
-        if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
-            menu.draw_gl(layout, &mut self.raster, &settings_preedit, draw)?;
-        }
+        let presented = self.raster.with_ui(|raster| -> Result<_> {
+            layout.draw_gl(&self.tabs, raster, width, draw)?;
+            if prompt.is_none()
+                && let Some(notice) = notice
+            {
+                notice::draw_gl(raster, self.paint.buffer_size, draw, notice)?;
+            }
+            let presented =
+                if prompt.is_some() && paste::draw_gl(raster, self.paint.buffer_size, draw)? {
+                    prompt
+                } else {
+                    None
+                };
+            if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
+                menu.draw_gl(layout, raster, &settings_preedit, draw)?;
+            }
+            Ok(presented)
+        })?;
         draw.flush()?;
         draw.release_image();
         surface.set_buffer_scale(self.paint.scale as i32);

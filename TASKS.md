@@ -1635,6 +1635,23 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 預設單按四鍵及 Ctrl+Home／End 送入 Shell。Shift+Home／End 到捲動歷史頂部／底部，Shift+PageUp／PageDown 翻頁，Ctrl+PageUp／PageDown 切換上／下一個 Tab。尊重自訂綁定，每次事件只交畀一個處理者。
   - **Source / verification:** `src/window/windows/keyboard.rs`、`src/input/windows_tests.rs`、`src/runtime/windows_keyboard.rs`。合成事件覆蓋主鍵區、數字鍵盤、NumLock、按鍵重複、AltGr、IME、legacy／Kitty 同切 Tab。分別驗 CMD、PowerShell、MSYS2 Bash／Fish 及全螢幕程式，區分送達嘅按鍵同應用程式自訂行為。
 
+## 雙平台快捷鍵同獨立 Tab 字型大小
+
+- [ ] **TASK-313 — 同一動作綁定多組快捷鍵**
+  - **Dependencies:** `TASK-096`, `TASK-204` | **Unit Test:** `multiple_shortcuts_per_action`
+  - **Done:** TOML 接受單一字串或 1–8 個快捷鍵，拒絕重複及衝突，兩平台每次只派送一次。保留 IME、Kitty 及舊設定，現有 Settings 支援顯示、修改及儲存。
+  - **Source / verification:** src/config/、src/input/、src/runtime/。驗證 Ctrl+Tab、Ctrl+Shift+Tab、PageUp／PageDown、Insert 組合鍵及設定往返。
+
+- [ ] **TASK-314 — 各 Tab 獨立字型大小及終端尺寸**
+  - **Dependencies:** `TASK-133`, `TASK-167`, `TASK-168`, `TASK-233` | **Unit Test:** `tab_font_geometry_is_independent`
+  - **Done:** 新 Tab 用設定預設，切換保留各自大小。共用字型及有界快取，Tab Bar 同選單維持原大小。按各自字格計算 Grid、PTY、滑鼠及 IME 位置，拒絕超限尺寸。
+  - **Source / verification:** src/tabs/、src/renderer/raster.rs、兩平台 runtime。驗證縮放、切換、視窗大小及資源上限。
+
+- [ ] **TASK-315 — 鍵盤及 Ctrl+滾輪即時縮放**
+  - **Dependencies:** `TASK-313`, `TASK-314` | **Unit Test:** `font_zoom_shortcuts_and_wheel`
+  - **Done:** 兩平台支援放大、縮小、還原、數字鍵盤及 Ctrl+滾輪，步幅及上下限可設定。只影響目前 Tab，唔改設定檔。
+  - **Source / verification:** src/config.rs、src/runtime/。驗證快捷鍵、滾輪累積、界限、重設、焦點及普通捲動。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text

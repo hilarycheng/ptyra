@@ -96,6 +96,9 @@ impl Runtime {
             BindingAction::ScrollPageDown => self.keyboard_scroll(Scroll::PageDown),
             BindingAction::ScrollTop => self.keyboard_scroll(Scroll::Top),
             BindingAction::ScrollBottom => self.keyboard_scroll(Scroll::Bottom),
+            BindingAction::FontIncrease => self.zoom_font(1),
+            BindingAction::FontDecrease => self.zoom_font(-1),
+            BindingAction::FontReset => self.zoom_font(0),
             BindingAction::Copy => self.copy_selection(),
             BindingAction::Paste => {
                 self.receive_clipboard();

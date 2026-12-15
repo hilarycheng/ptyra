@@ -197,6 +197,12 @@ fn windows_pointer_hidden_runtime_selection_menu_and_tabs() {
         0
     );
 
+    let mut ctrl = wheel(&app, 120);
+    ctrl.input.modifiers.depressed = kbvm::ModifierMask::CONTROL.0;
+    app.pointer_event(ctrl);
+    assert_eq!(app.tabs.get(TabId(1)).unwrap().font_size, Some(17.0));
+    assert_eq!(app.tabs.get(TabId(2)).unwrap().font_size, None);
+    app.zoom_font(0);
     send(&mut app, WM_MBUTTONDOWN, 16, 1, y);
     send(&mut app, WM_MBUTTONUP, 0, 1, y);
     assert!(app.notice.is_none(), "local middle click must not paste");

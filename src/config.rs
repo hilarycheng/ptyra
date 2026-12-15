@@ -13,6 +13,26 @@ pub(crate) mod settings;
 pub mod shell;
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontZoom {
+    pub step: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+impl FontZoom {
+    pub(crate) fn adjust(self, base: f64, current: Option<f64>, steps: i32) -> Option<f64> {
+        if steps == 0 {
+            return None;
+        }
+        let size = (current.unwrap_or(base) + f64::from(steps) * self.step).clamp(
+            self.min.unwrap_or(base.min(8.)),
+            self.max.unwrap_or(base.max(48.)),
+        );
+        (size != base).then_some(size)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub shell: Option<shell::Shell>,
@@ -20,6 +40,7 @@ pub struct Config {
     pub colors: palette::Palette,
     pub font_family: String,
     pub font_size: f64,
+    pub zoom: FontZoom,
     pub scrollback_lines: usize,
     pub clipboard_bytes: usize,
     pub osc52_write: bool,
@@ -51,6 +72,11 @@ impl Default for Config {
             colors: palette::Palette::default(),
             font_family: "Fira Code".into(),
             font_size: 16.0,
+            zoom: FontZoom {
+                step: 1.,
+                min: None,
+                max: None,
+            },
             scrollback_lines: crate::terminal::DEFAULT_SCROLLBACK_LINES,
             clipboard_bytes: crate::clipboard::read::MAX_PASTE_BYTES,
             osc52_write: false,
@@ -119,6 +145,23 @@ impl Config {
                 "expected finite logical pixel size in 1..=256",
             ));
         }
+        if !(0.01..=256.).contains(&self.zoom.step) {
+            return Err(error("font_size_step", "expected 0.01..=256"));
+        }
+        if self
+            .zoom
+            .min
+            .is_some_and(|v| !(1.0..=self.font_size).contains(&v))
+        {
+            return Err(error("font_size_min", "expected 1..=font_size"));
+        }
+        if self
+            .zoom
+            .max
+            .is_some_and(|v| !(self.font_size..=256.).contains(&v))
+        {
+            return Err(error("font_size_max", "expected font_size..=256"));
+        }
         if self.font_family.trim().is_empty()
             || self.font_family.len() > 256
             || self.font_family.chars().any(char::is_control)
@@ -153,12 +196,10 @@ impl Config {
                         .ok_or_else(|| error("font_family", "expected string"))?
                         .to_owned()
                 }
-                "font_size" => {
-                    config.font_size = value
-                        .as_float()
-                        .or_else(|| value.as_integer().map(|v| v as f64))
-                        .ok_or_else(|| error("font_size", "expected number"))?
-                }
+                "font_size" => config.font_size = number(&value, "font_size")?,
+                "font_size_step" => config.zoom.step = number(&value, "font_size_step")?,
+                "font_size_min" => config.zoom.min = Some(number(&value, "font_size_min")?),
+                "font_size_max" => config.zoom.max = Some(number(&value, "font_size_max")?),
                 "scrollback_lines" => {
                     config.scrollback_lines = integer(&value, "scrollback_lines")?
                 }
@@ -186,6 +227,13 @@ fn integer(value: &toml::Value, field: &'static str) -> Result<usize, ConfigErro
         .as_integer()
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(|| error(field, "expected nonnegative integer"))
+}
+
+fn number(value: &toml::Value, field: &'static str) -> Result<f64, ConfigError> {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64))
+        .ok_or_else(|| error(field, "expected number"))
 }
 
 #[cfg(test)]

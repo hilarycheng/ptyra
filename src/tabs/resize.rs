@@ -1,5 +1,6 @@
 use super::{MAX_TOTAL_TAB_CELLS, TabPty, TabRegistry};
 use crate::error::{AppError, Component};
+use crate::renderer::raster::Raster;
 use crate::{
     TabId,
     pty::{PtyResizeError, PtyResizeResult, PtySize},
@@ -50,23 +51,94 @@ impl<P: TabPty> TabRegistry<P> {
     }
 
     /// Raster metrics remain valid even when a requested grid resize is rejected.
+    #[cfg(test)]
     pub(crate) fn set_cell_pixels(&mut self, cell: (u32, u32)) {
         for tab in &mut self.entries {
             tab.terminal.set_cell_pixels(cell);
         }
     }
 
-    /// Validate every grid and the combined reservation before mutating any Tab.
+    pub(crate) fn sync_font(&self, raster: &mut Raster) {
+        raster.use_font(self.active.and_then(|id| self.get(id)?.font_size));
+    }
+
+    pub(crate) fn change_font(
+        &mut self,
+        raster: &mut Raster,
+        size: (u32, u32),
+        font: Option<f64>,
+    ) -> Result<bool, AppError> {
+        let invalid = || AppError::new(Component::Terminal, ErrorKind::InvalidInput);
+        let id = self.active.ok_or_else(invalid)?;
+        let tab = self.get(id).ok_or_else(invalid)?;
+        if tab.font_size == font || tab.failure.is_some() {
+            return Ok(false);
+        }
+        let cell = raster.cell_for(font).map_err(|_| invalid())?;
+        let target = Self::grid_for(size, cell)?;
+        let mut grids = Vec::with_capacity(self.entries.len());
+        for tab in &self.entries {
+            let grid = tab.terminal.snapshot().ok_or_else(invalid)?;
+            grids.push(if tab.id == id {
+                target
+            } else {
+                (grid.rows as u16, grid.columns as u16)
+            });
+        }
+        self.resize_grids(&grids)?;
+        let tab = self.get_mut(id).ok_or_else(invalid)?;
+        tab.font_size = font;
+        tab.terminal.set_cell_pixels(cell);
+        self.sync_font(raster);
+        Ok(true)
+    }
+
+    fn grid_for(size: (u32, u32), cell: (u32, u32)) -> Result<(u16, u16), AppError> {
+        let invalid = |_| AppError::new(Component::Terminal, ErrorKind::InvalidInput);
+        let rows = u16::try_from((size.1 / cell.1).max(1)).map_err(invalid)?;
+        let columns = u16::try_from((size.0 / cell.0).max(2)).map_err(invalid)?;
+        Ok((rows, columns))
+    }
+
+    pub(crate) fn resize_view(
+        &mut self,
+        raster: &Raster,
+        size: (u32, u32),
+    ) -> Result<bool, AppError> {
+        let invalid = || AppError::new(Component::Terminal, ErrorKind::InvalidInput);
+        let mut cells = Vec::with_capacity(self.entries.len());
+        let mut grids = Vec::with_capacity(self.entries.len());
+        for tab in &self.entries {
+            let cell = raster.cell_for(tab.font_size).map_err(|_| invalid())?;
+            cells.push(cell);
+            grids.push(Self::grid_for(size, cell)?);
+        }
+        let changed = self.resize_grids(&grids)?;
+        for (tab, cell) in self.entries.iter_mut().zip(cells) {
+            tab.terminal.set_cell_pixels(cell);
+        }
+        Ok(changed)
+    }
+
     pub fn resize_all(&mut self, rows: u16, columns: u16) -> Result<bool, AppError> {
         let invalid = || AppError::new(Component::Terminal, ErrorKind::InvalidInput);
         crate::terminal::cell_reservation(rows, columns, self.scrollback_lines)
             .ok_or_else(invalid)?;
+        self.resize_grids(&vec![(rows, columns); self.entries.len()])
+    }
+
+    /// Validate every grid and the combined reservation before mutating any Tab.
+    fn resize_grids(&mut self, grids: &[(u16, u16)]) -> Result<bool, AppError> {
+        let invalid = || AppError::new(Component::Terminal, ErrorKind::InvalidInput);
         // The core retains Vec row capacities on shrink. Keep conservative high-water
         // dimensions until close instead of lending retained capacity to new Tabs.
         let reservations: Vec<_> = self
             .entries
             .iter()
-            .map(|tab| {
+            .zip(grids)
+            .map(|(tab, &(rows, columns))| {
+                crate::terminal::cell_reservation(rows, columns, self.scrollback_lines)
+                    .ok_or_else(invalid)?;
                 crate::terminal::cell_reservation(
                     rows.max(tab.reserved_rows),
                     columns.max(tab.reserved_columns),
@@ -93,7 +165,8 @@ impl<P: TabPty> TabRegistry<P> {
         let allocations = self
             .entries
             .iter()
-            .map(|tab| {
+            .zip(grids)
+            .map(|(tab, &(rows, columns))| {
                 tab.terminal
                     .resize_allocation(rows, columns)
                     .ok_or_else(invalid)
@@ -108,7 +181,9 @@ impl<P: TabPty> TabRegistry<P> {
             return Err(invalid());
         }
         let mut changed = false;
-        for (tab, reservation) in self.entries.iter_mut().zip(reservations) {
+        for ((tab, reservation), &(rows, columns)) in
+            self.entries.iter_mut().zip(reservations).zip(grids)
+        {
             let snapshot = tab.terminal.snapshot().ok_or_else(invalid)?;
             if snapshot.rows != usize::from(rows) || snapshot.columns != usize::from(columns) {
                 tab.terminal
@@ -129,6 +204,49 @@ impl<P: TabPty> TabRegistry<P> {
 mod tests {
     use super::*;
     use crate::{TabId, tabs::tests::FakePty};
+    #[test]
+    fn tab_font_geometry_is_independent() {
+        use crate::{config::Config, renderer::raster::Raster};
+        let font = ab_glyph::FontVec::try_from_vec(
+            include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
+        )
+        .unwrap();
+        let mut raster = Raster::new(vec![font], &Config::default()).unwrap();
+        let mut tabs = TabRegistry::<FakePty>::with_scrollback(0).unwrap();
+        for id in 1..=2 {
+            tabs.insert(TabId(id), 2, 8).unwrap();
+        }
+        let grid = |tabs: &TabRegistry<FakePty>, id| {
+            let snap = tabs.get(TabId(id)).unwrap().terminal().snapshot().unwrap();
+            (snap.rows, snap.columns)
+        };
+        let ui = raster.ui_cell();
+        tabs.resize_view(&raster, (800, 480)).unwrap();
+        let original = grid(&tabs, 2);
+        // 視窗尺寸改變訊息尚未處理，縮放唔可以提前改動背景 Tab。
+        tabs.change_font(&mut raster, (760, 460), Some(32.0))
+            .unwrap();
+        assert!(grid(&tabs, 1).0 < original.0);
+        assert_eq!(grid(&tabs, 2), original);
+        assert_eq!(ui, raster.ui_cell());
+        tabs.activate(TabId(2));
+        tabs.sync_font(&mut raster);
+        assert_eq!(ui, (raster.cell_width, raster.cell_height));
+        tabs.activate(TabId(1));
+        tabs.sync_font(&mut raster);
+        assert!(raster.cell_height > ui.1);
+        raster.set_scale(2);
+        tabs.resize_view(&raster, (1600, 960)).unwrap();
+        assert_eq!(grid(&tabs, 2), original);
+        assert!(
+            tabs.change_font(&mut raster, (u32::MAX, u32::MAX), Some(8.0))
+                .is_err()
+        );
+        assert_eq!(tabs.get(TabId(1)).unwrap().font_size, Some(32.0));
+        tabs.change_font(&mut raster, (1600, 960), None).unwrap();
+        assert_eq!(grid(&tabs, 1), original);
+    }
+
     #[test]
     fn runtime_resize_updates_tab_budgets() {
         let mut tabs = TabRegistry::<FakePty>::with_scrollback(10_000).unwrap();

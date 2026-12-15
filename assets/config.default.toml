@@ -1,6 +1,8 @@
 # 全部內置 defaults；可直接用 ptyra --config 載入。
 font_family = "Fira Code"
 font_size = 16.0
+font_size_step = 1.0
+# 省略上下限時，預設 8 至 48，並涵蓋原本嘅 font_size。
 scrollback_lines = 5000
 clipboard_bytes = 16777216
 osc52_write = false
@@ -11,17 +13,20 @@ image_pixels = 4194304
 # 省略 [shell] 時使用平台預設；自訂執行檔及參數見 config.example.toml。
 
 [bindings]
-copy = "Ctrl+Shift+c"
-paste = "Ctrl+Shift+v"
+copy = ["Ctrl+Shift+c", "Ctrl+Insert"]
+paste = ["Ctrl+Shift+v", "Shift+Insert"]
 ime_toggle = "Ctrl+space"
 new_tab = "Ctrl+Shift+t"
 close_tab = "Ctrl+Shift+w"
-next_tab = "Ctrl+Page_Down"
-previous_tab = "Ctrl+Page_Up"
+next_tab = ["Ctrl+Tab", "Ctrl+Page_Down"]
+previous_tab = ["Ctrl+Shift+Tab", "Ctrl+Page_Up"]
 scroll_page_up = "Shift+Page_Up"
 scroll_page_down = "Shift+Page_Down"
 scroll_top = "Shift+Home"
 scroll_bottom = "Shift+End"
+font_increase = ["Ctrl+equal", "Ctrl+plus", "Ctrl+KP_Add"]
+font_decrease = ["Ctrl+minus", "Ctrl+KP_Subtract"]
+font_reset = ["Ctrl+0", "Ctrl+KP_0"]
 
 [colors]
 foreground = "#d3d7cf"

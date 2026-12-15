@@ -68,7 +68,7 @@ pub(crate) fn new_tab_size<P: TabPty>(
     columns: u32,
 ) -> Option<crate::pty::PtySize> {
     let tab = tabs.get(tabs.active()?)?;
-    let (rows, columns) = if tab.failure().is_some() {
+    let (rows, columns) = if tab.failure().is_some() || tab.font_size.is_some() {
         tabs.initial_size(rows, columns)
     } else {
         let snapshot = tab.terminal().snapshot()?;

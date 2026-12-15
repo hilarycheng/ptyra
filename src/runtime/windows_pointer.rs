@@ -133,6 +133,22 @@ impl Runtime {
             && position.y() >= f64::from(geometry.origin)
             && position.y() < f64::from(geometry.origin + geometry.size.1);
         if inside
+            && modifiers.ctrl()
+            && !modifiers.alt()
+            && !modifiers.shift()
+            && let NativeKind::Wheel {
+                horizontal: false,
+                delta,
+                ..
+            } = event.input.kind
+        {
+            let steps = self.wheel.zoom(event.target.tab, f64::from(delta) / 120.);
+            if steps != 0 {
+                self.zoom_font(steps);
+            }
+            return;
+        }
+        if inside
             && matches!(
                 routed.kind,
                 Kind::Button {
@@ -145,7 +161,7 @@ impl Runtime {
         {
             self.selection_input.cancel(&mut self.tabs);
             self.wheel.reset();
-            let menu = super::menu::Menu::new(position, layout.size, geometry.cell);
+            let menu = super::menu::Menu::new(position, layout.size, self.raster.ui_cell());
             self.cancel_ime();
             self.menu = menu;
             self.dirty = true;

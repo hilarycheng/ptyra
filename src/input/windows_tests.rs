@@ -124,9 +124,10 @@ fn windows_insert_shortcuts_preserve_clipboard_policy_and_tab_target() {
         bytes(keyboard.route(insert(0), &focus, false, &encoder).unwrap()),
         b"\x1b[2~"
     );
-    let bindings = crate::config::Config::from_toml(Some("[bindings]\nnew_tab='Shift+Insert'"))
-        .unwrap()
-        .bindings;
+    let bindings =
+        crate::config::Config::from_toml(Some("[bindings]\npaste='Alt+v'\nnew_tab='Shift+Insert'"))
+            .unwrap()
+            .bindings;
     let mut custom = Keyboard::new(bindings);
     assert!(matches!(
         custom

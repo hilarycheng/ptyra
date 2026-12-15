@@ -15,8 +15,11 @@ pub enum BindingAction {
     ScrollPageDown,
     ScrollTop,
     ScrollBottom,
+    FontIncrease,
+    FontDecrease,
+    FontReset,
 }
-pub(super) const NAMES: [&str; 11] = [
+pub(super) const NAMES: [&str; 14] = [
     "copy",
     "paste",
     "ime_toggle",
@@ -28,6 +31,9 @@ pub(super) const NAMES: [&str; 11] = [
     "scroll_page_down",
     "scroll_top",
     "scroll_bottom",
+    "font_increase",
+    "font_decrease",
+    "font_reset",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,25 +101,61 @@ impl std::fmt::Display for Shortcut {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Bindings(pub(super) [Shortcut; 11]);
+pub struct Shortcuts(Vec<Shortcut>);
+
+impl Shortcuts {
+    pub(super) fn parse(text: &str) -> Result<Self, ConfigError> {
+        let mut keys = Vec::new();
+        for part in text.split(',') {
+            let key = Shortcut::parse(part.trim())?;
+            if keys.len() == 8 || keys.contains(&key) {
+                return Err(error("bindings", "expected 1 to 8 distinct shortcuts"));
+            }
+            keys.push(key);
+        }
+        Ok(Self(keys))
+    }
+
+    pub fn matches(&self, modifiers: Modifiers, keysym: u32) -> bool {
+        self.0.iter().any(|key| key.matches(modifiers, keysym))
+    }
+}
+
+impl std::fmt::Display for Shortcuts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, key) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{key}")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bindings(pub(super) [Shortcuts; NAMES.len()]);
 
 impl Default for Bindings {
     fn default() -> Self {
         Self(
             [
-                "Ctrl+Shift+c",
-                "Ctrl+Shift+v",
+                "Ctrl+Shift+c, Ctrl+Insert",
+                "Ctrl+Shift+v, Shift+Insert",
                 "Ctrl+space",
                 "Ctrl+Shift+t",
                 "Ctrl+Shift+w",
-                "Ctrl+Page_Down",
-                "Ctrl+Page_Up",
+                "Ctrl+Tab, Ctrl+Page_Down",
+                "Ctrl+Shift+Tab, Ctrl+Page_Up",
                 "Shift+Page_Up",
                 "Shift+Page_Down",
                 "Shift+Home",
                 "Shift+End",
+                "Ctrl+equal, Ctrl+plus, Ctrl+KP_Add",
+                "Ctrl+minus, Ctrl+KP_Subtract",
+                "Ctrl+0, Ctrl+KP_0",
             ]
-            .map(|text| Shortcut::parse(text).expect("built-in shortcut")),
+            .map(|text| Shortcuts::parse(text).expect("built-in shortcut")),
         )
     }
 }
@@ -144,6 +186,9 @@ impl Bindings {
             BindingAction::ScrollPageDown,
             BindingAction::ScrollTop,
             BindingAction::ScrollBottom,
+            BindingAction::FontIncrease,
+            BindingAction::FontDecrease,
+            BindingAction::FontReset,
         ];
         actions
             .iter()
@@ -155,10 +200,23 @@ impl Bindings {
                     .copied()
                     .find(|action| matches(*action, base))
             })
+            .or_else(|| {
+                // 部分鍵盤需要 Shift 先打到 +，明確綁定先於呢個別名。
+                if !modifiers.shift() || !modifiers.ctrl() || !symbols.contains(&u32::from(b'+')) {
+                    return None;
+                }
+                let unshifted = Modifiers {
+                    depressed: modifiers.effective() & !ModifierMask::SHIFT.0,
+                    ..Default::default()
+                };
+                self.get(BindingAction::FontIncrease)
+                    .matches(unshifted, u32::from(b'+'))
+                    .then_some(BindingAction::FontIncrease)
+            })
     }
 
-    pub fn get(&self, action: BindingAction) -> Shortcut {
-        self.0[action as usize]
+    pub fn get(&self, action: BindingAction) -> &Shortcuts {
+        &self.0[action as usize]
     }
 
     pub(super) fn from_value(value: &toml::Value) -> Result<Self, ConfigError> {
@@ -171,11 +229,25 @@ impl Bindings {
                 .iter()
                 .position(|known| *known == name)
                 .ok_or_else(|| error("bindings", "unknown action"))?;
-            bindings.0[index] = Shortcut::parse(
-                value
-                    .as_str()
-                    .ok_or_else(|| error("bindings", "expected shortcut string"))?,
-            )?;
+            bindings.0[index] = match value {
+                toml::Value::String(text) => Shortcuts(vec![Shortcut::parse(text)?]),
+                toml::Value::Array(values) if (1..=8).contains(&values.len()) => {
+                    let mut keys = Vec::new();
+                    for value in values {
+                        let key = Shortcut::parse(
+                            value
+                                .as_str()
+                                .ok_or_else(|| error("bindings", "expected shortcut string"))?,
+                        )?;
+                        if keys.contains(&key) {
+                            return Err(error("bindings", "duplicate shortcut"));
+                        }
+                        keys.push(key);
+                    }
+                    Shortcuts(keys)
+                }
+                _ => return Err(error("bindings", "expected 1 to 8 shortcuts")),
+            };
         }
         bindings.validate()?;
         Ok(bindings)
@@ -195,7 +267,7 @@ impl Bindings {
         self.0.iter().enumerate().find_map(|(index, shortcut)| {
             self.0[..index]
                 .iter()
-                .position(|other| other == shortcut)
+                .position(|other| shortcut.0.iter().any(|key| other.0.contains(key)))
                 .map(|other| (other, index))
         })
     }
@@ -205,10 +277,36 @@ impl Bindings {
 mod tests {
     use crate::config::Config;
     #[test]
+    fn multiple_shortcuts_per_action() {
+        let parse = |list: &str| Config::from_toml(Some(&format!("[bindings]\ncopy={list}")));
+        let bindings = parse("['Alt+x','Alt+y']").unwrap().bindings;
+        let mods = crate::keymap::Modifiers {
+            depressed: kbvm::ModifierMask::ALT.0,
+            ..Default::default()
+        };
+        for ch in b"xy" {
+            assert_eq!(
+                bindings.action(mods, &[u32::from(*ch)], &[]),
+                Some(super::BindingAction::Copy)
+            );
+        }
+        for invalid in [
+            "[]",
+            "[1]",
+            "['Alt+x','alt+X']",
+            "['Alt+x','Ctrl+Space']",
+            "['a','b','c','d','e','f','g','h','i']",
+        ] {
+            assert!(parse(invalid).is_err());
+        }
+        assert!(parse("'Alt+x'").is_ok());
+    }
+    #[test]
     fn config_detects_duplicate_shortcuts() {
         assert!(Config::from_toml(Some("[bindings]\nscroll_top=\"Alt+Home\"")).is_ok());
         assert!(Config::from_toml(Some("[bindings]\nscroll_bottom=\"Ctrl+Space\"")).is_err());
-        let binding = super::Bindings::default().get(super::BindingAction::Paste);
+        let defaults = super::Bindings::default();
+        let binding = defaults.get(super::BindingAction::Paste);
         let mods = crate::keymap::Modifiers {
             depressed: kbvm::ModifierMask::CONTROL.0 | kbvm::ModifierMask::SHIFT.0,
             ..Default::default()

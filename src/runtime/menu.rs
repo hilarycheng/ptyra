@@ -377,10 +377,7 @@ impl Runtime {
         let menu = self.menu.as_ref()?;
         let settings = menu.settings.as_ref()?;
         let editor = settings.editing.as_ref()?;
-        let layout = menu.layout(
-            self.paint.buffer_size,
-            (self.raster.cell_width, self.raster.cell_height),
-        )?;
+        let layout = menu.layout(self.paint.buffer_size, self.raster.ui_cell())?;
         let length =
             settings.draft.fields.get(menu.selected)?.path.width() + 4 + editor.text.width();
         let column = (length as u32).min(layout.width / layout.cell.0 - 1);
@@ -400,7 +397,7 @@ impl Runtime {
             Command::Close => self.close_menu(),
             Command::OpenSsh => {
                 if let Some(menu) = &mut self.menu {
-                    let columns = (self.paint.buffer_size.0 / self.raster.cell_width).clamp(2, 96);
+                    let columns = (self.paint.buffer_size.0 / self.raster.ui_cell().0).clamp(2, 96);
                     menu.ssh = Some(SshPage::new(columns as usize - 1));
                     menu.selected = 0;
                 }
@@ -559,10 +556,7 @@ impl Runtime {
             return;
         }
         let previous_row = menu.selected;
-        let layout = menu.layout(
-            self.paint.buffer_size,
-            (self.raster.cell_width, self.raster.cell_height),
-        );
+        let layout = menu.layout(self.paint.buffer_size, self.raster.ui_cell());
         let hit = layout
             .as_ref()
             .and_then(|layout| layout.hit(event.position));

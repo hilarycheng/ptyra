@@ -157,8 +157,9 @@ impl Runtime {
         let cwd = crate::config::shell::working_directory(self.shell.as_ref())?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
-        let rows = (layout.content.1 / self.raster.cell_height).max(1);
-        let columns = (layout.content.0 / self.raster.cell_width).max(2);
+        let cell = self.raster.ui_cell();
+        let rows = (layout.content.1 / cell.1).max(1);
+        let columns = (layout.content.0 / cell.0).max(2);
         let size = sessions::new_tab_size(&self.tabs, rows, columns).unwrap_or_else(|| {
             let (rows, columns) = self.tabs.initial_size(rows, columns);
             crate::pty::PtySize { rows, columns }
@@ -183,7 +184,10 @@ impl Runtime {
             None => message.to_owned(),
         })?;
         self.tabs
-            .set_cell_pixels((self.raster.cell_width, self.raster.cell_height));
+            .get_mut(id)
+            .unwrap()
+            .terminal_mut()
+            .set_cell_pixels(cell);
         self.activate_tab(id);
         Ok(id)
     }
@@ -197,6 +201,7 @@ impl Runtime {
         self.cancel_pointer();
         self.presented_bar = None;
         let changed = self.tabs.activate(id);
+        self.tabs.sync_font(&mut self.raster);
         self.window.select_tab(id);
         if changed || self.focus.target().is_some_and(|target| target.tab != id) {
             self.keyboard.clear();
@@ -264,7 +269,7 @@ impl Runtime {
         bar::Layout::new(
             &self.tabs,
             size,
-            (self.raster.cell_width, self.raster.cell_height),
+            self.raster.ui_cell(),
             self.window.geometry().dpi.div_ceil(96).clamp(1, 4),
         )
     }
@@ -281,11 +286,7 @@ impl Runtime {
         self.raster
             .set_scale(self.window.geometry().dpi.div_ceil(96));
         let layout = self.layout();
-        let rows = (layout.content.1 / self.raster.cell_height).clamp(1, u16::MAX as u32) as u16;
-        let columns = (layout.content.0 / self.raster.cell_width).clamp(2, u16::MAX as u32) as u16;
-        self.tabs
-            .set_cell_pixels((self.raster.cell_width, self.raster.cell_height));
-        if self.tabs.resize_all(rows, columns).is_ok() {
+        if self.tabs.resize_view(&self.raster, layout.content).is_ok() {
             let ids: Vec<_> = self.tabs.ids().collect();
             for id in ids {
                 if self
@@ -528,17 +529,19 @@ impl Runtime {
                         preedit,
                     )?;
                 }
-                layout.draw_gl(&self.tabs, &mut self.raster, size.0, draw)?;
-                if let Some(notice) = notice {
-                    notice::draw_gl(&mut self.raster, size, draw, notice)?;
-                }
-                if let Some(menu) = &self.menu {
-                    menu.draw(&mut self.raster, draw)?;
-                }
-                if prompt.is_some() && paste::draw_gl(&mut self.raster, size, draw)? {
-                    presented = prompt.clone();
-                }
-                Ok(())
+                self.raster.with_ui(|raster| {
+                    layout.draw_gl(&self.tabs, raster, size.0, draw)?;
+                    if let Some(notice) = notice {
+                        notice::draw_gl(raster, size, draw, notice)?;
+                    }
+                    if let Some(menu) = &self.menu {
+                        menu.draw(raster, draw)?;
+                    }
+                    if prompt.is_some() && paste::draw_gl(raster, size, draw)? {
+                        presented = prompt.clone();
+                    }
+                    Ok(())
+                })
             })?;
         if drawn {
             self.presented_paste = presented;

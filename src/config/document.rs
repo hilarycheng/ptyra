@@ -32,6 +32,9 @@ pub(crate) fn update_document(
         let mut value = match after.path.as_str() {
             "scrollback_lines" => Value::from(chosen.scrollback_lines as i64),
             "font_size" => Value::from(chosen.font_size),
+            path if path.starts_with("bindings.") && after.value.contains(',') => {
+                Value::Array(after.value.split(", ").collect())
+            }
             _ => Value::from(after.value),
         };
         if let Some(previous) = slot.as_value() {
@@ -49,6 +52,20 @@ pub(crate) fn update_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multiple_shortcuts_per_action_roundtrip() {
+        let mut draft = SettingsDraft::new(&Config::default());
+        let field = draft
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "bindings.copy")
+            .unwrap();
+        field.value = "Ctrl+Insert, Alt+x".into();
+        let chosen = draft.validate().unwrap();
+        let text = update_document(None, &chosen).unwrap();
+        assert!(text.contains("copy = ["));
+        assert_eq!(Config::from_toml(Some(&text)).unwrap(), chosen);
+    }
 
     #[test]
     fn settings_save_preserves_unedited_config_and_original_on_failure() {

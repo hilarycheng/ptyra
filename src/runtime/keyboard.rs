@@ -182,6 +182,7 @@ impl Runtime {
         self.ready_pty.retain(|ready| *ready != id);
         if let Some(active) = self.tabs.active() {
             if previous != Some(active) {
+                self.tabs.sync_font(&mut self.raster);
                 self.input.retarget(active);
                 self.pointer_input.retarget(active);
             }
@@ -199,6 +200,7 @@ impl Runtime {
     }
     pub(super) fn activate_tab(&mut self, id: TabId) {
         if self.tabs.activate(id) {
+            self.tabs.sync_font(&mut self.raster);
             self.cancel_paste();
             self.cancel_pointer_drag();
             self.input.retarget(id);
@@ -233,8 +235,8 @@ impl Runtime {
             BindingAction::NewTab => {
                 let size = super::sessions::new_tab_size(
                     &self.tabs,
-                    (self.content_geometry().1.1 / self.raster.cell_height).max(1),
-                    (self.paint.buffer_size.0 / self.raster.cell_width).max(2),
+                    (self.content_geometry().1.1 / self.raster.ui_cell().1).max(1),
+                    (self.paint.buffer_size.0 / self.raster.ui_cell().0).max(2),
                 );
                 if let Some(size) = size {
                     match self.new_tab(size) {
@@ -273,6 +275,9 @@ impl Runtime {
                 self.wheel.reset();
                 self.scroll_active(scroll);
             }
+            BindingAction::FontIncrease => self.zoom_font(1),
+            BindingAction::FontDecrease => self.zoom_font(-1),
+            BindingAction::FontReset => self.zoom_font(0),
             _ => eprintln!("Ptyra action unavailable: {action:?}"),
         }
     }
@@ -795,9 +800,11 @@ mod tests {
             ("scroll_bottom", BindingAction::ScrollBottom),
         ] {
             let mut input = KeyboardInput {
-                bindings: Config::from_toml(Some(&format!("[bindings]\n{name}='Ctrl+Shift+Tab'")))
-                    .unwrap()
-                    .bindings,
+                bindings: Config::from_toml(Some(&format!(
+                    "[bindings]\n{name}='Ctrl+Alt+Shift+Tab'"
+                )))
+                .unwrap()
+                .bindings,
                 map: Some(
                     Keymap::from_bytes(include_bytes!("../../tests/fixtures/keyboard.xkb"))
                         .unwrap(),
@@ -806,7 +813,9 @@ mod tests {
             };
             input.focus.enter(WindowId(1), TabId(1));
             input.map.as_mut().unwrap().update_modifiers(Modifiers {
-                depressed: kbvm::ModifierMask::CONTROL.0 | kbvm::ModifierMask::SHIFT.0,
+                depressed: kbvm::ModifierMask::CONTROL.0
+                    | kbvm::ModifierMask::SHIFT.0
+                    | kbvm::ModifierMask::ALT.0,
                 ..Default::default()
             });
             assert!(
