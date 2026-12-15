@@ -20,6 +20,22 @@ use windows_sys::{
 const MAX_ENTRIES: u32 = 4096;
 const MAX_METADATA: usize = 1024 * 1024;
 
+mod mapping;
+pub(crate) use mapping::MappedFont;
+
+pub(crate) fn load_mapped(config: &Config) -> Result<Vec<MappedFont>> {
+    config
+        .validate()
+        .map_err(|_| "invalid Windows font configuration")?;
+    select_inventory(
+        &config.font_family,
+        inventory()?,
+        MAX_TOTAL_BYTES,
+        mapping::open,
+        mapping::View::face,
+    )
+}
+
 struct Key(HKEY);
 impl Drop for Key {
     fn drop(&mut self) {
@@ -179,6 +195,30 @@ mod tests {
     use ab_glyph::Font;
 
     #[test]
+    fn windows_mapped_font_preserves_ttc_and_releases_view() {
+        use super::super::tests::{CJK, PRIMARY, collection};
+        let path = std::env::temp_dir().join(format!("ptyra-316-{}.ttc", std::process::id()));
+        let bytes = collection(&[PRIMARY, CJK]);
+        let mut file = File::create_new(&path).unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+        assert!(mapping::open(&path, bytes.len()).is_err());
+        drop(file);
+        assert!(mapping::open(&path, bytes.len() - 1).is_err());
+        let view = mapping::open(&path, bytes.len()).unwrap();
+        assert_eq!(view.as_ref(), bytes.as_slice());
+        assert!(view.face(2).is_none());
+        let font = mapping::open(&path, bytes.len()).unwrap().face(1).unwrap();
+        assert_ne!(font.font().glyph_id('中').0, 0);
+        assert!(File::options().write(true).open(&path).is_err());
+        drop(font);
+        std::fs::write(&path, b"bad font").unwrap();
+        assert!(mapping::open(&path, 128).unwrap().face(0).is_none());
+        std::fs::write(&path, []).unwrap();
+        assert!(mapping::open(&path, 128).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn windows_system_fonts_headless() {
         let config = Config {
             font_family: "Consolas".into(),
@@ -186,7 +226,15 @@ mod tests {
             ..Config::default()
         };
         let fonts = load(&config).unwrap();
+        let mapped = load_mapped(&config).unwrap();
         assert!(fonts.len() <= MAX_FONTS);
+        assert_eq!(mapped.len(), fonts.len());
+        for (view, owned) in mapped.iter().zip(&fonts) {
+            assert_eq!(view.font().font_data().len(), owned.as_slice().len());
+            for ch in "M繁體中文e\u{301}\u{10ffff}".chars() {
+                assert_eq!(view.font().glyph_id(ch), owned.glyph_id(ch));
+            }
+        }
         assert!(
             fonts
                 .iter()
@@ -235,6 +283,8 @@ mod tests {
         // This same system-font scene also runs through the native GL headless fixture.
         let mut raster = crate::renderer::raster::Raster::new(fonts, &config).unwrap();
         let cell = raster.logical_cell();
+        let mapped = crate::renderer::raster::Raster::windows(&config).unwrap();
+        assert_eq!(mapped.logical_cell(), cell);
         assert!(cell.0 > 0 && cell.1 > 0);
         raster.set_scale(2);
         assert_eq!(

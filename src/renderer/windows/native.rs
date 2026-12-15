@@ -341,8 +341,8 @@ mod tests {
             font_size: 18.,
             ..crate::config::Config::default()
         };
-        let fonts = crate::font::windows::load(&config).unwrap();
-        let mut fixture = Fixture::with_fonts(fonts, &config);
+        let raster = crate::renderer::raster::Raster::windows(&config).unwrap();
+        let mut fixture = Fixture::with_raster(raster);
         let mut window = Window::new(native()).unwrap();
         for scale in [1, 2] {
             fixture.raster.set_scale(scale);

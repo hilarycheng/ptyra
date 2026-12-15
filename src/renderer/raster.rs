@@ -70,8 +70,69 @@ fn next_glyph_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+enum Fonts {
+    Owned(Vec<FontVec>),
+    #[cfg(windows)]
+    Mapped(Vec<crate::font::windows::MappedFont>),
+}
+
+impl Fonts {
+    fn metrics(&self, size: f32) -> Result<((u32, u32), f32)> {
+        fn measure(font: &impl Font, size: f32) -> Result<((u32, u32), f32)> {
+            let scaled = font.as_scaled(size);
+            let width = scaled.h_advance(scaled.glyph_id('M')).ceil().max(1.0) as u32;
+            let height = (scaled.height() + scaled.line_gap()).ceil().max(1.0) as u32;
+            if width > 256 || height > 512 {
+                return Err("font metrics exceed limit");
+            }
+            Ok(((width, height), scaled.ascent()))
+        }
+        match self {
+            Self::Owned(faces) => measure(faces.first().ok_or("no usable font")?, size),
+            #[cfg(windows)]
+            Self::Mapped(faces) => measure(faces.first().ok_or("no usable font")?.font(), size),
+        }
+    }
+
+    fn outline(
+        &self,
+        ch: char,
+        size: f32,
+        baseline: f32,
+        mapped: &mut bool,
+    ) -> Option<ab_glyph::OutlinedGlyph> {
+        fn lookup<'a, F: Font + 'a>(
+            mut faces: impl Iterator<Item = &'a F>,
+            ch: char,
+            size: f32,
+            baseline: f32,
+            mapped: &mut bool,
+        ) -> Option<ab_glyph::OutlinedGlyph> {
+            faces.find_map(|font| {
+                let id = font.glyph_id(ch);
+                if id.0 == 0 {
+                    return None;
+                }
+                *mapped = true;
+                font.outline_glyph(id.with_scale_and_position(size, point(0.0, baseline)))
+            })
+        }
+        match self {
+            Self::Owned(faces) => lookup(faces.iter(), ch, size, baseline, mapped),
+            #[cfg(windows)]
+            Self::Mapped(faces) => lookup(
+                faces.iter().map(|face| face.font()),
+                ch,
+                size,
+                baseline,
+                mapped,
+            ),
+        }
+    }
+}
+
 pub struct Raster {
-    fonts: Vec<FontVec>,
+    fonts: Fonts,
     pub(crate) base_size: f64,
     pub(crate) zoom: crate::config::FontZoom,
     base_cell: (u32, u32),
@@ -88,25 +149,24 @@ pub struct Raster {
     pub(crate) palette: Palette,
 }
 impl Raster {
-    fn metrics(font: &FontVec, size: f32) -> Result<((u32, u32), f32)> {
-        let scaled = font.as_scaled(size);
-        let width = scaled.h_advance(scaled.glyph_id('M')).ceil().max(1.0) as u32;
-        let height = (scaled.height() + scaled.line_gap()).ceil().max(1.0) as u32;
-        if width > 256 || height > 512 {
-            return Err("font metrics exceed limit");
-        }
-        Ok(((width, height), scaled.ascent()))
+    #[cfg(windows)]
+    pub(crate) fn windows(config: &Config) -> Result<Self> {
+        let fonts = crate::font::windows::load_mapped(config)?;
+        Self::from_fonts(Fonts::Mapped(fonts), config)
     }
 
     pub fn new(fonts: Vec<FontVec>, config: &Config) -> Result<Self> {
-        config
-            .validate()
-            .map_err(|_| "invalid raster configuration")?;
         if fonts.len() > MAX_FONTS {
             return Err("too many fonts");
         }
-        let font = fonts.first().ok_or("no usable font")?;
-        let ((cell_width, cell_height), baseline) = Self::metrics(font, config.font_size as f32)?;
+        Self::from_fonts(Fonts::Owned(fonts), config)
+    }
+
+    fn from_fonts(fonts: Fonts, config: &Config) -> Result<Self> {
+        config
+            .validate()
+            .map_err(|_| "invalid raster configuration")?;
+        let ((cell_width, cell_height), baseline) = fonts.metrics(config.font_size as f32)?;
         Ok(Self {
             fonts,
             base_size: config.font_size,
@@ -129,7 +189,8 @@ impl Raster {
     }
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn font_storage(&self) -> *const FontVec {
-        self.fonts.as_ptr()
+        let Fonts::Owned(fonts) = &self.fonts;
+        fonts.as_ptr()
     }
 
     pub fn logical_cell(&self) -> (u32, u32) {
@@ -147,7 +208,7 @@ impl Raster {
         let Some(size) = size else {
             return Ok(self.ui_cell());
         };
-        let ((w, h), _) = Self::metrics(&self.fonts[0], size as f32)?;
+        let ((w, h), _) = self.fonts.metrics(size as f32)?;
         Ok((w * self.scale, h * self.scale))
     }
 
@@ -157,7 +218,7 @@ impl Raster {
             return;
         }
         // 只採用已通過字格及記憶體上限檢查嘅尺寸。
-        if let Ok((cell, baseline)) = Self::metrics(&self.fonts[0], size) {
+        if let Ok((cell, baseline)) = self.fonts.metrics(size) {
             self.logical_cell = cell;
             self.logical_baseline = baseline;
             self.logical_size = size;
@@ -269,14 +330,9 @@ impl Raster {
         if self.cache.get(key).is_none() {
             let mut mask = vec![0u8; (2 * self.cell_width * self.cell_height) as usize];
             let mut mapped = false;
-            let outline = self.fonts.iter().find_map(|font| {
-                let id = font.glyph_id(ch);
-                if id.0 == 0 {
-                    return None;
-                }
-                mapped = true;
-                font.outline_glyph(id.with_scale_and_position(self.size, point(0.0, self.baseline)))
-            });
+            let outline = self
+                .fonts
+                .outline(ch, self.size, self.baseline, &mut mapped);
             let missing =
                 outline.is_none() && !ch.is_whitespace() && !(mapped && ch.width() == Some(0));
             if let Some(outline) = outline {

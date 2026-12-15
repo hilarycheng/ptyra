@@ -1652,6 +1652,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 兩平台支援放大、縮小、還原、數字鍵盤及 Ctrl+滾輪，步幅及上下限可設定。只影響目前 Tab，唔改設定檔。
   - **Source / verification:** src/config.rs、src/runtime/。驗證快捷鍵、滾輪累積、界限、重設、焦點及普通捲動。
 
+- [ ] **TASK-316 — Windows 字型按需分頁，降低私人記憶體用量**
+  - **Dependencies:** `TASK-228`, `TASK-168` | **Unit Test:** `windows_mapped_font_preserves_ttc_and_releases_view`
+  - **Done:** 保留字型選擇次序、TTC 索引、字型容量上限、繁中同組合字覆蓋。以相同單 Tab fish 工作量比較私人工作集及提交量，檢查釋放同渲染結果。
+  - **Source / verification:** src/font/windows/、src/font/windows.rs、src/renderer/、src/runtime/windows.rs。驗證唯讀映射、損壞及超限檔案、Windows 隱藏視窗像素及雙平台回歸。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text

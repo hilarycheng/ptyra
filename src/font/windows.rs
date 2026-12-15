@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 mod native;
 #[cfg(target_os = "windows")]
 pub use native::load;
+#[cfg(target_os = "windows")]
+pub(crate) use native::{MappedFont, load_mapped};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_CANDIDATES: usize = 64;
@@ -43,10 +45,23 @@ fn families(family: &str) -> Vec<&str> {
 
 fn load_inventory(
     family: &str,
+    entries: Vec<Entry>,
+    budget: usize,
+    read: impl FnMut(&Path, usize) -> Result<Vec<u8>>,
+) -> Result<Vec<FontVec>> {
+    select_inventory(family, entries, budget, read, |bytes, index| {
+        let bytes = bytes.into_boxed_slice().into_vec();
+        FontVec::try_from_vec_and_index(bytes, index).ok()
+    })
+}
+
+fn select_inventory<B: AsRef<[u8]>, F>(
+    family: &str,
     mut entries: Vec<Entry>,
     budget: usize,
-    mut read: impl FnMut(&Path, usize) -> Result<Vec<u8>>,
-) -> Result<Vec<FontVec>> {
+    mut read: impl FnMut(&Path, usize) -> Result<B>,
+    parse: impl Fn(B, u32) -> Option<F>,
+) -> Result<Vec<F>> {
     if family.trim().is_empty() || family.len() > 256 || family.chars().any(char::is_control) {
         return Err("invalid Windows font family");
     }
@@ -87,20 +102,21 @@ fn load_inventory(
         if limit == 0 {
             break;
         }
-        let Ok(bytes) = read(&entry.path, limit) else {
+        let Ok(source) = read(&entry.path, limit) else {
             continue;
         };
+        let bytes = source.as_ref();
         remaining_read = remaining_read.saturating_sub(bytes.len());
         if bytes.len() > limit {
             continue;
         }
-        let count = ttf_parser::fonts_in_collection(&bytes).unwrap_or(1);
+        let count = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
         if count > 32 {
             continue;
         }
         let selected = (0..count)
             .filter_map(|index| {
-                let face = ttf_parser::Face::parse(&bytes, index).ok()?;
+                let face = ttf_parser::Face::parse(bytes, index).ok()?;
                 let rank = face
                     .names()
                     .into_iter()
@@ -132,12 +148,12 @@ fn load_inventory(
         {
             continue;
         }
-        // Exact capacity accounting includes the entire TTC retained by FontVec.
-        let bytes = bytes.into_boxed_slice().into_vec();
-        let Ok(font) = FontVec::try_from_vec_and_index(bytes, index) else {
+        // 即使用唯讀映射，都要將整個 TTC 計入上限。
+        let len = bytes.len();
+        let Some(font) = parse(source, index) else {
             continue;
         };
-        retained -= font.as_slice().len();
+        retained -= len;
         fonts.push(((rank, italic, weight), font));
         if fonts.len() == MAX_FONTS {
             break;

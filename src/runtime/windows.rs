@@ -106,7 +106,7 @@ struct Runtime {
 }
 impl Runtime {
     fn new(config: Config) -> Result<Self> {
-        let raster = Raster::new(crate::font::windows::load(&config)?, &config)?;
+        let raster = Raster::windows(&config)?;
         let tabs = config
             .tab_registry()
             .map_err(|_| "invalid Tab configuration")?;
