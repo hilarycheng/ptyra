@@ -25,6 +25,42 @@ pub struct Key {
     pub owner: KeyOwner,
 }
 
+impl Key {
+    fn action(&self, bindings: &Bindings) -> Option<BindingAction> {
+        use kbvm::ModifierMask as M;
+        // 先按實際按鍵檢查設定。數字鍵盤只喺快捷鍵比對時沿用主鍵區別名。
+        let ime = bindings.get(BindingAction::ImeToggle);
+        if ime.matches(self.modifiers, self.symbol) || ime.matches(self.modifiers, self.base) {
+            return None;
+        }
+        if let Some(action) = bindings.action(self.modifiers, &[self.symbol], &[self.base]) {
+            return Some(action);
+        }
+        let alias = match self.symbol {
+            0xff95 => 0xff50,
+            0xff9c => 0xff57,
+            0xff9a => 0xff55,
+            0xff9b => 0xff56,
+            0xff9e | 0xff63 => 0xff63,
+            _ => return None,
+        };
+        if alias != self.symbol
+            && let Some(action) = bindings.action(self.modifiers, &[alias], &[])
+        {
+            return Some(action);
+        }
+        if alias != 0xff63 || ime.matches(self.modifiers, alias) {
+            return None;
+        }
+        let mask = M::CONTROL.0 | M::SHIFT.0 | M::ALT.0 | M::SUPER.0;
+        match self.modifiers.effective() & mask {
+            m if m == M::CONTROL.0 => Some(BindingAction::Copy),
+            m if m == M::SHIFT.0 => Some(BindingAction::Paste),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Kind {
     Key(Key),
@@ -44,6 +80,26 @@ pub struct Event {
 }
 
 impl Event {
+    // MSYS2 Fish 主畫面可能將 CSI u 當文字插入。只改單獨 Ctrl
+    // 配英文字母或退格嘅編碼，保留協議狀態同其他修飾鍵組合。
+    #[cfg(any(windows, test))]
+    pub(crate) fn ctrl_flags(
+        &self,
+        flags: crate::kitty::KeyboardFlags,
+        fish_main_screen: bool,
+    ) -> crate::kitty::KeyboardFlags {
+        use kbvm::ModifierMask as M;
+        if fish_main_screen
+            && let Kind::Key(key) = &self.kind
+            && key.modifiers.effective() & (M::CONTROL.0 | M::ALT.0 | M::SHIFT.0 | M::SUPER.0)
+                == M::CONTROL.0
+            && matches!(key.base, 0x61..=0x7a | 0xff08)
+        {
+            return crate::kitty::KeyboardFlags::empty();
+        }
+        flags
+    }
+
     #[cfg(target_os = "windows")]
     pub(crate) fn current(&self, focus: &KeyboardFocus) -> bool {
         focus.matches(self.target, &self.epoch)
@@ -179,9 +235,7 @@ impl Keyboard {
                     return Ok(Output::None);
                 }
                 if key.state == KeyState::Pressed
-                    && let Some(action) =
-                        self.bindings
-                            .action(key.modifiers, &[key.symbol], &[key.base])
+                    && let Some(action) = key.action(&self.bindings)
                 {
                     self.consumed.insert(key.code);
                     return Ok(Output::Action(action));

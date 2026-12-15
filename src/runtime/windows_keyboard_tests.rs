@@ -192,6 +192,9 @@ fn windows_keyboard_native_cmd_and_powershell() {
             .unwrap();
         press(&mut app, b'V' as u16, 3);
         assert_eq!(app.notice, Some(notice::Notice::Busy));
+        app.notice = None;
+        press(&mut app, VK_INSERT, 1);
+        assert_eq!(app.notice, Some(notice::Notice::Busy));
         app.tabs
             .get_mut(id)
             .unwrap()
@@ -212,6 +215,110 @@ fn windows_keyboard_native_cmd_and_powershell() {
         app.close_all();
         app.finish_shutdown().unwrap();
     }
+}
+
+#[test]
+#[ignore = "需要 MSYS2 Fish，設定 PTYRA_TEST_FISH 指向 fish.exe"]
+fn windows_keyboard_native_msys_fish() {
+    let _keyboard = KeyboardState::save();
+    let fish = std::env::var_os("PTYRA_TEST_FISH").unwrap();
+    // 分開驗證預設協商，以及重現 Ctrl+E 問題嘅 Kitty 模式。
+    for prefix in ["", r"\e[>1u"] {
+        let mut app = Runtime::new(Config::default()).unwrap();
+        let id = app
+        .spawn(
+            &fish,
+            &[
+                "--no-config".into(),
+                "--interactive".into(),
+                "-C".into(),
+                format!("set -g fish_history ''; function fish_prompt; printf '{prefix}ptyra-ready'; end")
+                    .into(),
+            ],
+        )
+        .unwrap();
+        let hwnd = app.window.native_window().live_hwnd().unwrap();
+        // 只向本測試擁有嘅隱藏視窗同步傳送合成焦點事件。
+        unsafe {
+            SendMessageW(hwnd, WM_SETFOCUS, 0, 0);
+        }
+        until(&mut app, |app| text(app, id).contains("ptyra-ready"));
+        if !prefix.is_empty() {
+            assert!(
+                !app.tabs
+                    .get(id)
+                    .unwrap()
+                    .terminal()
+                    .keyboard_flags()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        type_keys(&mut app, "echo ptyra-fish-");
+        press(&mut app, VK_LEFT, 0);
+        press(&mut app, VK_E, 2);
+        type_keys(&mut app, "ok");
+        until(&mut app, |app| {
+            text(app, id).contains("ptyra-fish-ok") || text(app, id).contains("[101;5u")
+        });
+        let correct = text(&app, id).contains("ptyra-fish-ok");
+        app.close_all();
+        app.finish_shutdown().unwrap();
+        assert!(correct, "Ctrl+E 未移到行尾");
+    }
+}
+
+#[test]
+#[ignore = "需要 MSYS2 Bash，設定 PTYRA_TEST_BASH 指向 bash.exe"]
+fn windows_keyboard_native_msys_probe() {
+    let mut app = Runtime::new(Config::default()).unwrap();
+    let bash = std::env::var_os("PTYRA_TEST_BASH").unwrap();
+    let probe = r#"/usr/bin/stty raw -echo
+        printf '\033[>1uREADY'
+        IFS= read -r -d Z -t 3 sample
+        printf %s "$sample" | /usr/bin/od -An -tx1
+        printf FINISHED
+        /usr/bin/sleep 3"#;
+    let id = app
+        .spawn(
+            &bash,
+            &[
+                "--noprofile".into(),
+                "--norc".into(),
+                "-c".into(),
+                probe.into(),
+            ],
+        )
+        .unwrap();
+    until(&mut app, |app| text(app, id).contains("READY"));
+    assert!(
+        !app.tabs
+            .get(id)
+            .unwrap()
+            .terminal()
+            .keyboard_flags()
+            .unwrap()
+            .is_empty()
+    );
+    let _keyboard = KeyboardState::save();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    // 只向本測試擁有嘅隱藏視窗傳送焦點事件。
+    unsafe {
+        SendMessageW(hwnd, WM_SETFOCUS, 0, 0);
+    }
+    app.pump().unwrap();
+    press(&mut app, VK_E, 2);
+    app.tabs
+        .get_mut(id)
+        .unwrap()
+        .pty_mut()
+        .unwrap()
+        .enqueue_write(b"Z")
+        .unwrap();
+    until(&mut app, |app| text(app, id).contains("FINISHED"));
+    assert!(text(&app, id).contains("1b 5b 31 30 31 3b 35 75"));
+    app.close_all();
+    app.finish_shutdown().unwrap();
 }
 
 #[test]

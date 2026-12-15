@@ -44,8 +44,8 @@ fn text(app: &Runtime, id: TabId) -> String {
 fn windows_shell_config_starts_tabs_and_reports_spawn_errors() {
     let (cmd, _) = crate::pty::default_shell().unwrap();
     let config = Config::from_toml(Some(&format!(
-        "[shell]\nprogram='{}'\nargs=['/d', '/c', 'echo configured-shell-marker&pause >nul']",
-        cmd.display()
+        "[shell]\nprogram='{}'\ncwd='{}'\nargs=['/d', '/c', 'echo configured-shell-marker&cd&pause >nul']",
+        cmd.display(), cmd.parent().unwrap().display()
     )))
     .unwrap();
     let mut app = Runtime::new(config).unwrap();
@@ -53,14 +53,23 @@ fn windows_shell_config_starts_tabs_and_reports_spawn_errors() {
     let first = app.new_tab().unwrap();
     let second = app.new_tab().unwrap();
     until(&mut app, |app| {
-        [first, second]
-            .iter()
-            .all(|id| text(app, *id).contains("configured-shell-marker"))
+        [first, second].iter().all(|id| {
+            let output = text(app, *id);
+            output.contains("configured-shell-marker")
+                && output
+                    .to_lowercase()
+                    .contains(&cmd.parent().unwrap().to_string_lossy().to_lowercase())
+        })
     });
     assert_ne!(
         app.tabs.get(first).unwrap().pty().unwrap().child_id(),
         app.tabs.get(second).unwrap().pty().unwrap().child_id()
     );
+    let shell = app.shell.as_mut().unwrap();
+    let cwd = shell.cwd.take();
+    shell.cwd = Some(cmd.to_string_lossy().into_owned());
+    assert!(app.new_tab().unwrap_err().contains("shell.cwd"));
+    app.shell.as_mut().unwrap().cwd = cwd;
     app.shell.as_mut().unwrap().program = cmd
         .parent()
         .unwrap()

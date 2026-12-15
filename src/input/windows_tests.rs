@@ -33,6 +33,160 @@ fn bytes(output: Output) -> Vec<u8> {
 }
 
 #[test]
+fn windows_navigation_keys_route_to_shell_scrollback_or_tabs() {
+    use BindingAction::*;
+    use kbvm::ModifierMask as M;
+    let mut focus = KeyboardFocus::default();
+    focus.enter(WindowId(1), TabId(1));
+    let send = |symbol, mods, flags, num_lock| {
+        let mut input = key(71, symbol, mods);
+        let Kind::Key(ref mut k) = input else {
+            unreachable!()
+        };
+        k.num_lock = num_lock;
+        let encoder = KeyEncoder {
+            flags,
+            application_cursor: false,
+            application_keypad: false,
+        };
+        Keyboard::new(Bindings::default())
+            .route(Event::new(&focus, input).unwrap(), &focus, false, &encoder)
+            .unwrap()
+    };
+    let legacy = KeyboardFlags::empty();
+    for (main, pad, seq, shift, ctrl, ctrl_seq) in [
+        (0xff50, 0xff95, "\x1b[H", ScrollTop, None, "\x1b[1;5H"),
+        (0xff57, 0xff9c, "\x1b[F", ScrollBottom, None, "\x1b[1;5F"),
+        (
+            0xff55,
+            0xff9a,
+            "\x1b[5~",
+            ScrollPageUp,
+            Some(PreviousTab),
+            "",
+        ),
+        (0xff56, 0xff9b, "\x1b[6~", ScrollPageDown, Some(NextTab), ""),
+    ] {
+        for symbol in [main, pad] {
+            assert_eq!(bytes(send(symbol, 0, legacy, false)), seq.as_bytes());
+            for flags in [legacy, KeyboardFlags::DISAMBIGUATE_ESC_CODES] {
+                assert!(
+                    matches!(send(symbol, M::SHIFT.0, flags, false), Output::Action(a) if a == shift)
+                );
+                let result = send(symbol, M::CONTROL.0, flags, false);
+                if let Some(expected) = ctrl {
+                    assert!(matches!(result, Output::Action(a) if a == expected));
+                } else if symbol == main || flags.is_empty() {
+                    assert_eq!(bytes(result), ctrl_seq.as_bytes());
+                } else {
+                    assert!(matches!(result, Output::Bytes(_)));
+                }
+            }
+        }
+    }
+    assert_eq!(bytes(send(0xffb7, 0, legacy, true)), b"7");
+}
+
+#[test]
+fn windows_insert_shortcuts_preserve_clipboard_policy_and_tab_target() {
+    use kbvm::ModifierMask as M;
+    let mut focus = KeyboardFocus::default();
+    focus.enter(WindowId(1), TabId(1));
+    let encoder = KeyEncoder {
+        flags: KeyboardFlags::empty(),
+        application_cursor: false,
+        application_keypad: false,
+    };
+    let mut keyboard = Keyboard::new(Bindings::default());
+    for symbol in [0xff63, 0xff9e] {
+        for (mods, action) in [
+            (M::SHIFT.0, BindingAction::Paste),
+            (M::CONTROL.0, BindingAction::Copy),
+        ] {
+            let mut input = key(82, symbol, mods);
+            for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
+                let Kind::Key(ref mut k) = input else {
+                    unreachable!()
+                };
+                k.state = state;
+                let event = Event::new(&focus, input.clone()).unwrap();
+                let result = keyboard.route(event, &focus, false, &encoder).unwrap();
+                if state == KeyState::Pressed {
+                    assert!(matches!(result, Output::Action(a) if a == action));
+                } else {
+                    assert!(matches!(result, Output::None));
+                }
+            }
+        }
+    }
+    let insert = |mods| Event::new(&focus, key(82, 0xff63, mods)).unwrap();
+    assert_eq!(
+        bytes(keyboard.route(insert(0), &focus, false, &encoder).unwrap()),
+        b"\x1b[2~"
+    );
+    let bindings = crate::config::Config::from_toml(Some("[bindings]\nnew_tab='Shift+Insert'"))
+        .unwrap()
+        .bindings;
+    let mut custom = Keyboard::new(bindings);
+    assert!(matches!(
+        custom
+            .route(insert(M::SHIFT.0), &focus, false, &encoder)
+            .unwrap(),
+        Output::Action(BindingAction::NewTab)
+    ));
+    let stale = insert(M::SHIFT.0);
+    focus.enter(WindowId(1), TabId(2));
+    assert!(matches!(
+        keyboard.route(stale, &focus, false, &encoder).unwrap(),
+        Output::None
+    ));
+}
+
+#[test]
+fn windows_ctrl_chords_respect_negotiated_keyboard_mode() {
+    use kbvm::ModifierMask as M;
+    let mut focus = KeyboardFocus::default();
+    focus.enter(WindowId(1), TabId(1));
+    let mut keyboard = Keyboard::new(Bindings::default());
+    let mut send = |symbol: u32, enhanced: bool, fish: bool| {
+        let input = key(30, symbol, M::CONTROL.0);
+        let event = Event::new(&focus, input).unwrap();
+        let flags = if enhanced {
+            KeyboardFlags::DISAMBIGUATE_ESC_CODES
+        } else {
+            KeyboardFlags::empty()
+        };
+        let encoder = KeyEncoder {
+            flags: event.ctrl_flags(flags, fish),
+            application_cursor: false,
+            application_keypad: false,
+        };
+        keyboard.clear();
+        bytes(keyboard.route(event, &focus, false, &encoder).unwrap())
+    };
+    for letter in b'a'..=b'z' {
+        let symbol = u32::from(letter);
+        assert_eq!(send(symbol, false, false), [letter - b'a' + 1]);
+        assert_eq!(send(symbol, true, true), [letter - b'a' + 1]);
+        assert_eq!(
+            send(symbol, true, false),
+            format!("\x1b[{letter};5u").as_bytes()
+        );
+    }
+    for (symbol, expected) in [
+        (0xff51, "\x1b[1;5D"),
+        (0xff52, "\x1b[1;5A"),
+        (0xff53, "\x1b[1;5C"),
+        (0xff54, "\x1b[1;5B"),
+        (0xffff, "\x1b[3;5~"),
+        (0xff08, "\x08"),
+    ] {
+        assert_eq!(send(symbol, false, false), expected.as_bytes());
+        assert_eq!(send(symbol, true, true), expected.as_bytes());
+    }
+}
+
+#[test]
 fn windows_keyboard_preserves_shortcuts_and_text_ownership() {
     use kbvm::ModifierMask as M;
     let mut focus = KeyboardFocus::default();

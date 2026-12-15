@@ -17,7 +17,10 @@ impl Runtime {
         };
         let mode = tab.terminal().mode().copied().unwrap_or_default();
         let encoder = KeyEncoder {
-            flags: tab.terminal().keyboard_flags().unwrap_or_default(),
+            flags: event.ctrl_flags(
+                tab.terminal().keyboard_flags().unwrap_or_default(),
+                !mode.contains(TermMode::ALT_SCREEN) && tab.pty().is_some_and(|pty| pty.fish_shell),
+            ),
             application_cursor: mode.contains(TermMode::APP_CURSOR),
             application_keypad: mode.contains(TermMode::APP_KEYPAD),
         };
@@ -49,12 +52,7 @@ impl Runtime {
             Ok(Output::None) => {}
             Ok(Output::Action(action)) => self.keyboard_action(action),
             Ok(Output::Bytes(bytes)) => {
-                let accepted = self
-                    .tabs
-                    .get_mut(target)
-                    .and_then(|tab| tab.pty_mut())
-                    .is_some_and(|pty| pty.enqueue_write(&bytes).is_ok());
-                if accepted {
+                if self.tabs.enqueue_active_input(target, &bytes) {
                     self.notice = None;
                     self.keyboard_scroll(Scroll::Bottom);
                 } else {

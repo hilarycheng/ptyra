@@ -29,6 +29,16 @@ impl TabPtyWrite for PtySession {
     }
 }
 impl<P: TabPtyWrite> TabRegistry<P> {
+    // 鍵盤輸入只交畀仍然係前景嘅原目標，協議回覆則跟來源。
+    pub(crate) fn enqueue_active_input(&mut self, id: TabId, bytes: &[u8]) -> bool {
+        self.active == Some(id)
+            && self
+                .get_mut(id)
+                .and_then(|tab| tab.pty_mut())
+                .filter(|pty| pty.tab() == id)
+                .is_some_and(|pty| pty.enqueue_write(bytes).is_ok())
+    }
+
     /// Source-bound, not focus-bound. Rejected replies are reported, never retried or rerouted.
     pub fn enqueue_terminal_replies(&mut self, id: TabId) -> Result<(), AppError> {
         let rejected = || AppError::new(Component::Pty, ErrorKind::WouldBlock);
@@ -47,6 +57,32 @@ impl<P: TabPtyWrite> TabRegistry<P> {
 }
 
 impl<P: TabPtyRead> TabRegistry<P> {
+    // 前景用一個名額，背景游標跨輪保留，切換 Tab 唔會重設輪轉。
+    pub(crate) fn read_batch(&mut self, ready: &[TabId]) -> Vec<TabId> {
+        let mut batch = Vec::new();
+        if ready.is_empty() {
+            return batch;
+        }
+        if let Some(id) = self.active
+            && ready.contains(&id)
+            && self.get(id).is_some_and(|tab| tab.pty.is_some())
+        {
+            batch.push(id);
+        }
+        for _ in 0..self.entries.len() {
+            self.output_cursor %= self.entries.len();
+            let tab = &self.entries[self.output_cursor];
+            self.output_cursor += 1;
+            if Some(tab.id) != self.active && tab.pty.is_some() && ready.contains(&tab.id) {
+                batch.push(tab.id);
+                if batch.len() == MAX_READS_PER_TICK {
+                    break;
+                }
+            }
+        }
+        batch
+    }
+
     /// Service at most four ready sessions once each, then return to input dispatch.
     /// Keep readable sessions registered; Interrupted must be retried on a later tick.
     pub fn drain_ready(
@@ -68,31 +104,22 @@ impl<P: TabPtyRead> TabRegistry<P> {
         if ready.len() > super::MAX_TABS || buffer.is_empty() {
             return Err(AppError::new(Component::Pty, ErrorKind::InvalidInput));
         }
-        let mut reads = 0;
-        for _ in 0..self.entries.len() {
-            self.output_cursor %= self.entries.len();
-            let id = self.entries[self.output_cursor].id;
-            self.output_cursor += 1;
-            if ready.contains(&id) && self.entries[self.output_cursor - 1].pty.is_some() {
-                let result = self.drain_output(id, buffer);
-                if let Err(error) = result {
-                    self.stop_session(id, super::SessionFailure::from_error(error));
-                }
-                let data = match result {
-                    Ok(PtyReadResult {
-                        status: PtyReadStatus::Data(n),
-                        ..
-                    }) => &buffer[..n],
-                    _ => &[],
-                };
-                report(id, result, data);
-                reads += 1;
-                if reads == MAX_READS_PER_TICK {
-                    break;
-                }
+        let batch = self.read_batch(ready);
+        for &id in &batch {
+            let result = self.drain_output(id, buffer);
+            if let Err(error) = result {
+                self.stop_session(id, super::SessionFailure::from_error(error));
             }
+            let data = match result {
+                Ok(PtyReadResult {
+                    status: PtyReadStatus::Data(n),
+                    ..
+                }) => &buffer[..n],
+                _ => &[],
+            };
+            report(id, result, data);
         }
-        Ok(reads)
+        Ok(batch.len())
     }
 
     /// One bounded read per readiness dispatch, for active and hidden Tabs alike.
@@ -177,7 +204,14 @@ mod tests {
             assert_eq!(bytes, 4 * MAX_FEED_BYTES);
             // Returning here lets the dispatcher service input between batches.
         }
-        assert_eq!(&visited[..10], ready.as_slice());
+        let background: Vec<_> = visited
+            .chunks_exact(4)
+            .flat_map(|batch| {
+                assert_eq!(batch[0], ready[0]);
+                batch[1..].iter().copied()
+            })
+            .collect();
+        assert_eq!(background, ready[1..]);
         assert_eq!(
             tabs.drain_ready(&[], &mut buffer, |_, _| panic!("not ready"))
                 .unwrap(),
@@ -192,6 +226,33 @@ mod tests {
     struct FakePty {
         tab: TabId,
         steps: VecDeque<Option<Vec<u8>>>,
+    }
+    #[test]
+    fn active_tab_io_precedes_fair_background_progress() {
+        let mut tabs = TabRegistry::with_scrollback(0).unwrap();
+        let ready: Vec<_> = (1..=8).map(TabId).collect();
+        for &tab in &ready {
+            tabs.insert(tab, 2, 16).unwrap();
+            tabs.attach_pty(FakePty {
+                tab,
+                steps: vec![None; 4].into(),
+            })
+            .unwrap();
+        }
+        let mut drain = |active, ready: &[TabId]| {
+            tabs.activate(TabId(active));
+            let mut seen = Vec::new();
+            tabs.drain_ready(ready, &mut [0; 8], |id, result| {
+                assert_eq!(result.unwrap().status, PtyReadStatus::WouldBlock);
+                seen.push(id.0);
+            })
+            .unwrap();
+            seen
+        };
+        assert_eq!(drain(8, &ready), [8, 1, 2, 3]);
+        assert_eq!(drain(2, &ready), [2, 4, 5, 6]);
+        assert_eq!(drain(2, &ready[2..]), [7, 8, 3, 4]);
+        assert!(drain(3, &[]).is_empty());
     }
     impl TabPty for FakePty {
         fn tab(&self) -> TabId {
@@ -248,6 +309,120 @@ mod tests {
                 (ids[1], vec![])
             ]
         );
+    }
+
+    #[test]
+    fn background_ansi_flood_preserves_tab_isolation_and_input_progress() {
+        use crate::clock::{Clock, FakeClock};
+        use std::time::Duration;
+        struct Flood {
+            id: TabId,
+            reads: usize,
+            input: Vec<u8>,
+        }
+        impl TabPty for Flood {
+            fn tab(&self) -> TabId {
+                self.id
+            }
+        }
+        impl TabPtyRead for Flood {
+            fn read_chunk(&mut self, buffer: &mut [u8]) -> Result<PtyReadResult, PtyReadError> {
+                self.reads += 1;
+                let bytes = if self.reads % 2 == 1 {
+                    let mut bytes = b"\x1b[H\x1b[2K".repeat(256);
+                    bytes.extend(format!("{}\x1b[=", self.id.0).bytes());
+                    bytes
+                } else {
+                    format!("{}u\x1b[?u", self.id.0 % 2).into_bytes()
+                };
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                Ok(PtyReadResult {
+                    tab: self.id,
+                    status: PtyReadStatus::Data(bytes.len()),
+                })
+            }
+        }
+        impl TabPtyWrite for Flood {
+            fn enqueue_write(&mut self, bytes: &[u8]) -> Result<(), crate::pty::PtyWriteError> {
+                self.input.extend_from_slice(bytes);
+                assert!(self.input.len() <= crate::pty::MAX_PTY_PENDING_BYTES);
+                Ok(())
+            }
+        }
+        let clock = FakeClock::default();
+        let mut tabs = TabRegistry::with_scrollback(0).unwrap();
+        let ids: Vec<_> = (1..=8).map(TabId).collect();
+        for &id in &ids {
+            tabs.insert(id, 3, 24).unwrap();
+            tabs.attach_pty(Flood {
+                id,
+                reads: 0,
+                input: Vec::new(),
+            })
+            .ok()
+            .unwrap();
+        }
+        let mut last = [Duration::ZERO; 8];
+        let mut buffer = [0; MAX_FEED_BYTES];
+        for tick in 0..64 {
+            if tick == 12 {
+                tabs.activate(TabId(8));
+            }
+            if tick == 31 {
+                tabs.close(TabId(8)).unwrap();
+            }
+            let active = tabs.active().unwrap();
+            let key = [b'a' + tick % 26];
+            assert!(tabs.enqueue_active_input(active, &key));
+            let stale = if active == TabId(8) {
+                TabId(1)
+            } else {
+                TabId(8)
+            };
+            assert!(!tabs.enqueue_active_input(stale, &key));
+            let mut seen = Vec::new();
+            tabs.drain_ready(&ids, &mut buffer, |id, result| {
+                result.unwrap();
+                seen.push(id);
+            })
+            .unwrap();
+            assert_eq!(seen[0], active);
+            assert_eq!(seen.len(), MAX_READS_PER_TICK);
+            for id in seen {
+                last[id.0 as usize - 1] = clock.now();
+                tabs.enqueue_terminal_replies(id).unwrap();
+                let tab = tabs.get_mut(id).unwrap();
+                let pty = tab.pty_mut().unwrap();
+                let mode = id.0 % 2;
+                let received = std::mem::take(&mut pty.input);
+                let reply = if id == active {
+                    received.strip_prefix(&key).expect("同輪先收到前景鍵盤輸入")
+                } else {
+                    &received[..]
+                };
+                if pty.reads.is_multiple_of(2) {
+                    assert_eq!(reply, format!("\x1b[?{mode}u").as_bytes());
+                    assert_eq!(tab.terminal().keyboard_flags().unwrap().bits(), mode as u8);
+                } else {
+                    assert!(reply.is_empty());
+                }
+                assert_eq!(
+                    tab.terminal()
+                        .snapshot()
+                        .unwrap()
+                        .content
+                        .display_iter
+                        .next()
+                        .unwrap()
+                        .c,
+                    char::from(b'0' + id.0 as u8)
+                );
+            }
+            for id in tabs.ids() {
+                assert!(clock.now() - last[id.0 as usize - 1] < Duration::from_millis(4));
+            }
+            clock.advance(Duration::from_millis(1)).unwrap();
+        }
     }
 
     #[test]

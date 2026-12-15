@@ -323,6 +323,9 @@ pub fn run_with_config_file(
         app.sync_scale();
         sync::refresh(&mut app.tabs, &app.clock);
         app.sync_terminal()?;
+        if let Some(id) = app.tabs.active() {
+            app.flush_tab(id);
+        }
         app.read_output(&qh)?;
         if let Some(query) = app.menu.as_mut().and_then(menu::Menu::ssh_query_mut) {
             app.paint.dirty |= query.expire(&app.clock);
@@ -630,10 +633,7 @@ impl Runtime {
             .input
             .focus
             .target()
-            .filter(|target| self.tabs.active() == Some(target.tab))
-            .and_then(|target| self.tabs.get_mut(target.tab))
-            .and_then(|tab| tab.pty_mut())
-            .is_some_and(|pty| pty.enqueue_write(&bytes).is_ok());
+            .is_some_and(|target| self.tabs.enqueue_active_input(target.tab, &bytes));
         if !accepted {
             // Reject this whole event once; neither repeat nor a later Tab may replay it.
             self.input.repeat.cancel();
@@ -717,7 +717,7 @@ impl Runtime {
                     Vec::new(),
                 )
             });
-        let cwd = std::env::current_dir().map_err(|_| "working directory unavailable")?;
+        let cwd = crate::config::shell::working_directory(self.runtime_config.shell.as_ref())?;
         sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |request| {
             PtySession::spawn(PtySpawnRequest {
                 palette: self.raster.palette,

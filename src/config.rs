@@ -192,6 +192,37 @@ fn integer(value: &toml::Value, field: &'static str) -> Result<usize, ConfigErro
 mod tests {
     use super::*;
     #[test]
+    fn shell_cwd_applies_to_initial_and_new_tabs() {
+        let (program, cwd) = if cfg!(windows) {
+            (r"C:\工具\fish.exe", r"C:\工作 folder")
+        } else {
+            ("/bin/fish", "/tmp/工作 folder")
+        };
+        let base = format!("[shell]\nprogram='{program}'\nargs=['--login']\n");
+        let source = format!("{base}cwd='{cwd}'");
+        let config = Config::from_toml(Some(&source)).unwrap();
+        for bad in ["''", "'   '", "'relative'", "1", r#""bad\u0000""#] {
+            assert_eq!(
+                Config::from_toml(Some(&format!("{base}cwd={bad}")))
+                    .unwrap_err()
+                    .field,
+                "shell.cwd"
+            );
+        }
+        assert!(
+            Config::from_toml(Some(&format!("{base}cwd='{cwd}{}'", "x".repeat(32768)))).is_err()
+        );
+        let shell = config.shell.unwrap();
+        assert_eq!(shell.cwd.as_deref(), Some(cwd));
+        assert_eq!(shell.args, ["--login"]);
+        assert_eq!(shell.program, program);
+        assert_eq!(
+            shell::working_directory(None).unwrap(),
+            std::env::current_dir().unwrap()
+        );
+    }
+
+    #[test]
     fn shell_config_preserves_program_and_arguments() {
         let program = if cfg!(windows) {
             r"C:\工具 folder\bash.exe"

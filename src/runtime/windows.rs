@@ -92,7 +92,6 @@ struct Runtime {
     closing: Vec<(PtySession, Deadline)>,
     exiting: Vec<(TabId, Deadline)>,
     history: sessions::ExitHistory,
-    next_read: usize,
     dirty: bool,
     quit: bool,
     notice: Option<notice::Notice>,
@@ -128,7 +127,6 @@ impl Runtime {
             closing: vec![],
             exiting: vec![],
             history: Default::default(),
-            next_read: 0,
             dirty: true,
             quit: false,
             notice: None,
@@ -156,7 +154,7 @@ impl Runtime {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
         }
-        let cwd = std::env::current_dir().map_err(|_| "Shell working directory unavailable")?;
+        let cwd = crate::config::shell::working_directory(self.shell.as_ref())?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
         let rows = (layout.content.1 / self.raster.cell_height).max(1);
@@ -362,20 +360,25 @@ impl Runtime {
             };
             self.event(event);
         }
-        let ids: Vec<_> = self.tabs.ids().collect();
-        let mut reads = 0;
         self.pump_paste();
-        let mut buffer = [0; crate::pty::MAX_PTY_READ_BYTES];
-        for _ in 0..ids.len() {
-            self.next_read %= ids.len();
-            let id = ids[self.next_read];
-            self.next_read += 1;
-            let Some(pty) = self.tabs.get(id).and_then(|t| t.pty()) else {
-                continue;
-            };
-            if !wait::ready(pty.read_event())? {
-                continue;
+        if let Some(id) = self.tabs.active()
+            && let Some(pty) = self.tabs.get_mut(id).and_then(|tab| tab.pty_mut())
+            && pty.pending_write_bytes() > 0
+            && pty.flush_write().is_err()
+        {
+            self.stop(id, SessionFailure::Io);
+        }
+        let ids: Vec<_> = self.tabs.ids().collect();
+        let mut ready = Vec::new();
+        for &id in &ids {
+            if let Some(pty) = self.tabs.get(id).and_then(|t| t.pty())
+                && wait::ready(pty.read_event())?
+            {
+                ready.push(id);
             }
+        }
+        let mut buffer = [0; crate::pty::MAX_PTY_READ_BYTES];
+        for id in self.tabs.read_batch(&ready) {
             let old_title = self.tabs.get(id).unwrap().title().to_owned();
             match self.tabs.drain_output(id, &mut buffer) {
                 Ok(result) => match result.status {
@@ -408,10 +411,6 @@ impl Runtime {
                     _ => {}
                 },
                 Err(error) => self.stop(id, SessionFailure::from_error(error)),
-            }
-            reads += 1;
-            if reads == crate::tabs::output::MAX_READS_PER_TICK {
-                break;
             }
         }
         for id in ids {
