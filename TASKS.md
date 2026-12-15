@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 249 atomic TASKS（224 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 335 atomic TASKS（232 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1661,6 +1661,100 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Dependencies:** `TASK-136`, `TASK-177` | **Unit Test:** `resize_releases_spare_rows`
   - **Done:** Windows 同 Linux 共用回收邏輯。首次歷史擴展同高度穩定後只釋放多餘行，保留歷史、游標、主畫面、替代畫面同現有配置上限。重複調整期間合併回收，閒置時唔輪詢。
   - **Source / verification:** src/terminal.rs、src/tabs.rs、src/tabs/resize.rs、src/runtime/sync.rs。用假時鐘及實際儲存引用驗證，另量度十個 fish Tab 同尺寸往返後嘅私人工作集。
+
+## 原生分割窗格（TASK-318–335）
+
+2026-12-15 使用者批准規劃及拆分。操作依 `SCOPE.md` 第 7 節。以下只列驗收要求，未批准實作、編譯或執行測試。共用邏輯用固定輸入及假 adapter 驗證，兩平台原生接線分開驗收。
+
+- [ ] **TASK-318 — 建立每個 Tab 嘅窗格樹**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-002`, `TASK-083` | **Unit Test:** `pane_tree_preserves_leaf_identity`
+  - **Done:** 每個 Tab 由一個有獨立 `PaneId` 嘅葉節點開始。純邏輯只分割指定葉節點，支援左右、上下混合及移除後收合。驗證 ID 唔重用、最後一格回報空樹、過期 ID、數量及深度超限唔改原樹。
+  - **Windows 影響:** 兩平台使用同一棵樹，唔依賴視窗或 PTY handle。
+
+- [ ] **TASK-319 — 計算窗格及分隔線範圍**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-318` | **Unit Test:** `pane_layout_tiles_content_without_overlap`
+  - **Done:** 由內容範圍、字格尺寸同分割比例計算矩形。初次等分，餘數分配固定，窗格連分隔線完整覆蓋內容且互不重疊。驗證奇數尺寸、巢狀分割、最小字格及極小視窗，空間不足拒絕新分割。
+  - **Windows 影響:** 以 DPI 換算後嘅內容像素驗證邊界，唔重複縮放。
+
+- [ ] **TASK-320 — 選取相鄰窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-319`, `TASK-085` | **Unit Test:** `pane_focus_selects_adjacent_leaf`
+  - **Done:** 每 Tab 記住一個焦點。只考慮指定方向有投影重疊嘅窗格，先選最近，再選重疊最大，平手按佈局順序。驗證四向、無鄰格保持原位、切 Tab 還原及移除焦點後選中有效窗格。
+  - **Windows 影響:** 共用方向選擇，唔移動原生視窗焦點。
+
+- [ ] **TASK-321 — 將終端狀態歸屬到窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-318`, `TASK-131`, `TASK-177`, `TASK-233` | **Unit Test:** `pane_sessions_keep_terminal_state_separate`
+  - **Done:** 沿用 `TabPty`，以 `TabId` 同 `PaneId` 定位獨立 PTY、Grid、歷史、選取、標題、模式及圖像狀態。Tab 保留佈局同字型大小。用假 session 驗證同 Tab 兩格互不污染、原單格行為及共用資源上限。
+  - **Windows 影響:** 每個 ConPTY 只屬於一個窗格，唔複製原生 handle。
+
+- [ ] **TASK-322 — 為新窗格啟動獨立 Shell**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-319`, `TASK-321` | **Unit Test:** `pane_spawn_rolls_back_failed_session`
+  - **Done:** 按新窗格尺寸預留資源，沿用現有 Shell 啟動設定，每次只建立一個新 session。用假 adapter 模擬額滿、啟動失敗及過期回覆，回收新增資源並保留舊 Shell、佈局同焦點。
+  - **Windows 影響:** 沿用 ConPTY 同使用者設定嘅程式及參數，唔硬編碼路徑。
+
+- [ ] **TASK-323 — 按來源窗格處理 PTY 讀寫**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-321`, `TASK-132`, `TASK-160`, `TASK-179` | **Unit Test:** `pane_io_routes_replies_to_source`
+  - **Done:** 現有事件迴圈按窗格分派輸出、寫入及終端回覆。用假事件交錯輸入、高流量、部分寫入同過期通知，驗證隱藏 Tab 繼續更新、回覆只到來源、失敗隔離、每輪有界及閒置唔忙等。
+  - **Windows 影響:** 核對 ConPTY 就緒通知同實際窗格，唔按目前焦點派送。
+
+- [ ] **TASK-324 — 按窗格尺寸同步 Grid 同 PTY**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-319`, `TASK-321`, `TASK-136`, `TASK-167` | **Unit Test:** `pane_resize_syncs_grid_pty_and_budget`
+  - **Done:** 分割、收合、視窗或字型大小改變時，按各格可用範圍更新行列同總預算。用假 PTY 驗證只通知尺寸改變嘅格、極小視窗唔送零尺寸、超限及部分失敗有明確處理，唔錯報同步成功。
+  - **Windows 影響:** 驗證 DPI 轉換後傳畀 ConPTY 嘅行列數。
+
+- [ ] **TASK-325 — 繪製目前 Tab 嘅所有可見窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-324`, `TASK-091`, `TASK-171`, `TASK-224`, `TASK-227` | **Unit Test:** `pane_render_clips_to_visible_rectangles`
+  - **Done:** 共用 OpenGL 繪圖按窗格偏移及裁剪，畫分隔線同焦點提示。用固定畫面驗證繁中寬字、游標、選取、圖像及局部重繪唔越界，非焦點窗格可更新，隱藏 Tab 唔繪製。
+  - **Windows 影響:** 另驗隱藏視窗像素及實機 OpenGL 顯示。
+
+- [ ] **TASK-326 — 將鍵盤輸入綁定焦點窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-320`, `TASK-323`, `TASK-133`, `TASK-163`, `TASK-234` | **Unit Test:** `pane_keyboard_discards_stale_focus_events`
+  - **Done:** 切換時更新焦點世代、終端焦點通知同安全標題。用假按鍵驗證文字、legacy／Kitty 編碼只到目前窗格，過期重複鍵、放鍵及延遲動作唔誤送，切走再切返亦有效。
+  - **Windows 影響:** 驗證原生 key／text 對應、AltGr 同失焦。
+
+- [ ] **TASK-327 — 隔離窗格複製及貼上**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-326`, `TASK-092`, `TASK-152`, `TASK-153`, `TASK-236`, `TASK-237` | **Unit Test:** `pane_clipboard_cancels_stale_paste`
+  - **Done:** Copy 只取目標窗格選取。Paste 同確認框綁定原視窗、Tab、Pane 及焦點世代。模擬延遲讀取、切換、關閉同部分寫入，取消後唔轉送，保留 bracketed framing、多行策略及 Linux Primary 隔離。
+  - **Windows 影響:** 驗證 Unicode Clipboard、鎖定重試及取消期間切換窗格。
+
+- [ ] **TASK-328 — 綁定輸入法組字及候選位置**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-325`, `TASK-326`, `TASK-175`, `TASK-176`, `TASK-238`, `TASK-239` | **Unit Test:** `pane_ime_checks_epoch_and_cursor_origin`
+  - **Done:** 模擬組字中切格、關閉、切返及延遲提交。舊組字清除，preedit 唔入 PTY，有效 commit 只送一次。候選位置包含窗格偏移，跟隨捲動、縮放及分隔線移動。
+  - **Windows 影響:** 分開驗原生 IME 事件及 DPI，另做 Windows 繁中同 Sway／Fcitx5 真機驗收。
+
+- [ ] **TASK-329 — 按滑鼠位置選取窗格及換算座標**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-325`, `TASK-326`, `TASK-141`, `TASK-157`, `TASK-162`, `TASK-235` | **Unit Test:** `pane_pointer_routes_local_coordinates`
+  - **Done:** 點擊切換焦點，選取、滾輪及應用程式滑鼠事件按窗格原點換算。模擬跨格拖選、邊界、Tab Bar 同分隔線點擊，拖選固定原格，唔將同一事件送到兩個 Shell。
+  - **Windows 影響:** 驗證縮放後座標、滑鼠捕捉及失焦取消。
+
+- [ ] **TASK-330 — 拖動分隔線調整比例**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-329`, `TASK-324` | **Unit Test:** `pane_divider_drag_respects_subtree_minima`
+  - **Done:** 只更新命中分隔線嘅比例，按兩側子樹最小尺寸限制拖動，沿用尺寸同步。模擬巢狀拖動、越界、放開、失焦及視窗縮放，唔觸發文字選取或 PTY 滑鼠事件。
+  - **Windows 影響:** 驗證拖出視窗及失去滑鼠捕捉時結束拖動。
+
+- [ ] **TASK-331 — 關閉單一窗格及回收資源**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-320`, `TASK-323`, `TASK-324`, `TASK-134`, `TASK-135` | **Unit Test:** `pane_close_reaps_only_owned_session`
+  - **Done:** 只清理指定窗格嘅佇列、PTY、child 同預算，收合佈局並更新焦點。最後一格沿用關 Tab 流程，整個 Tab 關閉時回收其全部窗格。模擬重複關閉、EOF、child 退出同延遲事件，保留既有退出策略及其他 Shell。
+  - **Windows 影響:** 核對 ConPTY、等待通知同 handle 只回收一次。
+
+- [ ] **TASK-332 — 設定窗格快捷鍵同處理衝突**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-096`, `TASK-204`, `TASK-313` | **Unit Test:** `pane_bindings_preserve_explicit_tab_shortcuts`
+  - **Done:** 按 `SCOPE.md` 第 7.1 節定義七個可設定動作。驗證舊設定明確佔用新預設鍵時保留自訂並提示、明確重複綁定報錯、設定往返及單次匹配。各動作接通時先啟用對應預設鍵，避免攔截未支援嘅操作。
+  - **Windows 影響:** 使用同一份 TOML，逐一核對右移有 Shift、其餘方向冇 Shift。
+
+- [ ] **TASK-333 — 確認後關閉目前窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-326`, `TASK-331`, `TASK-332`, `TASK-203` | **Unit Test:** `pane_close_prompt_revalidates_target`
+  - **Done:** 將 `Ctrl+Shift+W` 預設動作由 `close_tab` 移交 `close_pane`，保留自訂綁定。確認框綁定當時嘅 Tab、Pane 同焦點世代。確認只關原格一次，取消、目標失效或焦點改變唔關任何格。模擬最後一格、連按及提示期間輸入，按鍵唔漏入 Shell。
+  - **Windows 影響:** 原生按鍵及文字事件由同一個確認流程消耗。
+
+- [ ] **TASK-334 — 用方向快捷鍵切換窗格**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-326`, `TASK-332` | **Unit Test:** `pane_direction_shortcuts_move_focus_once`
+  - **Done:** 按 `Alt+←`、`Alt+Shift+→`、`Alt+↑`、`Alt+↓` 套用相鄰窗格規則。模擬混合分割、邊界同自訂鍵，每次只切一次，已處理嘅鍵唔入 PTY，未綁定嘅 `Alt+→` 沿用原路由。
+  - **Windows 影響:** 另驗原生 Alt 組合鍵、系統選單及文字事件唔重複處理。
+
+- [ ] **TASK-335 — 接通目前窗格嘅左右及上下分割**
+  - **Platform:** 雙平台共用 | **Dependencies:** `TASK-322`, `TASK-327`, `TASK-328`, `TASK-330`, `TASK-333`, `TASK-334` | **Unit Test:** `pane_split_shortcuts_create_one_focused_shell`
+  - **Done:** `Alt+Shift+H` 向右、`Alt+Shift+V` 向下分割目前窗格，成功後聚焦新格。用假事件驗證連續 H、V 形成三格、原 Shell 保留、切 Tab 還原、確認收合、空間不足或啟動失敗有提示且原狀不變。
+  - **Windows 影響:** 用原生 ConPTY 驗證已設定嘅 Shell。兩平台分開記錄 headless 回歸同真機鍵鼠、分隔線拖動、背景輸出、複製貼上及中文輸入。
 
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 

@@ -14,7 +14,7 @@ Ptyra 要解決四個實際問題：
 
 1. **可靠 Copy & Paste**：Firefox、Terminal、Editor 之間複製繁體中文、多行文字唔出錯。
 2. **原生中文輸入**：Linux Fcitx5 同 Windows IME 分別處理切換、Preedit、Candidate Position、Commit，唔重複輸入。
-3. **真正 Native GUI Tabs**：一個 Window，有 Tab Bar；每個 Tab 有自己嘅 PTY、Shell 同 Scrollback。
+3. **原生分頁同窗格**：一個 Window 有 Tab Bar，每個 Tab 預設一個窗格。原生分割規劃見第 7 節。
 4. **低資源、長時間穩定**：Idle 唔忙等；唔依賴 GTK、Qt 或 XWayland GUI runtime。
 
 **Kitty Keyboard** 同 **Kitty Graphics** 都保留喺產品 Scope，但在基本 Terminal、Clipboard、IME 同 Tabs 工作完成後先實作。兩套協定分別驗收，不以一個籠統「Kitty compatible」聲稱代替。
@@ -41,7 +41,7 @@ Ptyra 要解決四個實際問題：
 - Rust application；Linux 使用 Native Wayland connection、xdg-toplevel、seat、keyboard、mouse、frame callbacks；Windows 原生 adapters 依下方 TASK 邊界交付。
 - PTY、default Shell、terminal parser/core adapter、UTF-8、ANSI/VT、colors、alternate screen。
 - Unicode cell width、繁體中文字型 fallback、cursor、selection overlay、bounded scrollback。
-- GUI Tab Bar，新增、關閉、切換 Tabs；每 Tab PTY / Grid / Scrollback / Selection 獨立。
+- GUI Tab Bar，新增、關閉、切換 Tabs。現有單窗格 Tab 各自擁有獨立 PTY / Grid / Scrollback / Selection。
 - Wayland Clipboard：Copy/Paste、text MIME、FD lifecycle、UTF-8、多行、soft wrap。
 - Mouse selection、double/triple click、Primary Selection、middle-click（compositor 支援時）。
 - Bracketed Paste、Paste target isolation、multiline paste safety policy。
@@ -58,6 +58,11 @@ Ptyra 要解決四個實際問題：
 - Windows 不依賴 WSL、Wayland 或 Fontconfig；Linux 保留 Sway/Fcitx5、Unix PTY、Fontconfig、Wayland Clipboard／Primary 同原有安裝路徑。
 - Windows 初版 portable package 唔修改 PATH／registry／全域設定，唔新增 MSI 或自動更新；每個平台嘅 native dependency 如實列明。
 - Windows 無 Primary Selection 能力時停用該路徑，唔偷換成普通 Clipboard。已完成 Linux TASK 唔自動代表 Windows 完成；雙平台各自驗收。
+
+### 已規劃：原生分割窗格（TASK-318–335）
+
+- 2026-12-15 使用者批准更新範圍同拆分任務。Linux 同 Windows 共用佈局及操作規則，快捷鍵參照使用者現有 WezTerm 設定。實作、編譯及測試另待批准。
+- 支援同一 Tab 內重複左右及上下分割、方向鍵及滑鼠切換焦點、拖動分隔線、確認關閉目前窗格。沿用 Ptyra TOML 及 Shell 設定，唔讀取或執行 WezTerm Lua。
 
 ### Planned: Rust 重寫 OpenConsole（TASK-250–289）
 
@@ -81,7 +86,7 @@ Ptyra 要解決四個實際問題：
 - 自行重寫完整 Shell 或 ANSI parser。
 - 自帶 SSH client、Kitty kittens、Kitty remote control、Web browser、插件系統。
 - 完整 Kitty private features 兼容聲明。
-- 自動恢復已失去 PTY process 嘅 Shell session、跨 Window 移動 Tabs、Splits。
+- 自動恢復已失去 PTY process 嘅 Shell session、跨 Window 移動 Tabs。
 - 改動系統全域 Fcitx5、Sway、Mesa、Firefox 或其他 Terminal 設定。
 - Shell child process sandbox；Terminal 不保證 child program 嘅行為或網絡活動。
 
@@ -101,13 +106,13 @@ Sway / Wayland compositor
             Pure Event Router
     ├─ Clipboard Policy + Transfer State
     ├─ IME State Machine
-    ├─ Tabs / Focus Manager
+    ├─ Tabs / Focus Manager（規劃加入 Pane 佈局）
     ├─ Terminal Core Adapter
     ├─ PTY Process Controller
     └─ Renderer / Tab Bar / Overlay
                   │
                   ▼
-          Active Tab PTY / Shell
+          PTY / Shell（現時每 Tab 一組，規劃每 Pane 一組）
 ```
 
 上圖係 Linux 路徑。Windows 原生視窗／輸入／Clipboard／IME adapters 接入相同 pure logic，Shell 連接使用 ConPTY；Windows context 接入共用 OpenGL renderer。平台 I/O 與 pure reducer 分開，沿用 TabPty 同既有 API；平台 API 必須有 fake adapters。
@@ -146,7 +151,7 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux／Windows native libraries。
 - MIME 選擇有固定順序；支援 `text/plain;charset=utf-8` 同可用 fallback。
 - FD streaming 支援 partial read/write、EINTR、EOF、cancellation、可設定 byte limit。
 - 不自動 trim、不自動補 newline、不靜默截斷。
-- Paste 目標綁定發起時嘅 `TabId`。關閉/切換 Tabs 不可誤送其他 Shell。
+- Paste 目標綁定發起時嘅 `TabId`，分割後同時綁定 `PaneId`。切換或關閉 Tab／Pane 時取消待處理 Paste，唔可以將餘下內容送到其他 Shell。
 - Terminal mode 開啟 Bracketed Paste 時按規格處理。
 - Terminal mode 冇 Bracketed Paste 時，多行 Paste 需明確安全確認策略。
 - Bracketed Paste 唔係 Shell command sandbox，不能保證所有指令都唔會被執行。
@@ -172,9 +177,9 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux／Windows native libraries。
 - Sway 與 Fcitx5 用 compositor/IME 一側嘅 `input-method-v2`。Ptyra 唔直接實作此 protocol。
 - 處理 enter、leave、enable、disable、commit request 時序。
 - Preedit 係 UI overlay。唔可以直接寫入 PTY。
-- `commit_string` 只在相應 `done` transaction 完成後送入正確 Tab PTY。
-- 使用 focus epoch / TabId 防止 stale event 導致字元跨 Tab。
-- `set_cursor_rectangle` 追隨 Cursor、resize、scroll、scale、Tab 切換。
+- `commit_string` 只在相應 `done` transaction 完成後送入原本聚焦嘅 PTY 一次。
+- 使用 focus epoch / TabId，分割後加上 PaneId，防止過期事件跨窗格或切走再切返後生效。
+- `set_cursor_rectangle` 追隨 Cursor、resize、scroll、scale、Tab／Pane 切換及窗格偏移。
 - 無可靠 editable surrounding text 時唔偽造內容；`delete_surrounding_text` 不可盲目送 Backspace。
 - Fcitx5 restart / temporarily unavailable 時，普通英文 keyboard 應繼續正常。
 
@@ -182,14 +187,33 @@ Ptyra 主要用 Rust，但可依賴合理嘅 Linux／Windows native libraries。
 
 Windows IME 由 TASK-238／239 獨立處理原生組字／提交／候選位置；共用 preedit 唔入 PTY、commit 一次及 focus epoch／TabId 隔離要求。Windows 唔沿用 Wayland done transaction；必須用已記錄版本嘅 Windows 繁體中文輸入法另作真機驗收。
 
-## 7. Tabs Contract
+## 7. 分頁同窗格
 
 - GUI 顯示可點擊 Tab Bar；唔用 Sway tabbed layout、tmux 或 Zellij 代替。
-- 每個 Tab 擁有獨立 PTY、Shell PID、terminal grid、scrollback、selection、title。
+- 現有單窗格 Tab 以 `TabId` 隔離 PTY、Shell PID、terminal grid、scrollback、selection、title 同輸入。
 - 一個 Tab 關閉唔可以殺死或污染其他 Tab。
 - 隱藏 Tab 仍處理 PTY output，但只 Render active Tab。
-- Clipboard, IME, keyboard focus target 都以 `TabId` 做 routing。
 - Tab label 來自 untrusted title 時需要控制字元過濾與長度上限。
+
+### 7.1 分割後嘅操作規格（待實作）
+
+| 預設快捷鍵 | 操作 |
+|---|---|
+| `Alt+Shift+H` | 左右分割目前窗格，新窗格喺右邊 |
+| `Alt+Shift+V` | 上下分割目前窗格，新窗格喺下面 |
+| `Alt+←` / `Alt+Shift+→` | 移向左／右相鄰窗格 |
+| `Alt+↑` / `Alt+↓` | 移向上／下相鄰窗格 |
+| `Ctrl+Shift+W` | 要求確認後關閉目前窗格，最後一格關閉時一併關閉所屬 Tab |
+
+- 快捷鍵可設定。將原本 `close_tab` 嘅預設鍵移交 `close_pane`，保留明確自訂嘅綁定。舊設定已佔用新預設鍵時沿用自訂動作，提示衝突，唔改寫設定檔。明確關閉整個 Tab 仍針對該 Tab 全部窗格。
+- 每個 Tab 保存獨立佈局、字型大小同焦點。只對目前窗格等分，支援混合方向巢狀分割。新窗格沿用目前平台嘅 Shell 啟動設定，成功後取得焦點。空間、資源不足或啟動失敗時保留原狀並提示。
+- 點擊窗格切換焦點。拖動分隔線只調整相鄰區域，保留最小可用尺寸。關閉後由同層剩餘窗格或子樹填滿空位。
+
+### 7.2 分割後嘅隔離規格（待實作）
+
+- `Window → Tab → Pane → PTY`。每個窗格有穩定 `PaneId`、獨立 Shell、Grid、Scrollback、Selection、title、終端模式同圖像狀態。沿用平台 PTY adapter，唔因位置或焦點改變而重啟 Shell。
+- 鍵盤、Clipboard、IME 同延遲操作核對原本視窗、Tab、Pane 及有效期。PTY 回覆送返來源窗格。個別 Shell 退出或失敗唔影響其他窗格。
+- 持續處理所有窗格輸出，只繪製目前 Tab 內可見窗格。繪圖、滑鼠、選取同候選字定位共用同一套窗格座標。限制窗格數量、佈局深度及總資源，字型同 glyph cache 繼續共用。
 
 ## 8. Rendering / Resource Budget
 
@@ -206,7 +230,7 @@ Windows IME 由 TASK-238／239 獨立處理原生組字／提交／候選位置�
 | 1 empty Tab PSS | ≤ 80 MiB | 1920×1080、scale=1、同一 font，穩定 60 秒 |
 | Additional idle Tab PSS | ≤ 15 MiB | 同一 Window，新開空白 Shell |
 | Idle CPU | < 1% of one core | 使用 htop 單核計，不用全 CPU 平均 |
-| Scrollback | Default 5,000 lines / Tab | Configurable，具有限額 |
+| Scrollback | 預設每個終端 5,000 行 | 分割後每窗格獨立，受總資源上限約束 |
 | Idle repaint | No continuous repaint | 除 cursor blink / surface updates |
 
 以上係 Design Targets，唔係保證。必須以用戶實機測試調整並記錄差異。
@@ -238,6 +262,7 @@ Windows IME 由 TASK-238／239 獨立處理原生組字／提交／候選位置�
 - Clipboard 測 MIME、UTF-8、FD partial reads、TabId target、limits、OSC 52 policy。
 - IME 測 pending transaction、Preedit、Commit、done、focus epoch、tab reset。
 - Tabs 測開/關、獨立 Scrollback、active-only Render、Clipboard/IME routing。
+- 分割窗格用假 PTY 同固定事件序列測混合分割、方向焦點、拖動、關閉、資源不足、失敗回復及延遲輸入隔離。
 - Rendering 測 CJK width、cell layout、damage、cache eviction。
 
 ### Integration / Acceptance
@@ -247,6 +272,7 @@ Windows IME 由 TASK-238／239 獨立處理原生組字／提交／候選位置�
 - Firefox / Kitty ↔ Ptyra Copy & Paste，含繁體中文及多行內容。
 - 中文 IME 切換、Candidate placement、Fast key events、Tab switching。
 - 多 Tabs + `vim`/`htop`/`tmux`/`Codex` 實際使用。
+- 分割窗格分別喺 Sway／Fcitx5 同 Windows 原生桌面驗證快捷鍵、滑鼠、縮放、繁中輸入、複製貼上、背景輸出及最後一格關閉。分開記錄 headless 同真機結果。
 - Long-running soak test，記錄 Crash、CPU、PSS、RSS 與 GPU resource usage。
 - 受信任與不受信任嘅 OSC/ANSI input fuzz tests。
 
