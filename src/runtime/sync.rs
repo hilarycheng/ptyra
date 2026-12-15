@@ -1,4 +1,4 @@
-//! Synchronized presentation deadlines share the runtime's event-driven poll timeout.
+//! 同步顯示同調整大小後嘅回收共用事件迴圈限期。
 use crate::{
     clock::{Clock, Deadline},
     tabs::{TabPty, TabRegistry},
@@ -7,7 +7,7 @@ pub(super) fn refresh<P: TabPty>(
     tabs: &mut TabRegistry<P>,
     clock: &impl Clock,
 ) -> Option<Deadline> {
-    tabs.sync_deadline(clock)
+    tabs.refresh_deadlines(clock)
 }
 pub(super) fn held<P: TabPty>(tabs: &TabRegistry<P>) -> bool {
     tabs.active()
@@ -32,6 +32,23 @@ mod tests {
             .terminal_mut()
             .feed(id, bytes)
             .unwrap();
+    }
+    #[test]
+    fn resize_releases_spare_rows_after_sync_timeout() {
+        let id = TabId(1);
+        let clock = FakeClock::default();
+        let mut tabs = TabRegistry::<Fake>::default();
+        tabs.insert(id, 4, 20).unwrap();
+        tabs.resize_all(6, 20).unwrap();
+        feed(&mut tabs, id, b"\x1b[?2026h");
+        let first = refresh(&mut tabs, &clock).unwrap();
+        assert_eq!(first.remaining(&clock), Duration::from_millis(150));
+        clock.advance(first.remaining(&clock)).unwrap();
+        let second = refresh(&mut tabs, &clock).unwrap();
+        assert_eq!(second.remaining(&clock), Duration::from_millis(100));
+        assert!(!held(&tabs));
+        tabs.close(id);
+        assert_eq!(refresh(&mut tabs, &clock), None);
     }
     #[test]
     fn runtime_sync_update_timeout_releases_frame() {

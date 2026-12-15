@@ -274,13 +274,18 @@ impl<P: TabPty> TabRegistry<P> {
             tab.terminal.sync_presented();
         }
     }
-    pub(crate) fn sync_deadline(
+    pub(crate) fn refresh_deadlines(
         &mut self,
         clock: &impl crate::clock::Clock,
     ) -> Option<crate::clock::Deadline> {
         self.entries
             .iter_mut()
-            .filter_map(|tab| tab.terminal.sync_update(clock))
+            .flat_map(|tab| {
+                let term = &mut tab.terminal;
+                term.sync_update(clock)
+                    .into_iter()
+                    .chain(term.resize_deadline(clock))
+            })
             .min_by_key(|deadline| deadline.remaining(clock))
     }
 

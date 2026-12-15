@@ -205,6 +205,68 @@ mod tests {
     use super::*;
     use crate::{TabId, tabs::tests::FakePty};
     #[test]
+    fn resize_releases_spare_rows() {
+        use crate::clock::FakeClock;
+        use alacritty_terminal::index::{Column, Line};
+        use std::{sync::Arc, time::Duration};
+        let clock = FakeClock::default();
+        let mut tabs = TabRegistry::<FakePty>::with_scrollback(100).unwrap();
+        let mut discarded = Vec::new();
+        for id in [TabId(1), TabId(2)] {
+            tabs.insert(id, 8, 20).unwrap();
+            let term = tabs.get_mut(id).unwrap().terminal_mut();
+            for bytes in [
+                "主畫面e\u{301}\x1b7\x1b[8;1Hx\u{301}\x1b[H",
+                "\x1b[?1049h\x1b[H替代e\u{301}\x1b7\x1b[8;1Hy\u{301}\x1b[H",
+            ] {
+                term.feed(id, bytes.as_bytes()).unwrap();
+                let cell = &term.grid().unwrap()[Line(7)][Column(0)];
+                discarded.push(Arc::downgrade(cell.extra.as_ref().unwrap()));
+            }
+            if id == TabId(1) {
+                term.feed(id, b"\x1b[?1049l").unwrap();
+            }
+        }
+        assert!(tabs.resize_all(6, 20).unwrap());
+        let first = tabs.refresh_deadlines(&clock).unwrap();
+        assert_eq!(first.remaining(&clock), Duration::from_millis(250));
+        clock.advance(Duration::from_millis(200)).unwrap();
+        assert!(tabs.resize_all(4, 20).unwrap());
+        let next = tabs.refresh_deadlines(&clock).unwrap();
+        clock.advance(Duration::from_millis(249)).unwrap();
+        assert!(!tabs.resize_all(4, 20).unwrap());
+        assert!(tabs.resize_all(0, 20).is_err());
+        assert_eq!(tabs.refresh_deadlines(&clock), Some(next));
+        assert!(discarded.iter().all(|cell| cell.upgrade().is_some()));
+        let budget = tabs.allocated_cells();
+        clock.advance(Duration::from_millis(1)).unwrap();
+        assert_eq!(tabs.refresh_deadlines(&clock), None);
+        assert_eq!(
+            discarded
+                .iter()
+                .map(|cell| cell.upgrade().is_some())
+                .collect::<Vec<_>>(),
+            [false, false, true, false]
+        );
+        assert_eq!(tabs.allocated_cells(), budget);
+        let alt = tabs.get_mut(TabId(2)).unwrap().terminal_mut();
+        assert!(
+            alt.mode()
+                .unwrap()
+                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+        );
+        assert_eq!(alt.grid().unwrap()[Line(0)][Column(0)].c, '替');
+        alt.feed(TabId(2), b"\x1b[?1049l").unwrap();
+        assert_eq!(tabs.refresh_deadlines(&clock), None);
+        assert!(discarded.iter().all(|cell| cell.upgrade().is_none()));
+        for id in [TabId(1), TabId(2)] {
+            let grid = tabs.get(id).unwrap().terminal().grid().unwrap();
+            assert_eq!(grid[Line(0)][Column(0)].c, '主');
+            assert_eq!(grid[Line(0)][Column(6)].zerowidth(), Some(&['\u{301}'][..]));
+        }
+    }
+
+    #[test]
     fn tab_font_geometry_is_independent() {
         use crate::{config::Config, renderer::raster::Raster};
         let font = ab_glyph::FontVec::try_from_vec(

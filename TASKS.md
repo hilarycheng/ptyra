@@ -1657,6 +1657,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 保留字型選擇次序、TTC 索引、字型容量上限、繁中同組合字覆蓋。以相同單 Tab fish 工作量比較私人工作集及提交量，檢查釋放同渲染結果。
   - **Source / verification:** src/font/windows/、src/font/windows.rs、src/renderer/、src/runtime/windows.rs。驗證唯讀映射、損壞及超限檔案、Windows 隱藏視窗像素及雙平台回歸。
 
+- [ ] **TASK-317 — 回收視窗高度變化後嘅 Grid 備用行**
+  - **Dependencies:** `TASK-136`, `TASK-177` | **Unit Test:** `resize_releases_spare_rows`
+  - **Done:** Windows 同 Linux 共用回收邏輯。首次歷史擴展同高度穩定後只釋放多餘行，保留歷史、游標、主畫面、替代畫面同現有配置上限。重複調整期間合併回收，閒置時唔輪詢。
+  - **Source / verification:** src/terminal.rs、src/tabs.rs、src/tabs/resize.rs、src/runtime/sync.rs。用假時鐘及實際儲存引用驗證，另量度十個 fish Tab 同尺寸往返後嘅私人工作集。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text

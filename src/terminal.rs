@@ -80,6 +80,18 @@ pub struct Terminal {
     reserved_rows: u16,
     reserved_columns: u16,
     allocated_cells: usize,
+    resize_cleanup: ResizeCleanup,
+}
+
+enum ResizeCleanup {
+    Initial,
+    Idle,
+    HeightChanged,
+    Waiting {
+        deadline: crate::clock::Deadline,
+        both: bool,
+    },
+    AwaitMain,
 }
 
 /// Borrowed view of one Tab's visible cells and render state; no payload Debug.
@@ -201,6 +213,7 @@ impl Terminal {
             content_epoch: Some(0),
             reserved_rows: rows,
             reserved_columns: columns,
+            resize_cleanup: ResizeCleanup::Initial,
             allocated_cells: cell_reservation(rows, columns, scrollback_lines)
                 .ok_or_else(invalid)?,
             core: Some(Core {
@@ -605,9 +618,11 @@ impl Terminal {
             .core
             .as_mut()
             .ok_or_else(|| error(ErrorKind::NotConnected))?;
-        if core.term.grid().screen_lines() != usize::from(rows)
-            || core.term.grid().columns() != usize::from(columns)
-        {
+        let height_changed = core.term.grid().screen_lines() != usize::from(rows);
+        if height_changed || core.term.grid().columns() != usize::from(columns) {
+            if height_changed {
+                self.resize_cleanup = ResizeCleanup::HeightChanged;
+            }
             self.content_epoch = self.content_epoch.and_then(|epoch| epoch.checked_add(1));
             core.graphics.clear_screen(crate::selection::Screen::Main);
             core.selection_layout_epoch = core
@@ -625,6 +640,55 @@ impl Terminal {
         self.reserved_rows = self.reserved_rows.max(rows);
         self.reserved_columns = self.reserved_columns.max(columns);
         Ok(())
+    }
+
+    /// 只用現有事件迴圈嘅時鐘。拖拉期間重設限期，唔逐格釋放再分配。
+    pub(crate) fn resize_deadline(
+        &mut self,
+        clock: &impl crate::clock::Clock,
+    ) -> Option<crate::clock::Deadline> {
+        use crate::clock::Deadline;
+        let term = &mut self.core.as_mut()?.term;
+        let delay = Duration::from_millis(250);
+        let (deadline, both) = match self.resize_cleanup {
+            // 新 Tab 首次產生歷史亦會分配一批備用行。只回收一次，
+            // 避免持續輸出時不斷釋放同重新分配同一批行。
+            ResizeCleanup::Initial if term.grid().history_size() == 0 => return None,
+            ResizeCleanup::Initial => (Deadline::after(clock, delay), false),
+            ResizeCleanup::Idle => return None,
+            ResizeCleanup::AwaitMain => {
+                if !term.mode().contains(TermMode::ALT_SCREEN) {
+                    term.grid_mut().truncate();
+                    self.resize_cleanup = ResizeCleanup::Idle;
+                }
+                return None;
+            }
+            ResizeCleanup::HeightChanged => (Deadline::after(clock, delay), true),
+            ResizeCleanup::Waiting { deadline, both } => (Some(deadline), both),
+        };
+        if let Some(deadline) = deadline.filter(|d| !d.is_due(clock)) {
+            self.resize_cleanup = ResizeCleanup::Waiting { deadline, both };
+            return Some(deadline);
+        }
+        self.resize_cleanup = ResizeCleanup::Idle;
+        // 0.26 嘅 truncate 只移除可見行同歷史以外嘅備用行，唔改資源預算。
+        term.grid_mut().truncate();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            // 唔干擾全螢幕程式。主畫面等程式退出替代畫面後先回收，唔另外喚醒。
+            self.resize_cleanup = ResizeCleanup::AwaitMain;
+        } else if both {
+            // 0.26 只公開目前 Grid。替代畫面每次進入都會重設，故只喺主畫面
+            // 成對切換，保存 swap_alt 會改動嘅游標同選區。核心 Kitty 已停用，
+            // Ptyra 獨立管理鍵盤模式，期間唔處理輸入或繪圖。
+            let selection = term.selection.take();
+            let saved = std::mem::take(&mut term.grid_mut().saved_cursor);
+            term.swap_alt();
+            term.grid_mut().truncate();
+            term.swap_alt();
+            term.grid_mut().saved_cursor = saved;
+            term.selection = selection;
+        }
+        None
     }
 
     /// Current core flags, including ALT_SCREEN and BRACKETED_PASTE.

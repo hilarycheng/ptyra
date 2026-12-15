@@ -104,6 +104,85 @@ fn runtime_resource_caps_apply_to_actual_owners() {
 }
 
 #[test]
+fn resize_releases_spare_rows_once_after_initial_history_growth() {
+    let id = TabId(7);
+    let mut terminal = Terminal::with_scrollback(id, 4, 20, 100).unwrap();
+    let clock = crate::clock::FakeClock::default();
+    terminal.feed(id, b"prompt").unwrap();
+    assert!(terminal.resize_deadline(&clock).is_none());
+    terminal.feed(id, b"\r\n1\r\n2\r\n3\r\n4").unwrap();
+    let due = terminal.resize_deadline(&clock).unwrap();
+    clock.advance(due.remaining(&clock)).unwrap();
+    assert_eq!(terminal.resize_deadline(&clock), None);
+    let mut expected = terminal.grid().unwrap().clone();
+    expected.truncate();
+    assert_eq!(terminal.grid().unwrap(), &expected);
+    assert_eq!(expected.history_size(), 1);
+    terminal.feed(id, b"\r\n5").unwrap();
+    assert_eq!(terminal.resize_deadline(&clock), None);
+    assert_eq!(terminal.grid().unwrap().history_size(), 2);
+}
+
+#[test]
+fn resize_releases_spare_rows_preserving_history_and_cursor() {
+    use alacritty_terminal::{
+        grid::Scroll,
+        index::{Point, Side},
+        selection::{Selection, SelectionType},
+    };
+    let id = TabId(1);
+    let clock = crate::clock::FakeClock::default();
+    let mut terminal = Terminal::with_scrollback(id, 4, 20, 20).unwrap();
+    for n in 0..40 {
+        terminal
+            .feed(id, format!("{n}中e\u{301}\r\n").as_bytes())
+            .unwrap();
+    }
+    terminal.resize(7, 20).unwrap();
+    terminal
+        .feed(id, b"\x1b[2;3H\x1b7\x1b[3;5H\x1b[?2004h\x1b[>1u")
+        .unwrap();
+    terminal.scroll_viewport(Scroll::Delta(3)).unwrap();
+    let core = terminal.core.as_mut().unwrap();
+    let mut selection = Selection::new(
+        SelectionType::Simple,
+        Point::new(Line(-2), Column(0)),
+        Side::Left,
+    );
+    selection.update(Point::new(Line(1), Column(5)), Side::Right);
+    core.term.selection = Some(selection.clone());
+    let mut expected = core.term.grid().clone();
+    expected.truncate();
+    assert_eq!(expected.display_offset(), 3);
+    assert_ne!(expected.cursor.point, expected.saved_cursor.point);
+    let epochs = (terminal.content_epoch(), terminal.selection_layout_epoch());
+    let mode = *terminal.mode().unwrap();
+    let keyboard = terminal.keyboard_flags();
+    let due = terminal.resize_deadline(&clock).unwrap();
+    clock.advance(due.remaining(&clock)).unwrap();
+    assert_eq!(terminal.resize_deadline(&clock), None);
+    let grid = terminal.grid().unwrap();
+    assert_eq!(grid, &expected);
+    assert_eq!(grid.cursor, expected.cursor);
+    assert_eq!(grid.saved_cursor, expected.saved_cursor);
+    assert_eq!(
+        terminal.core.as_ref().unwrap().term.selection,
+        Some(selection)
+    );
+    assert_eq!(
+        (terminal.content_epoch(), terminal.selection_layout_epoch()),
+        epochs
+    );
+    assert_eq!(terminal.mode(), Some(&mode));
+    assert_eq!(terminal.keyboard_flags(), keyboard);
+    terminal.feed(id, b"\x1b8").unwrap();
+    assert_eq!(
+        terminal.grid().unwrap().cursor.point,
+        expected.saved_cursor.point
+    );
+}
+
+#[test]
 fn runtime_resource_caps_apply_to_actual_owners_after_wide_reflow() {
     let mut terminal = Terminal::with_scrollback(TabId(2), 52, 80, 1).unwrap();
     let mut text = "x".repeat(49 * 80 + 29);
