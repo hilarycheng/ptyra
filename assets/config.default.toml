@@ -1,6 +1,6 @@
 # 全部內置 defaults；可直接用 ptyra --config 載入。
-font_family = "monospace"
-font_size = 14.0
+font_family = "Fira Code"
+font_size = 16.0
 scrollback_lines = 5000
 clipboard_bytes = 16777216
 osc52_write = false

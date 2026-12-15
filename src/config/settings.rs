@@ -199,7 +199,7 @@ mod tests {
                 "bindings.paste",
             ]
         );
-        assert_eq!(original.font_size, 14.);
+        assert_eq!(original.font_size, 16.);
         drop(draft);
         assert_eq!(SettingsDraft::new(&original).validate().unwrap(), original);
     }

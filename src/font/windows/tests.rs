@@ -38,6 +38,15 @@ pub(super) fn collection(faces: &[&[u8]]) -> Vec<u8> {
 }
 
 #[test]
+fn default_font_keeps_monospace_fallbacks() {
+    let names = families("Fira Code");
+    assert_eq!(
+        &names[..4],
+        &["Fira Code", "Cascadia Mono", "Consolas", "Courier New"]
+    );
+}
+
+#[test]
 fn windows_font_discovery_preserves_coverage_and_limits() {
     let ttc = collection(&[PRIMARY, CJK]);
     let wanted = family(CJK);

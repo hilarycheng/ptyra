@@ -81,8 +81,8 @@ args = ['--login']
 
 | Setting | Default | Range or purpose |
 |---|---:|---|
-| `font_family` | `monospace` | Fontconfig family or pattern; up to 256 bytes, with no control characters |
-| `font_size` | `14.0` | 1–256 logical pixels |
+| `font_family` | `Fira Code` | 缺少 Fira Code 時使用等寬後備字型。名稱最多 256 bytes，禁止控制字元 |
+| `font_size` | `16.0` | 1–256 邏輯像素 |
 | `scrollback_lines` | `5000` | 0–10,000 lines per tab, subject to the shared cell budget |
 | `clipboard_bytes` | `16777216` | 1–16 MiB; receive, paste, and saved-selection limit; oversized text is rejected |
 | `osc52_write` | `false` | Enables PTY-originated Clipboard writes when explicitly set to `true`; reads stay denied |

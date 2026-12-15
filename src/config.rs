@@ -49,8 +49,8 @@ impl Default for Config {
             shell: None,
             bindings: bindings::Bindings::default(),
             colors: palette::Palette::default(),
-            font_family: "monospace".into(),
-            font_size: 14.0,
+            font_family: "Fira Code".into(),
+            font_size: 16.0,
             scrollback_lines: crate::terminal::DEFAULT_SCROLLBACK_LINES,
             clipboard_bytes: crate::clipboard::read::MAX_PASTE_BYTES,
             osc52_write: false,
@@ -519,8 +519,8 @@ mod tests {
             Config::from_toml(Some("# no overrides\n")).unwrap(),
             defaults
         );
-        assert_eq!(defaults.font_family, "monospace");
-        assert_eq!(defaults.font_size, 14.0);
+        assert_eq!(defaults.font_family, "Fira Code");
+        assert_eq!(defaults.font_size, 16.0);
         assert_eq!(
             defaults.scrollback_lines,
             crate::terminal::DEFAULT_SCROLLBACK_LINES

@@ -1591,6 +1591,18 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 保留全部 deprecated API slot 編號及 ABI 尺寸；與 baseline 比對非法 layer／opcode、過短 descriptor、NTSTATUS/HRESULT 特例，唔移除空位造成後續 API 編號錯位。
   - **Source / verification:** src/server/ApiSorter.cpp、dep/Console/conmsgl*.h；固定 slot／length／error fixtures。
 
+## Ptyra 桌面圖示及字型
+
+- [ ] **TASK-305 — A 款終端圖示**
+  - **Dependencies:** `TASK-200`, `TASK-226` | **Unit Test:** `windows_native_window_headless`、`launcher_icon_is_installed_and_rolled_back`
+  - **Done:** Windows EXE 及視窗左上角使用多尺寸圖示，Linux desktop entry 安裝同款 SVG。兩平台 release build 通過。
+  - **Source / verification:** assets/ptyra.svg、assets/ptyra.ico、build.rs、src/window/windows/native.rs。檢查視窗 class 圖示及安裝內容。
+
+- [ ] **TASK-306 — 跟隨本機 WezTerm 字型預設**
+  - **Dependencies:** `TASK-167`, `TASK-228` | **Unit Test:** `config_defaults_are_valid`
+  - **Done:** 預設 Fira Code、16 邏輯像素，保留明確設定及缺字 fallback，兩平台 release build 通過。
+  - **Source / verification:** src/config.rs、src/config/settings.rs、字型選擇 adapter。驗證預設值、覆寫及無 Fira Code 情況。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text

@@ -14,6 +14,11 @@ const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 48 * 1024 * 1024;
 
 pub(super) fn load(pattern: &str) -> Result<Vec<FontVec>> {
+    let pattern = if pattern.eq_ignore_ascii_case("Fira Code") {
+        "Fira Code,monospace"
+    } else {
+        pattern
+    };
     let mut child = Command::new("fc-match")
         .args(["-s", "-f", "%{file}\n%{index}\n", "--", pattern])
         .stdin(Stdio::null())

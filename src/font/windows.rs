@@ -30,11 +30,13 @@ struct Entry {
 }
 
 fn families(family: &str) -> Vec<&str> {
-    let mut names = if family.eq_ignore_ascii_case("monospace") {
-        vec!["Cascadia Mono", "Consolas", "Courier New"]
-    } else {
-        vec![family]
-    };
+    let mut names = Vec::new();
+    if !family.eq_ignore_ascii_case("monospace") {
+        names.push(family);
+    }
+    if names.is_empty() || family.eq_ignore_ascii_case("Fira Code") {
+        names.extend(["Cascadia Mono", "Consolas", "Courier New"]);
+    }
     names.extend_from_slice(FALLBACKS);
     names
 }
@@ -49,11 +51,7 @@ fn load_inventory(
         return Err("invalid Windows font family");
     }
     let names = families(family);
-    let primary_count = if family.eq_ignore_ascii_case("monospace") {
-        3
-    } else {
-        1
-    };
+    let primary_count = names.len() - FALLBACKS.len();
     // Registry names are only ordering hints; the file's actual face names decide selection.
     entries.sort_by_key(|entry| {
         let label = entry.label.to_lowercase();
@@ -63,6 +61,7 @@ fn load_inventory(
                 .position(|name| label.contains(&name.to_lowercase()))
                 .unwrap_or(usize::MAX),
             label.contains("bold") || label.contains("italic") || label.contains("oblique"),
+            !label.contains("regular"),
         )
     });
     let mut retained = budget.min(MAX_TOTAL_BYTES);

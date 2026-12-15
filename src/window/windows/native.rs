@@ -144,10 +144,17 @@ impl NativeWindow {
         unsafe {
             static CLASS_RESULT: OnceLock<Result<u16, u32>> = OnceLock::new();
             let class = CLASS_RESULT.get_or_init(|| {
+                let instance = GetModuleHandleW(null());
+                // 固定資源 ID 1 由本程式提供，系統擁有共享圖示，毋須 DestroyIcon。
+                let icon = LoadIconW(instance, std::ptr::without_provenance(1));
+                if icon.is_null() {
+                    return Err(GetLastError());
+                }
                 let definition = WNDCLASSW {
                     style: CS_OWNDC,
                     lpfnWndProc: Some(window_proc),
-                    hInstance: GetModuleHandleW(null()),
+                    hInstance: instance,
+                    hIcon: icon,
                     lpszClassName: CLASS,
                     hCursor: LoadCursorW(null_mut(), IDC_ARROW),
                     ..std::mem::zeroed()
@@ -627,6 +634,7 @@ mod tests {
         let expected = i32::from(system_dark_title_bar());
         // SAFETY: fixture 自己嘅 HWND，同步讀寫固定 BOOL；只改呢個視窗，唔改系統設定。
         unsafe {
+            assert_ne!(GetClassLongPtrW(hwnd, GCLP_HICON), 0);
             let read = || {
                 let mut dark = -1i32;
                 assert!(
