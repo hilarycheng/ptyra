@@ -1603,6 +1603,38 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 預設 Fira Code、16 邏輯像素，保留明確設定及缺字 fallback，兩平台 release build 通過。
   - **Source / verification:** src/config.rs、src/config/settings.rs、字型選擇 adapter。驗證預設值、覆寫及無 Fira Code 情況。
 
+## Ptyra 雙平台 Shell、Tab 調度及 Windows 常用組合鍵
+
+- [ ] **TASK-307 — 雙平台共用：指定 Shell 起始目錄**
+  - **Dependencies:** `TASK-246` | **Unit Test:** `shell_cwd_applies_to_initial_and_new_tabs`
+  - **Done:** 首個及新增 Tab 都將可選嘅 `[shell].cwd` 絕對路徑直接傳畀子程序。省略時沿用現有工作目錄。保留空格及 Unicode，拒絕相對、空白、含 NUL 或超限路徑。目錄不存在或無權進入時清楚報錯，唔更改 Ptyra 全域工作目錄，唔拼接 Shell 指令。
+  - **Source / verification:** `src/config/shell.rs`、`src/runtime.rs`、`src/runtime/windows.rs`。用 fake spawn 核對 cwd、program、args，再喺 Linux PTY 同 Windows ConPTY 驗證初始目錄，分開記錄 Shell 啟動腳本自行轉目錄嘅情況。
+
+- [ ] **TASK-308 — 雙平台共用：優先處理目前 Tab 嘅 PTY 讀寫**
+  - **Dependencies:** `TASK-132`, `TASK-133`, `TASK-230`, `TASK-233` | **Unit Test:** `active_tab_io_precedes_fair_background_progress`
+  - **Done:** 先處理輸入事件，再優先送出目前 Tab 已可寫嘅輸入及讀取可用輸出。切 Tab 後下一輪即更新優先次序，保留各 Tab 內 FIFO、貼上順序及原本目標。沿用每輪最多 4 次讀取、每次最多 16 KiB，背景 Tab 輪流分配餘額並保證持續有進度。背景資料有界緩衝、分批解析，協議回覆送回來源 Tab，只繪製目前 Tab 嘅終端內容。
+  - **Source / verification:** `src/tabs/output.rs`、`src/runtime.rs`、`src/runtime/windows.rs`。純調度邏輯共用，平台各自處理就緒通知及 I/O。用 fake PTY 驗證前景持續繁忙、阻塞、切換、關閉及閒置時嘅順序與上限，唔新增 event-loop thread。
+
+- [ ] **TASK-309 — 雙平台共用：驗證高頻輸出下嘅跨 Tab 隔離及輸入延遲**
+  - **Dependencies:** `TASK-308` | **Unit Test:** `background_ansi_flood_preserves_tab_isolation_and_input_progress`
+  - **Done:** 用 fake clock 同至少 8 個同時就緒嘅 Tab 模擬 rustTop 刷新、分段 ANSI、Kitty 模式切換及查詢。前景輸入喺可寫且無前置積壓時同輪派送，持續就緒嘅背景 Tab 有界輪轉。切換及關閉後，文字、解析狀態、鍵盤模式同回覆零錯投，佇列唔超限。
+  - **Source / verification:** `src/tabs/output.rs`、兩平台 runtime 測試。Linux PTY／Windows ConPTY 分別量度單 Tab、背景高負載及停止刷新後嘅輸入至回顯延遲（p50／p95／最大值）、單核心 CPU 及記憶體。實測同 deterministic 測試分開報告，唔預設延遲就係 ANSI 污染。
+
+- [ ] **TASK-310 — Windows Only：修正 Ctrl 組合鍵及 MSYS2 Fish 輸入相容性**
+  - **Dependencies:** `TASK-234`, `TASK-230` | **Unit Test:** `windows_ctrl_chords_respect_negotiated_keyboard_mode`
+  - **Done:** 重現 Fish 按 Ctrl+E 顯示 `[101;5u`，核對協議協商、Ptyra 編碼及 ConPTY 子程序實收結果，再按證據修正。Ctrl+A 至 Z、Ctrl+方向鍵、Ctrl+Backspace／Delete 除已綁定動作外按有效模式送入目標 Shell，唔重複輸入、唔遺留模式，保留 Linux 行為。
+  - **Source / verification:** `src/window/windows/keyboard.rs`、`src/input/windows.rs`、`src/runtime/windows_keyboard.rs`、`src/kitty/encode.rs`。以合成按鍵驗 legacy／Kitty、按下／重複／放開、AltGr、IME、失焦及切 Tab。用受控探針驗證收發，唔記錄使用者按鍵。分別驗 CMD、PowerShell、MSYS2 Bash／Fish，確認預設 Fish Ctrl+E 到行尾。
+
+- [ ] **TASK-311 — Windows Only：加入 Ctrl+Insert 複製及 Shift+Insert 貼上**
+  - **Dependencies:** `TASK-096`, `TASK-234`, `TASK-236`, `TASK-237` | **Unit Test:** `windows_insert_shortcuts_preserve_clipboard_policy_and_tab_target`
+  - **Done:** Ctrl+Insert 複製選取文字，Shift+Insert 從 Windows Clipboard 貼上。保留 Ctrl+Shift+C／V、自訂綁定及衝突檢查。沿用 Unicode、bracketed paste、多行確認、取消及原 Tab 綁定，已處理快捷鍵唔再送入 Shell，單按 Insert 保持原行為。
+  - **Source / verification:** `src/config/bindings.rs`、`src/runtime/windows_keyboard.rs`、Windows Clipboard 測試。用 fake clipboard 驗證無選取、重複鍵、貼上期間切換／關閉 Tab 及錯誤復原，再用隔離嘅原生 Clipboard 驗證。
+
+- [ ] **TASK-312 — Windows Only：修正 Home、End、PageUp、PageDown 及組合鍵路由**
+  - **Dependencies:** `TASK-234`, `TASK-133` | **Unit Test:** `windows_navigation_keys_route_to_shell_scrollback_or_tabs`
+  - **Done:** 預設單按四鍵及 Ctrl+Home／End 送入 Shell。Shift+Home／End 到捲動歷史頂部／底部，Shift+PageUp／PageDown 翻頁，Ctrl+PageUp／PageDown 切換上／下一個 Tab。尊重自訂綁定，每次事件只交畀一個處理者。
+  - **Source / verification:** `src/window/windows/keyboard.rs`、`src/input/windows_tests.rs`、`src/runtime/windows_keyboard.rs`。合成事件覆蓋主鍵區、數字鍵盤、NumLock、按鍵重複、AltGr、IME、legacy／Kitty 同切 Tab。分別驗 CMD、PowerShell、MSYS2 Bash／Fish 及全螢幕程式，區分送達嘅按鍵同應用程式自訂行為。
+
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 
 ```text
