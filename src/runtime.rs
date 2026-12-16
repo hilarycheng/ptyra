@@ -170,6 +170,10 @@ impl InputTrace {
     }
 }
 
+enum SessionStart {
+    Tab(PtySize),
+    Split(crate::config::bindings::BindingAction),
+}
 struct Runtime {
     gl: Option<opengl::Window>,
     compositor: Option<wl_compositor::WlCompositor>,
@@ -204,6 +208,7 @@ struct Runtime {
     presented_hyperlink: Option<hyperlink::Presented>,
     clipboard: clipboard::Clipboard,
     primary: primary::Primary,
+    close_prompt: Option<crate::runtime_shared::ClosePrompt>,
     paste: Option<paste::Paste>,
     clipboard_notice: Option<notice::Notice>,
     presented_paste: Option<std::sync::Arc<()>>,
@@ -255,6 +260,7 @@ fn new_runtime(config: crate::config::Config, raster: raster::Raster) -> Result<
         presented_hyperlink: None,
         clipboard: clipboard::Clipboard::new(config.clipboard_bytes),
         primary: primary::Primary::new(config.clipboard_bytes),
+        close_prompt: None,
         paste: None,
         clipboard_notice: None,
         presented_paste: None,
@@ -343,16 +349,10 @@ pub fn run_with_config_file(
         if !app.running {
             break;
         }
-        let (origin, size) = app.content_geometry();
-        let selection_changed = app.selection_input.tick(
-            &mut app.tabs,
-            selection::Geometry {
-                origin,
-                size,
-                cell: (app.raster.cell_width, app.raster.cell_height),
-            },
-            &app.clock,
-        );
+        let geometry = app.selection_geometry();
+        let selection_changed = app
+            .selection_input
+            .tick(&mut app.tabs, geometry, &app.clock);
         app.paint.dirty |= selection_changed;
         if selection_changed && let Err(error) = app.capture_selection_frame((false, false)) {
             app.selection_input.cancel(&mut app.tabs);
@@ -664,6 +664,15 @@ impl Runtime {
         let layout = self.tab_layout();
         (layout.height, layout.content)
     }
+    fn selection_geometry(&self) -> selection::Geometry {
+        let (origin, size) = self.content_geometry();
+        let full = selection::Geometry {
+            origin,
+            size,
+            cell: (self.raster.cell_width, self.raster.cell_height),
+        };
+        full.active(&self.tabs).map_or(full, |p| p.0)
+    }
     fn sync_terminal(&mut self) -> Result<()> {
         if !self.paint.configured {
             return Ok(());
@@ -673,7 +682,7 @@ impl Runtime {
         let requested = (rows, columns);
         if self.tabs.active().is_none() {
             let (rows, columns) = self.tabs.initial_size(rows, columns);
-            self.new_tab(PtySize { rows, columns })?;
+            self.new_session(SessionStart::Tab(PtySize { rows, columns }))?;
         }
         let resized = self
             .tabs
@@ -700,7 +709,7 @@ impl Runtime {
         }
         Ok(())
     }
-    fn new_tab(&mut self, size: PtySize) -> Result<crate::TabId> {
+    fn new_session(&mut self, target: SessionStart) -> Result<crate::TabId> {
         let (program, args) = self
             .runtime_config
             .shell
@@ -715,17 +724,35 @@ impl Runtime {
                 )
             });
         let cwd = crate::config::shell::working_directory(self.runtime_config.shell.as_ref())?;
-        sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |request| {
+        let spawn = |request: &crate::tabs::SpawnTab| {
             PtySession::spawn(PtySpawnRequest {
                 palette: self.raster.palette,
                 tab: request.tab,
                 program: &program,
                 args: &args,
                 cwd: &cwd,
-                size,
+                size: PtySize {
+                    rows: request.rows,
+                    columns: request.columns,
+                },
             })
             .map_err(|_| "cannot start Shell PTY")
-        })
+        };
+        match target {
+            SessionStart::Tab(size) => {
+                sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, spawn)
+            }
+            SessionStart::Split(action) => {
+                let content = self.content_geometry().1;
+                crate::runtime_shared::spawn_split(
+                    &mut self.tabs,
+                    action,
+                    content,
+                    (self.raster.cell_width, self.raster.cell_height),
+                    spawn,
+                )
+            }
+        }
     }
     fn read_output(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
         let previous_titles: Vec<_> = self
@@ -762,7 +789,7 @@ impl Runtime {
                         self.show_clipboard_notice(notice::Notice::ReplyRejected);
                     }
                     self.publish_osc52(id, qh);
-                    self.paint.dirty |= self.tabs.active() == Some(id);
+                    self.paint.dirty |= self.tabs.visible(id);
                 }
                 PtyReadStatus::Eof => {
                     let status = self
@@ -795,8 +822,8 @@ impl Runtime {
         let started = self.benchmark_frames.start();
         let settings_editor = self.editing_settings();
         let settings_preedit = self.settings_preedit().unwrap_or_default();
-        let content_size = self.content_geometry().1;
-        self.selection_input.validate(&mut self.tabs, content_size);
+        let geometry = self.selection_geometry();
+        self.selection_input.validate(&mut self.tabs, geometry.size);
         let selecting = self
             .tabs
             .active()
@@ -817,9 +844,12 @@ impl Runtime {
         let mut terminal_damage = terminal.damage_rows().and_then(|damage| {
             damage::Band::terminal(damage, rows, content_size.1, self.raster.cell_height)
         });
-        if std::mem::take(&mut self.selection_input.repaint) {
+        let split = self.tabs.tree(active).is_some_and(|tree| tree.is_split());
+        if std::mem::take(&mut self.selection_input.repaint) || split {
             terminal_damage = damage::Band::new(0, content_size.1);
         }
+        let closing = self.close_prompt.is_some();
+        let mut close_shown = false;
         let prompt = self
             .paste
             .as_ref()
@@ -834,7 +864,7 @@ impl Runtime {
             })
             .or(self.clipboard_notice)
             .or(selecting.then_some(notice::Notice::Selecting));
-        let overlay_height = if prompt.is_some() {
+        let overlay_height = if closing || prompt.is_some() {
             paste::prompt_height(self.paint.buffer_size, self.raster.ui_cell())
         } else {
             notice.map_or(0, |notice| {
@@ -899,7 +929,27 @@ impl Runtime {
         if !selecting {
             draw.release_frozen();
         }
-        if content_size.1 != 0 {
+        if split {
+            let preedit = if settings_editor {
+                None
+            } else {
+                self.ime.as_mut().and_then(|ime| {
+                    Some(ime.preedit.as_mut()?.preedit(&ime.state, &self.input.focus))
+                })
+            };
+            crate::runtime_shared::draw_panes(
+                &self.tabs,
+                &mut self.raster,
+                draw,
+                content_size,
+                bar_height,
+                (
+                    cursor::focused(&self.tabs, &self.input.focus),
+                    self.cursor.visible(),
+                ),
+                preedit,
+            )?;
+        } else if content_size.1 != 0 {
             if selecting {
                 draw.draw_frozen((0, bar_height, width, content_size.1))?;
             } else {
@@ -937,17 +987,22 @@ impl Runtime {
         }
         let presented = self.raster.with_ui(|raster| -> Result<_> {
             layout.draw_gl(&self.tabs, raster, width, draw)?;
-            if prompt.is_none()
+            if !closing
+                && prompt.is_none()
                 && let Some(notice) = notice
             {
                 notice::draw_gl(raster, self.paint.buffer_size, draw, notice)?;
             }
-            let presented =
-                if prompt.is_some() && paste::draw_gl(raster, self.paint.buffer_size, draw)? {
-                    prompt
-                } else {
-                    None
-                };
+            let presented = if closing {
+                close_shown = paste::draw_gl(raster, self.paint.buffer_size, draw, true)?;
+                None
+            } else if prompt.is_some()
+                && paste::draw_gl(raster, self.paint.buffer_size, draw, false)?
+            {
+                prompt
+            } else {
+                None
+            };
             if let (Some(menu), Some(layout)) = (&self.menu, &menu_layout) {
                 menu.draw_gl(layout, raster, &settings_preedit, draw)?;
             }
@@ -969,11 +1024,7 @@ impl Runtime {
         }
         self.presented_hyperlink = hyperlink::Presented::capture(
             &self.tabs,
-            selection::Geometry {
-                origin: bar_height,
-                size: content_size,
-                cell: (self.raster.cell_width, self.raster.cell_height),
-            },
+            geometry,
             notice.is_some() || presented.is_some() || self.menu.is_some(),
         );
         if !selecting {
@@ -990,6 +1041,9 @@ impl Runtime {
         {
             eprintln!("Ptyra paste: confirmation shown");
         }
+        if let Some(prompt) = &mut self.close_prompt {
+            prompt.presented = close_shown;
+        }
         self.presented_paste = presented;
         Ok(())
     }
@@ -1003,6 +1057,11 @@ impl Runtime {
             .and_then(|id| self.tabs.get(id))
             .ok_or("selection unavailable")?;
         let (origin, size) = self.content_geometry();
+        if self.tabs.tree(tab.id()).is_some_and(|tree| tree.is_split()) {
+            self.selection_input
+                .mark_captured(self.selection_geometry().size);
+            return Ok(());
+        }
         let draw = self
             .gl
             .as_mut()

@@ -30,6 +30,7 @@ pub(super) enum Notice {
     TargetChanged,
     Busy,
     ReplyRejected,
+    SplitRejected,
     InputRejected,
     MouseRejected,
     FocusRejected,
@@ -112,6 +113,9 @@ impl Notice {
             Self::HyperlinkFailed => "Link could not be opened: unavailable or busy.",
             Self::FocusRejected => "Focus report rejected: input unavailable.",
             Self::MouseRejected => "Mouse report rejected: input unavailable.",
+            Self::SplitRejected => {
+                "Cannot split pane. Check window size, session limit and shell settings."
+            }
             Self::InputRejected => "Input rejected: terminal busy or unavailable. Try again.",
             Self::ReplyRejected => "Terminal reply rejected: queue limit.",
         }

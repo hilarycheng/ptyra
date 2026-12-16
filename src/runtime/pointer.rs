@@ -101,6 +101,7 @@ impl PointerInput {
 }
 impl Runtime {
     pub(super) fn cancel_pointer_drag(&mut self) {
+        self.tabs.divider_drag = None;
         self.pointer_input.mouse.reset();
         self.clear_clipboard_notice();
         self.wheel.reset();
@@ -122,7 +123,7 @@ impl Runtime {
             return;
         };
         event.position = point;
-        if self.tabs.active() != Some(event.target.tab) {
+        if self.close_prompt.is_some() || self.tabs.active() != Some(event.target.tab) {
             return;
         }
         if matches!(event.kind, Kind::Enter | Kind::Leave) {
@@ -223,6 +224,40 @@ impl Runtime {
             return;
         }
         if self.paint.geometry_presented
+            && let Some(moved) = geometry.divider_event(&mut self.tabs, &event)
+        {
+            self.paint.dirty |= moved;
+            return;
+        }
+        let screen_position = event.position;
+        if self.paint.geometry_presented
+            && matches!(
+                event.kind,
+                Kind::Button { pressed: true, .. } | Kind::Axis { .. }
+            )
+            && event.position.y() >= f64::from(origin)
+        {
+            let Some(id) = geometry.hit(&self.tabs, event.position) else {
+                return;
+            };
+            if id != event.target.tab {
+                if let Kind::Axis { axis, value } = event.kind {
+                    self.paint.dirty |= self.wheel.scroll_sibling(&mut self.tabs, id, axis, value);
+                } else {
+                    self.activate_tab(id);
+                }
+                return;
+            }
+        }
+        let Some((geometry, left)) = geometry.active(&self.tabs) else {
+            return;
+        };
+        let (origin, size) = (geometry.origin, geometry.size);
+        let Ok(local) = Point::new(event.position.x() - f64::from(left), event.position.y()) else {
+            return;
+        };
+        event.position = local;
+        if self.paint.geometry_presented
             && self.input.focus.target() == Some(event.target)
             && self
                 .tabs
@@ -237,7 +272,7 @@ impl Runtime {
                     )
                 })
         {
-            let menu = super::menu::Menu::new(event.position);
+            let menu = super::menu::Menu::new(screen_position);
             if menu
                 .layout(self.paint.buffer_size, self.raster.ui_cell())
                 .is_some()

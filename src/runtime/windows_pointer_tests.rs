@@ -2,7 +2,7 @@ use super::*;
 use crate::input::pointer::{Event, NativeKind, NativePointer};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-fn send(app: &mut Runtime, message: u32, wp: usize, x: i32, y: i32) {
+pub(super) fn send(app: &mut Runtime, message: u32, wp: usize, x: i32, y: i32) {
     let kind = match message {
         WM_LBUTTONDOWN | WM_LBUTTONUP => Some(NativeKind::Button {
             button: 272,

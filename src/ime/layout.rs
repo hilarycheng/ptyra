@@ -10,13 +10,10 @@ pub(crate) struct Composition<'a> {
 }
 
 impl Composition<'_> {
-    #[cfg_attr(
-        target_os = "windows",
-        allow(dead_code, reason = "Windows candidate adapter is TASK-239")
-    )]
-    pub fn surface_anchor(&self, origin: u32, scale: u32) -> Rect {
-        let x = self.anchor.x as u32;
-        let y = self.anchor.y as u32 + origin;
+    #[cfg(any(target_os = "linux", test))]
+    pub fn surface_anchor(&self, origin: (u32, u32), scale: u32) -> Rect {
+        let x = self.anchor.x as u32 + origin.0;
+        let y = self.anchor.y as u32 + origin.1;
         Rect {
             x: (x / scale) as i32,
             y: (y / scale) as i32,
@@ -142,7 +139,7 @@ mod tests {
             assert!(view.anchor.x >= view.clip.x);
             assert!(view.anchor.x as u32 + view.anchor.width <= 80 * scale as u32);
             assert_eq!(view.anchor.y, 20 * scale);
-            let anchor = view.surface_anchor(20 * scale as u32, scale as u32);
+            let anchor = view.surface_anchor((0, 20 * scale as u32), scale as u32);
             assert_eq!(anchor.y, 40);
             assert_eq!(anchor.height, 20);
             assert!(anchor.x < 80);
@@ -188,4 +185,62 @@ mod tests {
                 .is_none()
         );
     }
+}
+
+#[test]
+fn pane_ime_checks_epoch_and_cursor_origin() {
+    use crate::{
+        TabId, WindowId,
+        geometry::Scale,
+        ime::windows::{Source, State},
+        input::KeyboardFocus,
+        terminal::Terminal,
+        window::WindowSize,
+    };
+    let id = TabId(3);
+    let terminal = Terminal::new(id, 2, 8).unwrap();
+    let layout = CellLayout::new(
+        WindowSize::new(80, 40).unwrap(),
+        Scale::new(1).unwrap(),
+        10.,
+        20.,
+    )
+    .unwrap();
+    let mut state = State::default();
+    let mut focus = KeyboardFocus::default();
+    focus.enter(WindowId(1), id);
+    let mut source = Source::default();
+    state.apply(source.start(&focus).unwrap(), &focus).unwrap();
+    let rect = state
+        .candidate_anchor(&focus, terminal.snapshot().unwrap(), &layout, (81, 43))
+        .unwrap();
+    assert_eq!((rect.x, rect.y), (81, 43));
+    let view = compose(
+        terminal.snapshot().unwrap(),
+        &layout,
+        state.preedit(&focus).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        view.surface_anchor((81, 43), 2),
+        Rect {
+            x: 40,
+            y: 21,
+            width: 6,
+            height: 11
+        }
+    );
+    let stale = source
+        .update(&focus, None, Some("中".into()))
+        .unwrap()
+        .unwrap();
+    focus.enter(WindowId(1), TabId(4));
+    focus.enter(WindowId(1), id);
+    assert!(state.apply(stale, &focus).is_none());
+    assert!(
+        state
+            .candidate_anchor(&focus, terminal.snapshot().unwrap(), &layout, (81, 43))
+            .is_none()
+    );
 }

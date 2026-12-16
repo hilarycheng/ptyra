@@ -14,7 +14,8 @@ impl<P: TabPty> TabRegistry<P> {
         &'a self,
         layout: &'a CellLayout,
     ) -> impl Iterator<Item = TabBarItem<'a>> + 'a {
-        self.entries.iter().enumerate().filter_map(|(column, tab)| {
+        self.tab_ids().enumerate().filter_map(|(column, id)| {
+            let tab = self.get(id)?;
             Some(TabBarItem {
                 tab: tab.id,
                 rect: layout.cell_rect(0, column)?,
@@ -25,8 +26,8 @@ impl<P: TabPty> TabRegistry<P> {
     }
 
     pub fn tab_at(&self, layout: &CellLayout, buffer_position: Point) -> Option<TabId> {
-        let (_, column) = layout.hit_test(buffer_position, 1, self.entries.len())?;
-        Some(self.entries.get(column)?.id)
+        let (_, column) = layout.hit_test(buffer_position, 1, self.groups.len())?;
+        self.tab_ids().nth(column)
     }
 }
 

@@ -43,6 +43,7 @@ impl FocusReports {
         rejected
     }
 }
+#[cfg(target_os = "linux")]
 impl super::Runtime {
     pub(super) fn sync_focus_reports(&mut self) {
         if self
@@ -103,6 +104,38 @@ mod tests {
     fn take(tabs: &mut TabRegistry<Fake>, id: u64) -> Vec<u8> {
         std::mem::take(&mut tabs.get_mut(TabId(id)).unwrap().pty_mut().unwrap().bytes)
     }
+    #[test]
+    fn pane_keyboard_discards_stale_focus_events() {
+        use crate::{input::KeyboardFocus, tabs::panes::Axis};
+        let mut tabs = TabRegistry::default();
+        for n in [1, 2] {
+            tabs.insert(TabId(n), 3, 8).unwrap();
+            tabs.attach_pty(Fake {
+                id: TabId(n),
+                bytes: vec![],
+                reject: false,
+            })
+            .ok()
+            .unwrap();
+            mode(&mut tabs, n, true);
+        }
+        tabs.join_pane(TabId(1), TabId(2), Axis::Horizontal)
+            .unwrap();
+        let mut focus = KeyboardFocus::default();
+        let mut reports = FocusReports::default();
+        focus.enter(WindowId(1), TabId(1));
+        reports.update(&mut tabs, focus.target());
+        let stale = focus.route_key(42, true).unwrap();
+        for id in [TabId(2), TabId(1)] {
+            assert!(tabs.activate(id));
+            focus.enter(WindowId(1), id);
+            assert!(!reports.update(&mut tabs, focus.target()));
+            assert!(!focus.matches(stale.target, &stale.focus_epoch));
+        }
+        assert_eq!(take(&mut tabs, 1), b"\x1b[I\x1b[O\x1b[I");
+        assert_eq!(take(&mut tabs, 2), b"\x1b[I\x1b[O");
+    }
+
     #[test]
     fn runtime_focus_reports_follow_tab_focus() {
         let mut tabs = TabRegistry::with_scrollback(0).unwrap();

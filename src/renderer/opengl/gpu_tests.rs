@@ -59,6 +59,10 @@ impl Fixture {
         draw.draw_image((1, 1), &[210, 30, 70, 255], [(image, [0., 0., 1., 1.])])
             .unwrap();
         fill(&mut cpu, size, image, 0xd21e46);
+        let pane = (size.0 / 2, 2, 7, 5);
+        draw.in_pane(pane, |draw| draw.solid((0, 0, 50, 30), 0x36ab80))
+            .unwrap();
+        fill(&mut cpu, size, pane, 0x36ab80);
         draw.freeze_content(size).unwrap();
         draw.begin(size, self.raster.glyph_generation()).unwrap();
         draw.draw_frozen((0, 0, size.0, size.1)).unwrap();

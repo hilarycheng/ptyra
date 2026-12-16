@@ -31,6 +31,8 @@ fn resize_frame_pixels(pixels: &mut Vec<u8>, bytes: usize) -> Result<()> {
 mod clipboard;
 #[path = "cursor.rs"]
 mod cursor;
+#[path = "focus_reports.rs"]
+mod focus_reports;
 #[path = "windows_keyboard.rs"]
 mod keyboard;
 #[path = "notice.rs"]
@@ -80,6 +82,9 @@ pub fn run(config: Config) -> std::result::Result<(), String> {
 
 /// Constructed hidden for native headless fixtures; run() shows the interactive window.
 struct Runtime {
+    pane_resize: bool,
+    candidate: Option<crate::damage::Rect>,
+    reports: focus_reports::FocusReports,
     shell: Option<crate::config::shell::Shell>,
     window: Window,
     tabs: TabRegistry<PtySession>,
@@ -101,6 +106,7 @@ struct Runtime {
     menu: Option<menu::Menu>,
     presented_bar: Option<bar::Layout>,
     clipboard_limit: usize,
+    close_prompt: Option<crate::runtime_shared::ClosePrompt>,
     paste: Option<paste::Paste>,
     presented_paste: Option<std::sync::Arc<()>>,
 }
@@ -115,6 +121,9 @@ impl Runtime {
                 .map_err(|_| "Windows window creation failed")?,
         )?;
         Ok(Self {
+            pane_resize: false,
+            candidate: None,
+            reports: Default::default(),
             keyboard: crate::input::windows::Keyboard::new(config.bindings),
             ime: Default::default(),
             shell: config.shell,
@@ -136,11 +145,18 @@ impl Runtime {
             menu: None,
             presented_bar: None,
             clipboard_limit: config.clipboard_bytes,
+            close_prompt: None,
             paste: None,
             presented_paste: None,
         })
     }
     fn new_tab(&mut self) -> std::result::Result<TabId, String> {
+        self.new_session(None)
+    }
+    fn new_session(
+        &mut self,
+        split: Option<crate::config::bindings::BindingAction>,
+    ) -> std::result::Result<TabId, String> {
         let (program, args) = if let Some(shell) = &self.shell {
             shell.command()
         } else {
@@ -148,48 +164,80 @@ impl Runtime {
                 crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
             (program.into_os_string(), args)
         };
-        self.spawn(program.as_os_str(), &args)
+        self.spawn_in(program.as_os_str(), &args, split)
     }
+    #[cfg(test)]
     fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
+        self.spawn_in(program, args, None)
+    }
+    fn spawn_in(
+        &mut self,
+        program: &OsStr,
+        args: &[OsString],
+        split: Option<crate::config::bindings::BindingAction>,
+    ) -> std::result::Result<TabId, String> {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
         }
         let cwd = crate::config::shell::working_directory(self.shell.as_ref())?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
-        let cell = self.raster.ui_cell();
-        let rows = (layout.content.1 / cell.1).max(1);
-        let columns = (layout.content.0 / cell.0).max(2);
-        let size = sessions::new_tab_size(&self.tabs, rows, columns).unwrap_or_else(|| {
-            let (rows, columns) = self.tabs.initial_size(rows, columns);
-            crate::pty::PtySize { rows, columns }
-        });
         let mut spawn_error = None;
-        let id = sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, |r| {
+        let spawn = |r: &crate::tabs::SpawnTab| {
             PtySession::spawn(PtySpawnRequest {
                 tab: r.tab,
                 program,
                 args,
                 cwd: &cwd,
                 environment: &environment,
-                size,
+                size: crate::pty::PtySize {
+                    rows: r.rows,
+                    columns: r.columns,
+                },
             })
             .map_err(|error| {
                 spawn_error = Some(error);
                 "cannot start Windows Shell PTY"
             })
-        })
+        };
+        let id = if let Some(action) = split {
+            crate::runtime_shared::spawn_split(
+                &mut self.tabs,
+                action,
+                layout.content,
+                (self.raster.cell_width, self.raster.cell_height),
+                spawn,
+            )
+        } else {
+            let cell = self.raster.ui_cell();
+            let rows = (layout.content.1 / cell.1).max(1);
+            let columns = (layout.content.0 / cell.0).max(2);
+            let size = sessions::new_tab_size(&self.tabs, rows, columns).unwrap_or_else(|| {
+                let (rows, columns) = self.tabs.initial_size(rows, columns);
+                crate::pty::PtySize { rows, columns }
+            });
+            sessions::spawn_tab(&mut self.tabs, size.rows, size.columns, spawn)
+        }
         .map_err(|message| match spawn_error {
             Some(error) => format!("{message}: {error}"),
             None => message.to_owned(),
         })?;
-        self.tabs
-            .get_mut(id)
-            .unwrap()
-            .terminal_mut()
-            .set_cell_pixels(cell);
+        if split.is_some() {
+            self.pane_resize = true;
+        } else {
+            self.tabs
+                .get_mut(id)
+                .unwrap()
+                .terminal_mut()
+                .set_cell_pixels(self.raster.ui_cell());
+        }
         self.activate_tab(id);
         Ok(id)
+    }
+    fn sync_focus_reports(&mut self) {
+        if self.reports.update(&mut self.tabs, self.focus.target()) {
+            self.notice = Some(notice::Notice::FocusRejected);
+        }
     }
     fn activate_tab(&mut self, id: TabId) -> bool {
         if self.tabs.get(id).is_none() {
@@ -197,6 +245,7 @@ impl Runtime {
         }
         // Creating/closing a Tab can already change the registry's active ID; always synchronize native focus.
         self.cancel_ime();
+        self.close_prompt = None;
         self.cancel_paste();
         self.cancel_pointer();
         self.presented_bar = None;
@@ -209,19 +258,31 @@ impl Runtime {
                 self.focus.enter(WindowId(1), id);
             }
         }
+        self.sync_focus_reports();
         self.dirty = true;
         true
     }
     fn close_tab(&mut self, id: TabId) -> bool {
-        self.cancel_ime();
-        self.cancel_paste();
-        self.cancel_pointer();
+        let focused = self.tabs.active() == Some(id);
+        let split = self.tabs.tree(id).is_some_and(|t| t.is_split());
+        if focused {
+            self.cancel_ime();
+            self.close_prompt = None;
+            self.cancel_paste();
+            self.cancel_pointer();
+        }
         let Some(closed) = self.tabs.close(id) else {
             return false;
         };
         self.exiting.retain(|(tab, _)| *tab != id);
         if let Some(pty) = closed.pty {
             self.retire(pty);
+        }
+        self.presented_bar = None;
+        self.dirty = true;
+        self.pane_resize |= split;
+        if !focused {
+            return true;
         }
         if let Some(active) = self.tabs.active() {
             self.activate_tab(active);
@@ -250,6 +311,7 @@ impl Runtime {
             .as_ref()
             .is_some_and(|paste| paste.target.tab == id)
         {
+            self.close_prompt = None;
             self.cancel_paste();
         }
         if let Some(pty) = self.tabs.get_mut(id).and_then(|t| t.take_pty()) {
@@ -274,6 +336,9 @@ impl Runtime {
         )
     }
     fn geometry(&mut self) {
+        if let Some(p) = &mut self.close_prompt {
+            p.presented = false;
+        }
         self.presented_paste = None;
         self.cancel_pointer();
         self.presented_bar = None;
@@ -285,6 +350,10 @@ impl Runtime {
         // shortcut: shared raster currently supports integer scale; fractional font metrics need a shared raster upgrade.
         self.raster
             .set_scale(self.window.geometry().dpi.div_ceil(96));
+        self.sync_pane_sizes();
+    }
+    fn sync_pane_sizes(&mut self) {
+        self.pane_resize = false;
         let layout = self.layout();
         if self.tabs.resize_view(&self.raster, layout.content).is_ok() {
             let ids: Vec<_> = self.tabs.ids().collect();
@@ -313,20 +382,24 @@ impl Runtime {
         match event.kind {
             EventKind::Close | EventKind::Destroyed => {
                 self.cancel_ime();
+                self.close_prompt = None;
                 self.cancel_paste();
                 self.quit = true;
             }
             EventKind::Geometry(geometry) => {
                 if geometry.minimized {
                     self.ime.clear();
+                    self.close_prompt = None;
                     self.cancel_paste();
                     self.focus.clear();
                     self.keyboard.clear();
                 }
+                self.sync_focus_reports();
                 self.geometry();
             }
             EventKind::Focus(focused) => {
                 self.ime.clear();
+                self.close_prompt = None;
                 self.cancel_paste();
                 self.cancel_pointer();
                 self.keyboard.clear();
@@ -335,6 +408,7 @@ impl Runtime {
                 } else {
                     self.focus.clear();
                 }
+                self.sync_focus_reports();
                 self.dirty = true;
             }
             EventKind::Wake => {}
@@ -348,6 +422,7 @@ impl Runtime {
             EventKind::Pointer(event) => self.pointer_event(event),
             EventKind::InputReset => {
                 self.ime.clear();
+                self.close_prompt = None;
                 self.cancel_paste();
                 self.keyboard.clear();
                 self.cancel_pointer();
@@ -389,7 +464,7 @@ impl Runtime {
                             self.notice = Some(notice::Notice::ReplyRejected);
                             self.dirty = true;
                         }
-                        self.dirty |= self.tabs.active() == Some(id)
+                        self.dirty |= self.tabs.visible(id)
                             || self.tabs.get(id).unwrap().title() != old_title;
                     }
                     PtyReadStatus::Eof => {
@@ -458,6 +533,9 @@ impl Runtime {
                 _ => return Err("Windows PTY shutdown failed or timed out"),
             }
         }
+        if self.pane_resize && self.tabs.active().is_some() {
+            self.sync_pane_sizes();
+        }
         Ok(())
     }
     fn draw(&mut self) -> Result<bool> {
@@ -472,6 +550,8 @@ impl Runtime {
         let tab = self.tabs.get(self.tabs.active().unwrap()).unwrap();
         let layout = self.layout();
         let focused = cursor::focused(&self.tabs, &self.focus);
+        let closing = self.close_prompt.is_some();
+        let mut close_shown = false;
         let prompt = self
             .paste
             .as_ref()
@@ -481,6 +561,24 @@ impl Runtime {
             .ime
             .preedit(&self.window.native_window().keyboard_focus())
             .cloned();
+        if self.dirty
+            && preedit.is_some()
+            && let Some(snapshot) = tab.terminal().snapshot()
+            && let Some(pane) = self.tabs.pane_rect(tab.id(), layout.content, geometry.cell)
+        {
+            let native = self.window.native_window();
+            let rect = self.ime.candidate_anchor(
+                &native.keyboard_focus(),
+                snapshot,
+                &self.raster.layout((pane.width, pane.height))?,
+                (pane.x as u32, layout.height + pane.y as u32),
+            );
+            if rect != self.candidate {
+                self.candidate = rect.filter(|r| native.position_candidate(*r));
+            }
+        } else if preedit.is_none() {
+            self.candidate = None
+        }
         if self.dirty {
             self.window.set_title(sessions::active_title(&self.tabs))?;
         }
@@ -494,40 +592,55 @@ impl Runtime {
         let drawn = self
             .window
             .render(self.raster.glyph_generation(), |draw, size| {
-                if let Some(snapshot) = tab.frozen_selection() {
-                    self.raster.draw_gl_history(
-                        snapshot,
-                        tab.id(),
+                if self.tabs.tree(tab.id()).is_some_and(|tree| tree.is_split()) {
+                    if self.selection_input.needs_capture() {
+                        self.selection_input.mark_captured(geometry.size)
+                    }
+                    sessions::draw_panes(
+                        &self.tabs,
+                        &mut self.raster,
+                        draw,
                         layout.content,
                         layout.height,
-                        draw,
+                        (focused, self.cursor.visible()),
+                        preedit.as_ref(),
                     )?;
                 } else {
-                    self.raster.draw_gl(
-                        tab.terminal(),
+                    if let Some(snapshot) = tab.frozen_selection() {
+                        self.raster.draw_gl_history(
+                            snapshot,
+                            tab.id(),
+                            layout.content,
+                            layout.height,
+                            draw,
+                        )?;
+                    } else {
+                        self.raster.draw_gl(
+                            tab.terminal(),
+                            layout.content,
+                            layout.height,
+                            draw,
+                            (focused, self.cursor.visible()),
+                        )?;
+                    }
+                    if self.selection_input.needs_capture() {
+                        self.selection_input.mark_captured(layout.content);
+                    }
+                    crate::renderer::selection::draw_gl(
+                        tab,
                         layout.content,
+                        (self.raster.cell_width, self.raster.cell_height),
                         layout.height,
                         draw,
-                        (focused, self.cursor.visible()),
                     )?;
-                }
-                if self.selection_input.needs_capture() {
-                    self.selection_input.mark_captured(layout.content);
-                }
-                crate::renderer::selection::draw_gl(
-                    tab,
-                    layout.content,
-                    (self.raster.cell_width, self.raster.cell_height),
-                    layout.height,
-                    draw,
-                )?;
-                if let Some(preedit) = &preedit {
-                    self.raster.paint_preedit(
-                        tab.terminal(),
-                        layout.content,
-                        &mut crate::renderer::raster::Canvas::Gl(draw, (0, layout.height)),
-                        preedit,
-                    )?;
+                    if let Some(preedit) = &preedit {
+                        self.raster.paint_preedit(
+                            tab.terminal(),
+                            layout.content,
+                            &mut crate::renderer::raster::Canvas::Gl(draw, (0, layout.height)),
+                            preedit,
+                        )?;
+                    }
                 }
                 self.raster.with_ui(|raster| {
                     layout.draw_gl(&self.tabs, raster, size.0, draw)?;
@@ -537,13 +650,18 @@ impl Runtime {
                     if let Some(menu) = &self.menu {
                         menu.draw(raster, draw)?;
                     }
-                    if prompt.is_some() && paste::draw_gl(raster, size, draw)? {
+                    if closing {
+                        close_shown = paste::draw_gl(raster, size, draw, true)?;
+                    } else if prompt.is_some() && paste::draw_gl(raster, size, draw, false)? {
                         presented = prompt.clone();
                     }
                     Ok(())
                 })
             })?;
         if drawn {
+            if let Some(prompt) = &mut self.close_prompt {
+                prompt.presented = close_shown;
+            }
             self.presented_paste = presented;
             self.dirty = false;
             self.tabs.sync_presented();

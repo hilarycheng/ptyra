@@ -4,12 +4,13 @@ use alacritty_terminal::grid::Scroll;
 impl Runtime {
     pub(super) fn cancel_ime(&mut self) {
         self.window.native_window().cancel_ime();
+        self.candidate = None;
         self.ime.clear();
         self.dirty = true;
     }
 
     pub(super) fn ime_event(&mut self, event: crate::ime::windows::Event) {
-        if self.quit || self.menu.is_some() || self.paste.is_some() {
+        if self.quit || self.close_prompt.is_some() || self.menu.is_some() || self.paste.is_some() {
             self.cancel_ime();
             return;
         }
@@ -19,6 +20,7 @@ impl Runtime {
         else {
             return;
         };
+        self.candidate = None;
         self.dirty = true;
         if self.tabs.active() != Some(target) {
             self.cancel_ime();

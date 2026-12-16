@@ -6,6 +6,36 @@ use crate::ime::{
 };
 use windows_sys::Win32::UI::Input::Ime::*;
 
+impl NativeWindow {
+    pub(crate) fn position_candidate(&self, rect: crate::damage::Rect) -> bool {
+        if !self.state.borrow().ime.active() {
+            return false;
+        }
+        let (Ok(_dpi), Ok(hwnd)) = (DpiGuard::enter(), self.live_hwnd()) else {
+            return false;
+        };
+        let Some(context) = Context::get(hwnd) else {
+            return false;
+        };
+        let form = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_EXCLUDE,
+            ptCurrentPos: POINT {
+                x: rect.x,
+                y: rect.y,
+            },
+            rcArea: RECT {
+                left: rect.x,
+                top: rect.y,
+                right: rect.x.saturating_add_unsigned(rect.width),
+                bottom: rect.y.saturating_add_unsigned(rect.height),
+            },
+        };
+        // SAFETY: 同一 UI thread 暫借目前視窗嘅 HIMC，form 只供同步呼叫讀取，無跨回呼借用。
+        unsafe { ImmSetCandidateWindow(context.1, &form) != 0 }
+    }
+}
+
 struct Context(HWND, HIMC);
 impl Context {
     fn get(hwnd: HWND) -> Option<Self> {

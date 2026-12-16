@@ -131,3 +131,181 @@ fn shared_runtime_routes_windows_and_linux_tabs_identically() {
     }
     assert_eq!(sequence::<false>(), sequence::<true>());
 }
+
+#[test]
+fn pane_io_routes_replies_to_source() {
+    use crate::tabs::panes::Axis;
+    let mut tabs = TabRegistry::<Adapter<true>>::default();
+    let spawn = |r: &crate::tabs::SpawnTab| {
+        Ok(Adapter {
+            id: r.tab,
+            input: vec![],
+            output: b"Q\x1b[6n".to_vec(),
+        })
+    };
+    let a = crate::runtime_shared::spawn_tab(&mut tabs, 4, 20, spawn).unwrap();
+    let b = tabs
+        .spawn_pane(a, Axis::Horizontal, (161, 64), (8, 16), spawn)
+        .unwrap();
+    let hidden = crate::runtime_shared::spawn_tab(&mut tabs, 4, 20, spawn).unwrap();
+    let mut buf = [0; 64];
+    for id in [b, hidden] {
+        tabs.drain_output(id, &mut buf).unwrap();
+        tabs.enqueue_terminal_replies(id).unwrap();
+        assert_eq!(tabs.get(id).unwrap().pty().unwrap().input, b"\x1b[1;2R");
+        assert_eq!(tabs.visible(id), id == b);
+    }
+    assert!(tabs.get(a).unwrap().pty().unwrap().input.is_empty());
+    tabs.close(b);
+    assert!(!tabs.visible(b));
+    assert!(tabs.drain_output(b, &mut buf).is_err());
+}
+
+#[test]
+fn pane_close_prompt_revalidates_target() {
+    use crate::runtime_shared::ClosePrompt;
+    let mut focus = crate::input::KeyboardFocus::default();
+    let id = TabId(4);
+    focus.enter(WindowId(1), id);
+    let mut prompt = ClosePrompt::capture(&focus);
+    let press = |p: &mut Option<ClosePrompt>, f: &crate::input::KeyboardFocus, key| {
+        ClosePrompt::resolve(p, f, Some(id), &[key], Default::default())
+    };
+    assert_eq!(press(&mut prompt, &focus, 0xff0d), None);
+    prompt.as_mut().unwrap().presented = true;
+    assert_eq!(press(&mut prompt, &focus, 97), None);
+    assert_eq!(press(&mut prompt, &focus, 0xff1b), None);
+    assert!(prompt.is_none());
+    prompt = ClosePrompt::capture(&focus);
+    prompt.as_mut().unwrap().presented = true;
+    focus.enter(WindowId(1), TabId(5));
+    focus.enter(WindowId(1), id);
+    assert_eq!(press(&mut prompt, &focus, 0xff0d), None);
+    assert!(prompt.is_none());
+    prompt = ClosePrompt::capture(&focus);
+    prompt.as_mut().unwrap().presented = true;
+    assert_eq!(press(&mut prompt, &focus, 0xff0d), Some(id));
+    assert_eq!(press(&mut prompt, &focus, 0xff0d), None);
+}
+
+#[test]
+fn pane_direction_shortcuts_move_focus_once() {
+    use crate::{
+        config::{Config, bindings::Bindings},
+        keymap::Modifiers,
+        tabs::panes::Axis,
+    };
+    let mut tabs = TabRegistry::<Adapter<true>>::default();
+    let spawn = |r: &crate::tabs::SpawnTab| {
+        Ok(Adapter {
+            id: r.tab,
+            input: vec![],
+            output: vec![],
+        })
+    };
+    let size = (321, 129);
+    let cell = (8, 16);
+    let left = crate::runtime_shared::spawn_tab(&mut tabs, 8, 40, spawn).unwrap();
+    let top = tabs
+        .spawn_pane(left, Axis::Horizontal, size, cell, spawn)
+        .unwrap();
+    tabs.activate(top);
+    let lower = tabs
+        .spawn_pane(top, Axis::Vertical, size, cell, spawn)
+        .unwrap();
+    tabs.activate(lower);
+    let bindings = Bindings::default();
+    let alt = kbvm::ModifierMask::ALT.0;
+    let shift = kbvm::ModifierMask::SHIFT.0;
+    let key = |b: &Bindings, depressed, symbol| {
+        b.action(
+            Modifiers {
+                depressed,
+                ..Default::default()
+            },
+            &[symbol],
+            &[],
+        )
+    };
+    assert_eq!(key(&bindings, alt, 0xff53), None);
+    for (mods, symbol, next) in [
+        (alt, 0xff52, Some(top)),
+        (alt, 0xff52, None),
+        (alt, 0xff54, Some(lower)),
+        (alt, 0xff51, Some(left)),
+        (alt | shift, 0xff53, Some(top)),
+    ] {
+        let action = key(&bindings, mods, symbol).unwrap();
+        let target = crate::runtime_shared::pane_neighbor(&tabs, action, size, cell);
+        assert_eq!(target, next);
+        if let Some(id) = target {
+            assert!(tabs.activate(id));
+        }
+    }
+    let custom = Config::from_toml(Some("[bindings]\npane_left='Alt+j'"))
+        .unwrap()
+        .bindings;
+    assert!(key(&custom, alt, 0xff51).is_none());
+    let action = key(&custom, alt, b'j' as u32).unwrap();
+    assert_eq!(
+        crate::runtime_shared::pane_neighbor(&tabs, action, size, cell),
+        Some(left)
+    );
+    assert!(
+        tabs.ids()
+            .all(|id| tabs.get(id).unwrap().pty().unwrap().input.is_empty())
+    );
+}
+
+#[test]
+fn pane_split_shortcuts_create_one_focused_shell() {
+    use crate::{
+        config::bindings::Bindings,
+        keymap::Modifiers,
+        runtime_shared::{spawn_split, spawn_tab},
+    };
+    let mut tabs = TabRegistry::<Adapter<true>>::default();
+    let calls = std::cell::Cell::new(0);
+    let spawn = |r: &crate::tabs::SpawnTab| {
+        calls.set(calls.get() + 1);
+        Ok(Adapter {
+            id: r.tab,
+            input: vec![],
+            output: vec![],
+        })
+    };
+    let original = spawn_tab(&mut tabs, 8, 40, spawn).unwrap();
+    let keys = Bindings::default();
+    let mods = Modifiers {
+        depressed: kbvm::ModifierMask::ALT.0 | kbvm::ModifierMask::SHIFT.0,
+        ..Default::default()
+    };
+    let action = |c: u8| {
+        keys.action(mods, &[c.to_ascii_uppercase() as u32], &[c as u32])
+            .unwrap()
+    };
+    let size = (321, 129);
+    let cell = (8, 16);
+    let right = spawn_split(&mut tabs, action(b'h'), size, cell, spawn).unwrap();
+    assert!(tabs.activate(right));
+    let bottom = spawn_split(&mut tabs, action(b'v'), size, cell, spawn).unwrap();
+    assert!(tabs.activate(bottom));
+    assert_eq!(calls.get(), 3);
+    assert_eq!(tabs.tab_ids().collect::<Vec<_>>(), vec![bottom]);
+    assert_eq!(tabs.get(original).unwrap().pty().unwrap().id, original);
+    let before = tabs.tree(original).unwrap().clone();
+    assert!(spawn_split(&mut tabs, action(b'h'), (16, 16), cell, spawn).is_err());
+    assert!(spawn_split(&mut tabs, action(b'v'), size, cell, |_| Err("failed")).is_err());
+    assert_eq!(calls.get(), 3);
+    assert_eq!(tabs.tree(original), Some(&before));
+    assert_eq!(tabs.active(), Some(bottom));
+    let other = spawn_tab(&mut tabs, 8, 40, spawn).unwrap();
+    tabs.activate(other);
+    assert_eq!(
+        tabs.cycle(crate::tabs::TabDirection::Previous),
+        Some(bottom)
+    );
+    tabs.close(bottom).unwrap();
+    assert!(tabs.visible(original) && tabs.visible(right));
+    assert_eq!(tabs.pane_sessions(original).len(), 2);
+}

@@ -217,7 +217,8 @@ impl Runtime {
         if let (Some(ime), Some(input)) = (&mut self.ime, &self.text_input) {
             let no_focus = KeyboardFocus::default();
             let focus = if editing
-                || self.menu.is_none()
+                || self.close_prompt.is_none()
+                    && self.menu.is_none()
                     && self
                         .tabs
                         .active()
@@ -251,7 +252,7 @@ impl Runtime {
             self.sync_ime_focus();
         }
         let editing = self.editing_settings();
-        if self.menu.is_some() && !editing {
+        if self.close_prompt.is_some() || self.menu.is_some() && !editing {
             return Ok(());
         }
         let settings_rect = if editing {
@@ -269,7 +270,14 @@ impl Runtime {
             let rect = if editing {
                 settings_rect
             } else {
-                let layout = self.raster.layout(content_size)?;
+                let Some(rect) = self.tabs.pane_rect(
+                    tab.id(),
+                    content_size,
+                    (self.raster.cell_width, self.raster.cell_height),
+                ) else {
+                    return Ok(());
+                };
+                let layout = self.raster.layout((rect.width, rect.height))?;
                 let snapshot = tab.terminal().snapshot().ok_or("terminal unavailable")?;
                 let empty = crate::ime::ImePreedit::default();
                 let preedit = ime
@@ -277,8 +285,12 @@ impl Runtime {
                     .as_mut()
                     .map(|p| p.preedit(&ime.state, &self.input.focus))
                     .unwrap_or(&empty);
-                layout::compose(snapshot, &layout, preedit)?
-                    .map(|view| view.surface_anchor(bar_height, self.paint.scale))
+                layout::compose(snapshot, &layout, preedit)?.map(|view| {
+                    view.surface_anchor(
+                        (rect.x as u32, bar_height + rect.y as u32),
+                        self.paint.scale,
+                    )
+                })
             };
             if let Some(requests) = ime.state.update_cursor_rect(
                 ime.state.seat(),
@@ -360,7 +372,8 @@ impl Runtime {
                     if done.committed {
                         self.settings_ime_commit(&commit.text);
                     }
-                } else if self.menu.is_none()
+                } else if self.close_prompt.is_none()
+                    && self.menu.is_none()
                     && let Some(pty) = self
                         .tabs
                         .active()
@@ -856,7 +869,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let first = composition.surface_anchor(20, 1);
+        let first = composition.surface_anchor((0, 20), 1);
         assert_eq!((first.x, first.y), (40, 20));
         assert!(
             input
@@ -870,7 +883,7 @@ mod tests {
                 .update_cursor_rect(input.state.seat(), &focus, TabId(1), Some(first))
                 .is_none()
         );
-        let moved = composition.surface_anchor(40, 2);
+        let moved = composition.surface_anchor((0, 40), 2);
         assert!(
             input
                 .state

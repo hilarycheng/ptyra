@@ -161,6 +161,26 @@ pub struct State {
     last: Option<Event>,
 }
 impl State {
+    /// IMM32 用視窗客戶區嘅實體像素。螢幕原點即使係負數亦唔參與換算。
+    pub fn candidate_anchor(
+        &self,
+        focus: &KeyboardFocus,
+        snapshot: crate::terminal::TerminalSnapshot<'_>,
+        layout: &crate::renderer::CellLayout,
+        origin: (u32, u32),
+    ) -> Option<crate::damage::Rect> {
+        if snapshot.tab != focus.target()?.tab {
+            return None;
+        }
+        let mut rect = super::layout::compose(snapshot, layout, self.preedit(focus)?)
+            .ok()??
+            .anchor;
+        rect.x = rect.x.checked_add_unsigned(origin.0)?;
+        rect.y = rect.y.checked_add_unsigned(origin.1)?;
+        rect.x.checked_add_unsigned(rect.width)?;
+        rect.y.checked_add_unsigned(rect.height)?;
+        Some(rect)
+    }
     pub fn apply(&mut self, mut event: Event, focus: &KeyboardFocus) -> Option<(TabId, String)> {
         if event.sequence <= self.sequence || !event.current(focus) {
             return None;
@@ -349,4 +369,54 @@ mod tests {
             Output::None
         ));
     }
+}
+
+#[test]
+fn windows_ime_candidate_anchor_tracks_cursor_and_dpi() {
+    use crate::{
+        WindowId, geometry::Scale, renderer::CellLayout, terminal::Terminal, window::WindowSize,
+    };
+    let mut focus = KeyboardFocus::default();
+    let id = TabId(1);
+    focus.enter(WindowId(1), id);
+    let mut source = Source::default();
+    let mut state = State::default();
+    state.apply(source.start(&focus).unwrap(), &focus).unwrap();
+    let mut terminal = Terminal::with_scrollback(id, 3, 10, 0).unwrap();
+    terminal.feed(id, b"abc").unwrap();
+    for scale in [1, 2] {
+        let cell = 8 * scale;
+        let layout = CellLayout::new(
+            WindowSize::new(cell * 10, cell * 6).unwrap(),
+            Scale::new(1).unwrap(),
+            cell as f64,
+            (cell * 2) as f64,
+        )
+        .unwrap();
+        let anchor =
+            || state.candidate_anchor(&focus, terminal.snapshot().unwrap(), &layout, (0, 24));
+        let rect = anchor().unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.height),
+            ((3 * cell) as i32, 24, cell * 2)
+        );
+        assert!(
+            state
+                .candidate_anchor(&focus, terminal.snapshot().unwrap(), &layout, (u32::MAX, 0))
+                .is_none()
+        );
+    }
+    focus.enter(WindowId(1), id);
+    let layout = CellLayout::new(
+        WindowSize::new(80, 48).unwrap(),
+        Scale::new(1).unwrap(),
+        8.,
+        16.,
+    )
+    .unwrap();
+    assert!(
+        state
+            .candidate_anchor(&focus, terminal.snapshot().unwrap(), &layout, (0, 0))
+            .is_none()
+    );
 }

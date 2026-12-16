@@ -176,6 +176,7 @@ impl Runtime {
             .is_some_and(|paste| paste.target.tab == id)
             || previous != self.tabs.active()
         {
+            self.close_prompt = None;
             self.cancel_paste();
         }
         self.cancel_pointer_drag();
@@ -201,6 +202,7 @@ impl Runtime {
     pub(super) fn activate_tab(&mut self, id: TabId) {
         if self.tabs.activate(id) {
             self.tabs.sync_font(&mut self.raster);
+            self.close_prompt = None;
             self.cancel_paste();
             self.cancel_pointer_drag();
             self.input.retarget(id);
@@ -239,19 +241,47 @@ impl Runtime {
                     (self.paint.buffer_size.0 / self.raster.ui_cell().0).max(2),
                 );
                 if let Some(size) = size {
-                    match self.new_tab(size) {
+                    match self.new_session(super::SessionStart::Tab(size)) {
                         Ok(id) => self.activate_tab(id),
                         Err(error) => eprintln!("Ptyra: {error}"),
                     }
                 }
             }
+            BindingAction::ClosePane => {
+                self.cancel_pointer_drag();
+                self.cancel_paste();
+                self.close_prompt = crate::runtime_shared::ClosePrompt::capture(&self.input.focus);
+                self.sync_ime_focus();
+                self.paint.dirty = true;
+            }
+            BindingAction::PaneLeft
+            | BindingAction::PaneRight
+            | BindingAction::PaneUp
+            | BindingAction::PaneDown => {
+                if let Some(id) = crate::runtime_shared::pane_neighbor(
+                    &self.tabs,
+                    action,
+                    self.content_geometry().1,
+                    (self.raster.cell_width, self.raster.cell_height),
+                ) {
+                    self.activate_tab(id);
+                }
+            }
+            BindingAction::SplitHorizontal | BindingAction::SplitVertical => {
+                match self.new_session(super::SessionStart::Split(action)) {
+                    Ok(id) => self.activate_tab(id),
+                    Err(_) => self.show_clipboard_notice(super::notice::Notice::SplitRejected),
+                }
+            }
             BindingAction::CloseTab => {
                 if let Some(id) = self.tabs.active() {
-                    self.close_tab(id);
+                    for session in self.tabs.pane_sessions(id) {
+                        self.close_tab(session);
+                    }
                 }
             }
             BindingAction::NextTab | BindingAction::PreviousTab => {
-                let ids: Vec<_> = self.tabs.ids().collect();
+                let ids: Vec<_> = self.tabs.tab_ids().collect();
                 if let Some(index) = ids.iter().position(|id| Some(*id) == self.tabs.active()) {
                     let next = if action == BindingAction::NextTab {
                         (index + 1) % ids.len()
@@ -282,6 +312,7 @@ impl Runtime {
         }
     }
     pub(super) fn remove_keyboard(&mut self) {
+        self.close_prompt = None;
         self.cancel_paste();
         self.clipboard.clear_external_offers();
         self.primary.clear_external_offers();
@@ -312,6 +343,7 @@ impl Runtime {
             wl_keyboard::Event::Enter { surface, keys, .. }
                 if self.surface.as_ref() == Some(&surface) =>
             {
+                self.close_prompt = None;
                 self.cancel_paste();
                 self.cancel_pointer_drag();
                 self.input.clear_focus();
@@ -331,6 +363,7 @@ impl Runtime {
             wl_keyboard::Event::Leave { surface, .. }
                 if self.surface.as_ref() == Some(&surface) =>
             {
+                self.close_prompt = None;
                 self.cancel_paste();
                 self.clipboard.clear_external_offers();
                 self.primary.clear_external_offers();
@@ -391,6 +424,24 @@ impl Runtime {
                         serial,
                         crate::clipboard::InputSerialEvent::KeyPress,
                     );
+                }
+                if self.close_prompt.is_some() {
+                    if let Some(key) = self.input.menu_press(key, pressed)? {
+                        if let Some(id) = crate::runtime_shared::ClosePrompt::resolve(
+                            &mut self.close_prompt,
+                            &self.input.focus,
+                            self.tabs.active(),
+                            &key.keysyms,
+                            key.modifiers,
+                        ) {
+                            self.close_tab(id);
+                        }
+                        if self.close_prompt.is_none() {
+                            self.sync_ime_focus();
+                            self.paint.dirty = true;
+                        }
+                    }
+                    return Ok(());
                 }
                 if self.menu.is_some() {
                     if let Some(key) = self.input.menu_press(key, pressed)? {

@@ -62,6 +62,36 @@ impl<P: TabPty> TabRegistry<P> {
         raster.use_font(self.active.and_then(|id| self.get(id)?.font_size));
     }
 
+    pub fn pane_rect(
+        &self,
+        id: TabId,
+        size: (u32, u32),
+        cell: (u32, u32),
+    ) -> Option<crate::damage::Rect> {
+        let tree = self.tree(id)?;
+        if !tree.is_split() {
+            return Some(crate::damage::Rect {
+                x: 0,
+                y: 0,
+                width: size.0,
+                height: size.1,
+            });
+        }
+        tree.rect(self.get(id)?.pane, size, cell)
+    }
+
+    fn pane_grid(
+        &self,
+        id: TabId,
+        size: (u32, u32),
+        cell: (u32, u32),
+    ) -> Result<(u16, u16), AppError> {
+        let rect = self
+            .pane_rect(id, size, cell)
+            .ok_or_else(|| AppError::new(Component::Terminal, ErrorKind::InvalidInput))?;
+        Self::grid_for((rect.width, rect.height), cell)
+    }
+
     pub(crate) fn change_font(
         &mut self,
         raster: &mut Raster,
@@ -75,20 +105,21 @@ impl<P: TabPty> TabRegistry<P> {
             return Ok(false);
         }
         let cell = raster.cell_for(font).map_err(|_| invalid())?;
-        let target = Self::grid_for(size, cell)?;
+        let owner = tab.pane.tab;
         let mut grids = Vec::with_capacity(self.entries.len());
         for tab in &self.entries {
             let grid = tab.terminal.snapshot().ok_or_else(invalid)?;
-            grids.push(if tab.id == id {
-                target
+            grids.push(if tab.pane.tab == owner {
+                self.pane_grid(tab.id, size, cell)?
             } else {
                 (grid.rows as u16, grid.columns as u16)
             });
         }
         self.resize_grids(&grids)?;
-        let tab = self.get_mut(id).ok_or_else(invalid)?;
-        tab.font_size = font;
-        tab.terminal.set_cell_pixels(cell);
+        for tab in self.entries.iter_mut().filter(|t| t.pane.tab == owner) {
+            tab.font_size = font;
+            tab.terminal.set_cell_pixels(cell);
+        }
         self.sync_font(raster);
         Ok(true)
     }
@@ -111,7 +142,7 @@ impl<P: TabPty> TabRegistry<P> {
         for tab in &self.entries {
             let cell = raster.cell_for(tab.font_size).map_err(|_| invalid())?;
             cells.push(cell);
-            grids.push(Self::grid_for(size, cell)?);
+            grids.push(self.pane_grid(tab.id, size, cell)?);
         }
         let changed = self.resize_grids(&grids)?;
         for (tab, cell) in self.entries.iter_mut().zip(cells) {

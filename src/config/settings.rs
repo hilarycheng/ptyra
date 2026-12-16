@@ -168,7 +168,19 @@ mod tests {
             row("bindings.paste"),
             row("colors.ansi.blue"),
         );
-        assert_eq!(draft.fields.len(), 36);
+        assert_eq!(draft.fields.len(), 43);
+        for name in [
+            "close_pane",
+            "pane_left",
+            "pane_right",
+            "pane_up",
+            "pane_down",
+            "split_horizontal",
+            "split_vertical",
+        ] {
+            let index = row(&format!("bindings.{name}"));
+            assert_eq!(draft.fields[index].timing, "Apply now");
+        }
         assert_eq!(draft.fields[blue].value, "#123456");
         assert_eq!(draft.fields[copy].value, "Alt+x");
         assert_eq!(draft.fields[copy].timing, "Apply now");

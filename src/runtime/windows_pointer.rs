@@ -6,6 +6,7 @@ use alacritty_terminal::{grid::Dimensions, term::TermMode};
 
 impl Runtime {
     pub(super) fn cancel_pointer(&mut self) {
+        self.tabs.divider_drag = None;
         self.dirty |= self.selection_input.cancel(&mut self.tabs);
         self.mouse.reset();
         self.wheel.reset();
@@ -13,14 +14,17 @@ impl Runtime {
     }
     pub(super) fn pointer_geometry(&self) -> Geometry {
         let layout = self.layout();
-        Geometry {
+        let full = Geometry {
             origin: layout.height,
             size: layout.content,
             cell: (self.raster.cell_width, self.raster.cell_height),
-        }
+        };
+        full.active(&self.tabs)
+            .map_or(full, |(geometry, _)| geometry)
     }
     pub(super) fn pointer_event(&mut self, event: Event) {
-        if !event.current(&self.window.native_window().keyboard_focus())
+        if self.close_prompt.is_some()
+            || !event.current(&self.window.native_window().keyboard_focus())
             || self.tabs.active() != Some(event.target.tab)
             || self.quit
         {
@@ -76,7 +80,7 @@ impl Runtime {
             }
             NativeKind::Cancel => unreachable!(),
         };
-        let routed = Routed {
+        let mut routed = Routed {
             target: event.target,
             position,
             kind,
@@ -122,6 +126,39 @@ impl Runtime {
         {
             return;
         }
+        let full = Geometry {
+            origin: layout.height,
+            size: layout.content,
+            cell: geometry.cell,
+        };
+        if let Some(moved) = full.divider_event(&mut self.tabs, &routed) {
+            self.pane_resize |= moved;
+            return;
+        }
+        let Some((geometry, left)) = full.active(&self.tabs) else {
+            return;
+        };
+        if let Kind::Button { pressed: true, .. } | Kind::Axis { .. } = routed.kind
+            && position.y() >= f64::from(full.origin)
+        {
+            let Some(id) = full.hit(&self.tabs, position) else {
+                return;
+            };
+            if id != event.target.tab {
+                if let Kind::Axis { axis, value } = routed.kind {
+                    self.dirty |= self.wheel.scroll_sibling(&mut self.tabs, id, axis, value);
+                } else {
+                    self.activate_tab(id);
+                }
+                return;
+            }
+        }
+        let screen_position = position;
+        let Ok(position) = crate::input::Point::new(position.x() - f64::from(left), position.y())
+        else {
+            return;
+        };
+        routed.position = position;
         let mode = self
             .tabs
             .get(event.target.tab)
@@ -161,7 +198,7 @@ impl Runtime {
         {
             self.selection_input.cancel(&mut self.tabs);
             self.wheel.reset();
-            let menu = super::menu::Menu::new(position, layout.size, self.raster.ui_cell());
+            let menu = super::menu::Menu::new(screen_position, layout.size, self.raster.ui_cell());
             self.cancel_ime();
             self.menu = menu;
             self.dirty = true;

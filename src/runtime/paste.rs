@@ -50,13 +50,17 @@ impl Paste {
     pub fn valid(&self, focus: &KeyboardFocus) -> bool {
         focus.matches(self.target, &self.epoch)
     }
+    fn valid_for(&self, focus: &KeyboardFocus, terminal: &Terminal) -> bool {
+        // tab 係每個 PTY 嘅唯一 session ID，同一分頁內嘅窗格亦唔共用。
+        self.target.tab == terminal.tab() && self.valid(focus)
+    }
     pub fn complete(
         &mut self,
         focus: &KeyboardFocus,
         terminal: &Terminal,
         text: String,
     ) -> super::Result<()> {
-        if !self.valid(focus) || (self.pending.is_some() || self.queued) {
+        if !self.valid_for(focus, terminal) || (self.pending.is_some() || self.queued) {
             return Err("paste target changed");
         }
         self.pending = Some(
@@ -103,7 +107,7 @@ pub(super) fn draw_prompt(
     else {
         return Ok(false);
     };
-    let terminal = surface(rows, columns)?;
+    let terminal = surface(rows, columns, false)?;
     let offset = (size.1 - height) as usize * size.0 as usize * 4;
     raster.draw(
         &terminal,
@@ -121,6 +125,7 @@ pub(super) fn draw_gl(
     raster: &mut super::raster::Raster,
     size: (u32, u32),
     draw: &mut crate::renderer::opengl::Renderer,
+    closing: bool,
 ) -> super::Result<bool> {
     let Some((rows, columns, height)) =
         prompt_geometry(size, (raster.cell_width, raster.cell_height))
@@ -128,7 +133,7 @@ pub(super) fn draw_gl(
         return Ok(false);
     };
     raster.draw_gl_patch(
-        &surface(rows, columns)?,
+        &surface(rows, columns, closing)?,
         (size.0, height),
         (0, size.1 - height),
         draw,
@@ -136,11 +141,16 @@ pub(super) fn draw_gl(
     Ok(true)
 }
 
-fn surface(rows: u16, columns: u16) -> super::Result<Terminal> {
+fn surface(rows: u16, columns: u16, closing: bool) -> super::Result<Terminal> {
     let mut terminal = Terminal::with_scrollback(crate::TabId(0), rows, columns, 0)
         .map_err(|_| "paste prompt allocation failed")?;
     let mut text = String::from("\x1b[37;41m\x1b[2J\x1b[H\x1b[?25l");
-    for (index, line) in PROMPT.iter().enumerate() {
+    let lines = if closing {
+        ["Close this pane?", "Enter: close    Esc: cancel"]
+    } else {
+        PROMPT
+    };
+    for (index, line) in lines.iter().enumerate() {
         if index > 0 {
             text.push_str("\r\n");
         }
@@ -223,6 +233,28 @@ impl super::Runtime {
 mod tests {
     use super::*;
     use crate::{TabId, WindowId};
+    #[test]
+    fn pane_clipboard_cancels_stale_paste() {
+        let mut focus = KeyboardFocus::default();
+        let mut tabs = crate::tabs::TabRegistry::<crate::pty::PtySession>::default();
+        let a = tabs.new_tab(3, 10).unwrap().tab;
+        let b = tabs.new_tab(3, 10).unwrap().tab;
+        tabs.join_pane(a, b, crate::tabs::panes::Axis::Horizontal)
+            .unwrap();
+        focus.enter(WindowId(1), a);
+        let mut paste = Paste::capture(&focus).unwrap();
+        assert!(!paste.valid_for(&focus, tabs.get(b).unwrap().terminal()));
+        paste
+            .complete(&focus, tabs.get(a).unwrap().terminal(), "a\nb".into())
+            .unwrap();
+        let token = paste.prompt_token(&focus).unwrap();
+        for id in [b, a] {
+            tabs.activate(id);
+            focus.enter(WindowId(1), id);
+            assert!(!paste.decide(&focus, &token, true));
+            assert!(!paste.valid_for(&focus, tabs.get(id).unwrap().terminal()));
+        }
+    }
     #[test]
     fn windows_clipboard_paste_preserves_payload_and_original_tab() {
         let mut focus = KeyboardFocus::default();

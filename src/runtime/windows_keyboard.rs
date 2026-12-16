@@ -29,7 +29,26 @@ impl Runtime {
             .as_ref()
             .and_then(|paste| paste.prompt_token(&self.window.native_window().keyboard_focus()))
             .is_some();
-        let blocked = self.menu.is_some() || prompt;
+        let blocked = self.menu.is_some() || prompt || self.close_prompt.is_some();
+        if self.close_prompt.is_some() {
+            let focus = self.window.native_window().keyboard_focus();
+            if self.keyboard.fresh_press(&event, &focus)
+                && let Some(key) = event.key()
+            {
+                let accepted = crate::runtime_shared::ClosePrompt::resolve(
+                    &mut self.close_prompt,
+                    &focus,
+                    self.tabs.active(),
+                    &[key.symbol],
+                    key.modifiers,
+                );
+                drop(focus);
+                if let Some(id) = accepted {
+                    self.close_tab(id);
+                }
+                self.dirty |= self.close_prompt.is_none();
+            }
+        }
         if prompt {
             self.paste_prompt_event(&event);
         }
@@ -76,13 +95,45 @@ impl Runtime {
                     self.notice = Some(Notice::InputRejected);
                 }
             }
+            BindingAction::ClosePane => {
+                self.cancel_pointer();
+                self.cancel_ime();
+                self.cancel_paste();
+                self.close_prompt = crate::runtime_shared::ClosePrompt::capture(
+                    &self.window.native_window().keyboard_focus(),
+                );
+                self.dirty = true;
+            }
+            BindingAction::PaneLeft
+            | BindingAction::PaneRight
+            | BindingAction::PaneUp
+            | BindingAction::PaneDown => {
+                if let Some(id) = crate::runtime_shared::pane_neighbor(
+                    &self.tabs,
+                    action,
+                    self.layout().content,
+                    (self.raster.cell_width, self.raster.cell_height),
+                ) {
+                    self.activate_tab(id);
+                }
+            }
+            BindingAction::SplitHorizontal | BindingAction::SplitVertical => {
+                if self.new_session(Some(action)).is_err() {
+                    self.notice = Some(Notice::SplitRejected);
+                    self.dirty = true;
+                } else {
+                    self.notice = None;
+                }
+            }
             BindingAction::CloseTab => {
                 if let Some(id) = self.tabs.active() {
-                    self.close_tab(id);
+                    for session in self.tabs.pane_sessions(id) {
+                        self.close_tab(session);
+                    }
                 }
             }
             BindingAction::NextTab | BindingAction::PreviousTab => {
-                let ids: Vec<_> = self.tabs.ids().collect();
+                let ids: Vec<_> = self.tabs.tab_ids().collect();
                 if let Some(index) = ids.iter().position(|id| Some(*id) == self.tabs.active()) {
                     let next = if action == BindingAction::NextTab {
                         (index + 1) % ids.len()

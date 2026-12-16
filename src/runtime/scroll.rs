@@ -1,6 +1,5 @@
 //! Active-only history input. Keyboard bytes follow bottom; output preserves a scrolled view.
 use crate::TabId;
-#[cfg(any(target_os = "linux", test))]
 use crate::tabs::{TabPty, TabRegistry};
 use alacritty_terminal::{grid::Scroll, term::TermMode};
 
@@ -28,13 +27,20 @@ impl super::Runtime {
             }
         }
         self.selection_input.cancel(&mut self.tabs);
-        if self.tabs.get(id).is_some_and(|t| t.pty().is_some())
-            && self.tabs.sync_pty_size(id).is_err()
-        {
-            #[cfg(windows)]
-            self.stop(id, crate::tabs::SessionFailure::Io);
-            #[cfg(target_os = "linux")]
-            self.stop_session(id, crate::tabs::SessionFailure::Io);
+        let visible: Vec<_> = self
+            .tabs
+            .ids()
+            .filter(|&id| self.tabs.visible(id))
+            .collect();
+        for id in visible {
+            if self.tabs.get(id).is_some_and(|t| t.pty().is_some())
+                && self.tabs.sync_pty_size(id).is_err()
+            {
+                #[cfg(windows)]
+                self.stop(id, crate::tabs::SessionFailure::Io);
+                #[cfg(target_os = "linux")]
+                self.stop_session(id, crate::tabs::SessionFailure::Io);
+            }
         }
         #[cfg(windows)]
         {
@@ -57,6 +63,22 @@ pub(super) struct Wheel {
     zooming: bool,
 }
 impl Wheel {
+    pub(super) fn scroll_sibling<P: TabPty>(
+        &mut self,
+        tabs: &mut TabRegistry<P>,
+        id: TabId,
+        axis: u32,
+        value: f64,
+    ) -> bool {
+        let Some(tab) = tabs.get_mut(id) else {
+            return false;
+        };
+        let Some(mode) = tab.terminal().mode().copied() else {
+            return false;
+        };
+        self.input(id, mode, axis, value)
+            .is_some_and(|scroll| tab.terminal_mut().scroll_viewport(scroll).unwrap_or(false))
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }

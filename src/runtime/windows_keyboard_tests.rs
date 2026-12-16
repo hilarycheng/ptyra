@@ -252,6 +252,9 @@ fn windows_keyboard_native_cmd_and_powershell() {
         press(&mut app, VK_NEXT, 2);
         assert_eq!(app.tabs.active(), Some(second));
         press(&mut app, b'W' as u16, 3);
+        assert_eq!(app.tabs.active(), Some(second));
+        app.draw().unwrap();
+        press(&mut app, VK_RETURN, 0);
         assert_eq!(app.tabs.active(), Some(id));
         assert_eq!(app.tabs.ids().count(), 1);
         assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
@@ -443,6 +446,148 @@ fn windows_keyboard_background_exit_preserves_held_key() {
             .pending_write_bytes(),
         pending + 1
     );
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}
+
+#[test]
+fn pane_close_prompt_native_last_shell() {
+    let _keyboard = KeyboardState::save();
+    let mut app = Runtime::new(Config::default()).unwrap();
+    let id = app.new_tab().unwrap();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    // 安全邊界只限測試執行緒建立嘅隱藏 HWND。
+    unsafe {
+        SendMessageW(hwnd, WM_SETFOCUS, 0, 0);
+    }
+    app.pump().unwrap();
+    press(&mut app, VK_W, 3);
+    press(&mut app, VK_RETURN, 0);
+    assert!(app.close_prompt.is_some());
+    press(&mut app, VK_ESCAPE, 0);
+    assert!(app.close_prompt.is_none());
+    assert_eq!(app.tabs.active(), Some(id));
+    press(&mut app, VK_W, 3);
+    app.draw().unwrap();
+    press(&mut app, VK_W, 3);
+    press(&mut app, VK_T, 3);
+    assert_eq!(app.tabs.ids().count(), 1);
+    press(&mut app, VK_RETURN, 0);
+    assert!(app.tabs.active().is_none());
+    app.finish_shutdown().unwrap();
+}
+
+#[test]
+fn pane_split_native_conpty_keyboard_and_geometry() {
+    let _keyboard = KeyboardState::save();
+    let mut config = Config::default();
+    let fish = std::env::var("PTYRA_TEST_FISH").ok();
+    if let Some(program) = fish.clone() {
+        config.shell = Some(crate::config::shell::Shell {
+            program,
+            args: vec![
+                "--no-config".into(),
+                "--interactive".into(),
+                "-C".into(),
+                "set -g fish_history ''; function fish_prompt; printf 'ptyra-ready'; end".into(),
+            ],
+            cwd: None,
+        });
+    }
+    let mut app = Runtime::new(config).unwrap();
+    let first = app.new_tab().unwrap();
+    let hwnd = app.window.native_window().live_hwnd().unwrap();
+    // 同步合成訊息只發到測試執行緒擁有嘅隱藏視窗。
+    unsafe {
+        SendMessageW(hwnd, WM_SETFOCUS, 0, 0);
+    }
+    app.pump().unwrap();
+    let size = |app: &Runtime, id| app.tabs.get(id).unwrap().pty().unwrap().current_size();
+    let full = size(&app, first);
+    press(&mut app, VK_H, 5);
+    let right = app.tabs.active().unwrap();
+    assert_ne!(right, first);
+    assert!(size(&app, first).columns < full.columns);
+    assert!(size(&app, right).columns < full.columns);
+    press(&mut app, VK_V, 5);
+    let bottom = app.tabs.active().unwrap();
+    assert_ne!(bottom, right);
+    assert_eq!(app.tabs.ids().count(), 3);
+    assert_eq!(app.tabs.tab_ids().count(), 1);
+    assert!(size(&app, right).rows < full.rows);
+    assert!(size(&app, bottom).rows < full.rows);
+    if fish.is_some() {
+        until(&mut app, |app| {
+            [first, right, bottom]
+                .iter()
+                .all(|id| text(app, *id).contains("ptyra-ready"))
+        });
+    }
+    app.draw().unwrap();
+    // 直接向 adapter 派送事件，唔會移動系統滑鼠或攔截其他視窗。
+    use crate::runtime::pointer_tests::send;
+    let layout = app.layout();
+    let divider = ((layout.content.0 - 1) / 2) as i32;
+    let y = layout.height as i32 + 10;
+    let old_width = size(&app, first).columns;
+    send(&mut app, WM_LBUTTONDOWN, 0, divider, y);
+    send(&mut app, WM_MOUSEMOVE, 0, divider + 64, y);
+    send(&mut app, WM_LBUTTONUP, 0, divider + 64, y);
+    app.pump().unwrap();
+    assert!(app.tabs.divider_drag.is_none());
+    assert!(size(&app, first).columns > old_width);
+    assert_eq!(size(&app, right).columns, size(&app, bottom).columns);
+    assert_eq!(app.tabs.active(), Some(bottom));
+    app.draw().unwrap();
+    if fish.is_some() {
+        type_keys(&mut app, "echo pane-(math 12+34)");
+        press(&mut app, VK_RETURN, 0);
+    }
+    // 扣除一像素分隔線後，餘數撥畀下格。重疊相同先揀上格。
+    let adjacent = if app.layout().content.1.is_multiple_of(2) {
+        bottom
+    } else {
+        right
+    };
+    for (key, mods, id) in [
+        (VK_UP, 4, right),
+        (VK_DOWN, 4, bottom),
+        (VK_LEFT, 4, first),
+        (VK_RIGHT, 5, adjacent),
+        (VK_DOWN, 4, bottom),
+    ] {
+        press(&mut app, key, mods);
+        assert_eq!(app.tabs.active(), Some(id), "合成方向鍵 {key}");
+        assert!(app.menu.is_none());
+    }
+    if fish.is_some() {
+        press(&mut app, VK_UP, 4);
+        until(&mut app, |app| text(app, bottom).contains("pane-46"));
+        assert!(!text(&app, right).contains("pane-46"));
+        press(&mut app, VK_DOWN, 4);
+    }
+    press(&mut app, VK_W, 3);
+    app.draw().unwrap();
+    press(&mut app, VK_RETURN, 0);
+    assert_eq!(app.tabs.ids().count(), 2);
+    assert!(app.tabs.get(bottom).is_none());
+    assert_eq!(size(&app, right).rows, full.rows);
+    let active = app.tabs.active();
+    app.shell = Some(crate::config::shell::Shell {
+        program: std::env::current_exe()
+            .unwrap()
+            .join("invalid.exe")
+            .to_string_lossy()
+            .into_owned(),
+        args: vec![],
+        cwd: None,
+    });
+    press(&mut app, VK_H, 5);
+    assert_eq!(app.notice, Some(notice::Notice::SplitRejected));
+    assert_eq!(app.tabs.active(), active);
+    assert_eq!(app.tabs.ids().count(), 2);
+    // 測試期間無顯示或切換至互動桌面。
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
     app.close_all();
     app.finish_shutdown().unwrap();
 }

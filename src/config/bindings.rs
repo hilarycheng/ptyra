@@ -18,8 +18,15 @@ pub enum BindingAction {
     FontIncrease,
     FontDecrease,
     FontReset,
+    ClosePane,
+    PaneLeft,
+    PaneRight,
+    PaneUp,
+    PaneDown,
+    SplitHorizontal,
+    SplitVertical,
 }
-pub(super) const NAMES: [&str; 14] = [
+pub(super) const NAMES: [&str; 21] = [
     "copy",
     "paste",
     "ime_toggle",
@@ -34,6 +41,13 @@ pub(super) const NAMES: [&str; 14] = [
     "font_increase",
     "font_decrease",
     "font_reset",
+    "close_pane",
+    "pane_left",
+    "pane_right",
+    "pane_up",
+    "pane_down",
+    "split_horizontal",
+    "split_vertical",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +119,9 @@ pub struct Shortcuts(Vec<Shortcut>);
 
 impl Shortcuts {
     pub(super) fn parse(text: &str) -> Result<Self, ConfigError> {
+        if text == "disabled" {
+            return Ok(Self(Vec::new()));
+        }
         let mut keys = Vec::new();
         for part in text.split(',') {
             let key = Shortcut::parse(part.trim())?;
@@ -123,6 +140,9 @@ impl Shortcuts {
 
 impl std::fmt::Display for Shortcuts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("disabled");
+        }
         for (index, key) in self.0.iter().enumerate() {
             if index > 0 {
                 f.write_str(", ")?;
@@ -144,7 +164,7 @@ impl Default for Bindings {
                 "Ctrl+Shift+v, Shift+Insert",
                 "Ctrl+space",
                 "Ctrl+Shift+t",
-                "Ctrl+Shift+w",
+                "disabled",
                 "Ctrl+Tab, Ctrl+Page_Down",
                 "Ctrl+Shift+Tab, Ctrl+Page_Up",
                 "Shift+Page_Up",
@@ -154,6 +174,13 @@ impl Default for Bindings {
                 "Ctrl+equal, Ctrl+plus, Ctrl+KP_Add",
                 "Ctrl+minus, Ctrl+KP_Subtract",
                 "Ctrl+0, Ctrl+KP_0",
+                "Ctrl+Shift+w",
+                "Alt+Left",
+                "Alt+Shift+Right",
+                "Alt+Up",
+                "Alt+Down",
+                "Alt+Shift+h",
+                "Alt+Shift+v",
             ]
             .map(|text| Shortcuts::parse(text).expect("built-in shortcut")),
         )
@@ -189,6 +216,13 @@ impl Bindings {
             BindingAction::FontIncrease,
             BindingAction::FontDecrease,
             BindingAction::FontReset,
+            BindingAction::ClosePane,
+            BindingAction::PaneLeft,
+            BindingAction::PaneRight,
+            BindingAction::PaneUp,
+            BindingAction::PaneDown,
+            BindingAction::SplitHorizontal,
+            BindingAction::SplitVertical,
         ];
         actions
             .iter()
@@ -230,6 +264,7 @@ impl Bindings {
                 .position(|known| *known == name)
                 .ok_or_else(|| error("bindings", "unknown action"))?;
             bindings.0[index] = match value {
+                toml::Value::String(text) if text == "disabled" => Shortcuts::parse(text)?,
                 toml::Value::String(text) => Shortcuts(vec![Shortcut::parse(text)?]),
                 toml::Value::Array(values) if (1..=8).contains(&values.len()) => {
                     let mut keys = Vec::new();
@@ -248,6 +283,26 @@ impl Bindings {
                 }
                 _ => return Err(error("bindings", "expected 1 to 8 shortcuts")),
             };
+        }
+        // 只讓未明確指定嘅新增預設鍵退讓，兩個明確綁定衝突仍報錯。
+        for (i, name) in NAMES
+            .iter()
+            .enumerate()
+            .skip(BindingAction::ClosePane as usize)
+        {
+            if table.contains_key(*name) {
+                continue;
+            }
+            if bindings.0[i].0.iter().any(|key| {
+                bindings
+                    .0
+                    .iter()
+                    .enumerate()
+                    .any(|(j, keys)| i != j && table.contains_key(NAMES[j]) && keys.0.contains(key))
+            }) {
+                bindings.0[i].0.clear();
+                eprintln!("Ptyra: 自訂快捷鍵已佔用 {name} 嘅預設鍵，保留自訂設定");
+            }
         }
         bindings.validate()?;
         Ok(bindings)
@@ -276,6 +331,20 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use crate::config::Config;
+    #[test]
+    fn pane_bindings_preserve_explicit_tab_shortcuts() {
+        use super::BindingAction::*;
+        let custom=Config::from_toml(Some("[bindings]\nclose_tab='Ctrl+Shift+w'\nnew_tab='Alt+Shift+h'\npane_left=['Alt+Left','Alt+j']")).unwrap().bindings;
+        assert_eq!(custom.get(CloseTab).to_string(), "Ctrl+Shift+w");
+        assert_eq!(custom.get(ClosePane).to_string(), "disabled");
+        assert_eq!(custom.get(SplitHorizontal).to_string(), "disabled");
+        assert_eq!(custom.get(PaneLeft).to_string(), "Alt+Left, Alt+j");
+        assert!(Config::from_toml(Some("[bindings]\nnew_tab='Alt+x'\npane_left='Alt+x'")).is_err());
+        assert_eq!(
+            super::Shortcuts::parse("disabled").unwrap().to_string(),
+            "disabled"
+        );
+    }
     #[test]
     fn multiple_shortcuts_per_action() {
         let parse = |list: &str| Config::from_toml(Some(&format!("[bindings]\ncopy={list}")));

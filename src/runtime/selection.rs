@@ -16,6 +16,77 @@ pub(super) struct Geometry {
     pub size: (u32, u32),
     pub cell: (u32, u32),
 }
+impl Geometry {
+    // Some 表示分隔線擁有呢次事件。只喺實際移動時要求重新計算 Grid。
+    pub(super) fn divider_event<P: TabPty>(
+        self,
+        tabs: &mut TabRegistry<P>,
+        event: &Routed,
+    ) -> Option<bool> {
+        let point = (
+            event.position.x().floor() as i32,
+            (event.position.y() - f64::from(self.origin)).floor() as i32,
+        );
+        if tabs.divider_drag.is_some() {
+            if matches!(
+                event.kind,
+                Kind::Button {
+                    button: 272,
+                    pressed: false,
+                    ..
+                } | Kind::Leave
+            ) {
+                tabs.divider_drag = None;
+                return Some(false);
+            }
+            return Some(matches!(event.kind, Kind::Motion) && tabs.move_divider(point));
+        }
+        if matches!(
+            event.kind,
+            Kind::Button {
+                button: 272,
+                pressed: true,
+                ..
+            }
+        ) {
+            let divider = tabs
+                .tree(tabs.active()?)?
+                .divider(self.size, self.cell, point)?;
+            tabs.divider_drag = Some(divider);
+            return Some(false);
+        }
+        None
+    }
+    pub(super) fn active<P: TabPty>(self, tabs: &TabRegistry<P>) -> Option<(Self, i32)> {
+        let r = tabs.pane_rect(tabs.active()?, self.size, self.cell)?;
+        Some((
+            Self {
+                origin: self.origin + r.y as u32,
+                size: (r.width, r.height),
+                cell: self.cell,
+            },
+            r.x,
+        ))
+    }
+
+    pub(super) fn hit<P: TabPty>(
+        self,
+        tabs: &TabRegistry<P>,
+        point: crate::input::Point,
+    ) -> Option<TabId> {
+        let tree = tabs.tree(tabs.active()?)?;
+        let (x, y) = (point.x(), point.y() - f64::from(self.origin));
+        let mut hit = None;
+        tree.layout(self.size, self.cell, |leaf, r| {
+            if (0.0..f64::from(r.width)).contains(&(x - f64::from(r.x)))
+                && (0.0..f64::from(r.height)).contains(&(y - f64::from(r.y)))
+            {
+                hit = leaf.and_then(|p| tabs.session(p));
+            }
+        });
+        hit
+    }
+}
 pub(super) struct SelectionInput {
     scale: u32,
     drag: Option<(TabId, Screen, u64)>,
@@ -1361,4 +1432,32 @@ mod tests {
         assert!(!input.route(&mut tabs, &release(1, 30., 25.), geometry, &clock));
         assert!(tabs.get(TabId(1)).unwrap().selection_range().is_none());
     }
+}
+
+#[test]
+fn pane_pointer_routes_local_coordinates() {
+    use crate::{
+        input::Point,
+        tabs::{TabRegistry, panes::Axis},
+    };
+    let mut tabs = TabRegistry::<crate::pty::PtySession>::default();
+    let a = tabs.new_tab(3, 12).unwrap().tab;
+    let b = tabs.new_tab(3, 12).unwrap().tab;
+    tabs.join_pane(a, b, Axis::Horizontal).unwrap();
+    let full = Geometry {
+        origin: 25,
+        size: (201, 95),
+        cell: (8, 16),
+    };
+    let point = |x, y| Point::new(x, y).unwrap();
+    assert_eq!(full.hit(&tabs, point(101., 25.)), Some(b));
+    assert_eq!(full.hit(&tabs, point(100., 25.)), None);
+    assert_eq!(full.hit(&tabs, point(99., 24.)), None);
+    tabs.activate(b);
+    let (g, x) = full.active(&tabs).unwrap();
+    assert_eq!(g.size, (100, 95));
+    assert_eq!(x, 101);
+    assert_eq!(g.origin, 25);
+    assert_eq!(full.hit(&tabs, point(0., 119.)), Some(a));
+    assert_eq!(full.hit(&tabs, point(1., 120.)), None);
 }

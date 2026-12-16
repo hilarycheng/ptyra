@@ -2,6 +2,7 @@
 pub mod bar;
 mod failure;
 pub mod output;
+pub mod panes;
 pub use failure::SessionFailure;
 mod render;
 mod resize;
@@ -56,6 +57,7 @@ impl TabPty for crate::pty::PtySession {
 
 pub struct Tab<P> {
     id: TabId,
+    pane: panes::PaneId,
     pub(crate) font_size: Option<f64>,
     terminal: Terminal,
     pty: Option<P>,
@@ -79,6 +81,9 @@ impl<P> Tab<P> {
     }
     pub fn id(&self) -> TabId {
         self.id
+    }
+    pub fn pane(&self) -> panes::PaneId {
+        self.pane
     }
     pub fn terminal(&self) -> &Terminal {
         &self.terminal
@@ -110,6 +115,10 @@ impl<P> Tab<P> {
 }
 
 pub struct TabRegistry<P> {
+    // 每個葉節點沿用唯一、永不重用嘅 PTY 路由 ID，避免重寫所有平台事件。
+    // groups 只保存分頁次序、佈局同焦點。entries 包含全部 session，共用原有上限。
+    pub(crate) divider_drag: Option<panes::Divider>,
+    groups: Vec<panes::PaneTree>,
     entries: Vec<Tab<P>>,
     next_id: Option<u64>,
     active: Option<TabId>,
@@ -125,6 +134,8 @@ pub struct TabRegistry<P> {
 impl<P> Default for TabRegistry<P> {
     fn default() -> Self {
         Self {
+            divider_drag: None,
+            groups: Vec::new(),
             entries: Vec::new(),
             next_id: Some(1),
             active: None,
@@ -230,8 +241,12 @@ impl<P: TabPty> TabRegistry<P> {
         terminal
             .set_osc52_write_enabled(self.osc52_write)
             .map_err(|error| error.error)?;
+        let tree = panes::PaneTree::new(id);
+        let pane = tree.first().unwrap();
+        self.groups.push(tree);
         self.entries.push(Tab {
             id,
+            pane,
             font_size: None,
             terminal,
             pty: None,
@@ -293,6 +308,122 @@ impl<P: TabPty> TabRegistry<P> {
         self.entries.iter().map(|tab| tab.id)
     }
 
+    pub fn tree(&self, id: TabId) -> Option<&panes::PaneTree> {
+        let owner = self.get(id)?.pane.tab;
+        self.groups.iter().find(|g| g.owner() == Some(owner))
+    }
+
+    pub fn session(&self, pane: panes::PaneId) -> Option<TabId> {
+        self.entries
+            .iter()
+            .find(|entry| entry.pane == pane)
+            .map(|entry| entry.id)
+    }
+
+    pub fn tab_ids(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.groups.iter().filter_map(|g| self.session(g.focus()?))
+    }
+
+    /// 先驗證原格可分割，啟動成功後先改佈局。舊焦點留到平台完成輸入路由切換。
+    pub fn spawn_pane(
+        &mut self,
+        source: TabId,
+        axis: panes::Axis,
+        size: (u32, u32),
+        cell: (u32, u32),
+        spawn: impl FnOnce(&SpawnTab) -> Result<P, &'static str>,
+    ) -> Result<TabId, &'static str> {
+        if self.active != Some(source) {
+            return Err("stale pane focus");
+        }
+        let tree = self.tree(source).ok_or("missing pane")?;
+        let current = tree.focus().ok_or("missing pane")?;
+        let bounds = tree.rect(current, size, cell).ok_or("no space for pane")?;
+        let fits = match axis {
+            panes::Axis::Horizontal => bounds.width > cell.0.saturating_mul(4),
+            panes::Axis::Vertical => bounds.height > cell.1.saturating_mul(2),
+        };
+        if !fits {
+            return Err("no space for pane");
+        }
+        let mut plan = tree.clone();
+        let next = plan.split(current, axis).ok_or("pane limit reached")?;
+        let rect = plan.rect(next, size, cell).ok_or("no space for pane")?;
+        let rows = u16::try_from(rect.height / cell.1).map_err(|_| "pane too tall")?;
+        let columns = u16::try_from(rect.width / cell.0).map_err(|_| "pane too wide")?;
+        let id = crate::runtime_shared::spawn_tab(self, rows, columns, spawn)?;
+        if self.join_pane(source, id, axis).is_none() {
+            self.close(id);
+            return Err("pane attachment failed");
+        }
+        self.get_mut(id).unwrap().terminal.set_cell_pixels(cell);
+        Ok(id)
+    }
+
+    /// 將剛建立嘅單格 session 掛到指定葉節點。平台同步焦點前保留舊焦點。
+    pub fn join_pane(
+        &mut self,
+        source: TabId,
+        new: TabId,
+        axis: panes::Axis,
+    ) -> Option<panes::PaneId> {
+        let from = self.get(source)?;
+        let original = from.pane;
+        let font = from.font_size;
+        if self.active != Some(source)
+            || new == source
+            || self.groups.last()?.owner() != Some(new)
+            || self.tree(new)?.is_split()
+        {
+            return None;
+        }
+        let tree = self
+            .groups
+            .iter_mut()
+            .find(|g| g.owner() == Some(original.tab))?;
+        let pane = tree.split(original, axis)?;
+        tree.select(original);
+        self.groups.pop();
+        let entry = self.get_mut(new).unwrap();
+        entry.pane = pane;
+        entry.font_size = font;
+        Some(pane)
+    }
+
+    pub(crate) fn move_divider(&mut self, point: (i32, i32)) -> bool {
+        let Some(d) = self.divider_drag else {
+            return false;
+        };
+        let Some(id) = self.active.and_then(|id| self.get(id)).map(|t| t.pane.tab) else {
+            return false;
+        };
+        self.groups
+            .iter_mut()
+            .find(|g| g.owner() == Some(id))
+            .is_some_and(|g| g.drag(d, point))
+    }
+    pub fn pane_sessions(&self, id: TabId) -> Vec<TabId> {
+        let Some(tab) = self.get(id) else {
+            return vec![];
+        };
+        self.entries
+            .iter()
+            .filter(|t| t.pane.tab == tab.pane.tab)
+            .map(|t| t.id)
+            .collect()
+    }
+    pub fn visible(&self, id: TabId) -> bool {
+        let Some(active) = self.active else {
+            return false;
+        };
+        if id == active {
+            return true;
+        }
+        self.get(id)
+            .zip(self.get(active))
+            .is_some_and(|(a, b)| a.pane.tab == b.pane.tab)
+    }
+
     pub fn active(&self) -> Option<TabId> {
         self.active
     }
@@ -300,12 +431,21 @@ impl<P: TabPty> TabRegistry<P> {
     /// Choose the next neighbor, or the previous neighbor when closing the last item.
     pub fn close(&mut self, id: TabId) -> Option<ClosedTab<P>> {
         let index = self.entries.iter().position(|tab| tab.id == id)?;
+        let pane = self.entries[index].pane;
+        let group = self
+            .groups
+            .iter()
+            .position(|g| g.owner() == Some(pane.tab))?;
+        self.divider_drag = None;
+        if self.groups[group].remove(pane)? {
+            self.groups.remove(group);
+        }
         let removed = self.entries.remove(index);
         if self.active == Some(id) {
             self.active = self
-                .entries
-                .get(index.min(self.entries.len().saturating_sub(1)))
-                .map(|tab| tab.id);
+                .groups
+                .get(group.min(self.groups.len().saturating_sub(1)))
+                .and_then(|g| self.session(g.focus()?));
         }
         Some(ClosedTab {
             tab: id,
@@ -314,16 +454,14 @@ impl<P: TabPty> TabRegistry<P> {
     }
 
     pub fn cycle(&mut self, direction: TabDirection) -> Option<TabId> {
-        let index = self
-            .entries
-            .iter()
-            .position(|tab| Some(tab.id) == self.active)?;
-        let count = self.entries.len();
+        let owner = self.get(self.active?)?.pane.tab;
+        let index = self.groups.iter().position(|g| g.owner() == Some(owner))?;
+        let count = self.groups.len();
         let next = match direction {
             TabDirection::Next => (index + 1) % count,
             TabDirection::Previous => (index + count - 1) % count,
         };
-        let id = self.entries[next].id;
+        let id = self.session(self.groups[next].focus()?)?;
         self.activate(id);
         Some(id)
     }
@@ -333,6 +471,15 @@ impl<P: TabPty> TabRegistry<P> {
         if self.active == Some(id) || self.get(id).is_none() {
             return false;
         }
+        let pane = self.get(id).unwrap().pane;
+        if !self
+            .groups
+            .iter_mut()
+            .any(|g| g.owner() == Some(pane.tab) && g.select(pane))
+        {
+            return false;
+        }
+        self.divider_drag = None;
         self.active = Some(id);
         true
     }

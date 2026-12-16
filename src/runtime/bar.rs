@@ -36,7 +36,7 @@ impl Layout {
     ) -> Self {
         let height = (cell.1 + 8 * scale).min(size.1.saturating_sub(1));
         let columns = (size.0 / cell.0.max(1)).clamp(2, 1024) as u16;
-        let ids: Vec<_> = tabs.ids().collect();
+        let ids: Vec<_> = tabs.tab_ids().collect();
         let count = (usize::from(columns) / 12).max(1).min(ids.len());
         let mut items = Vec::new();
         let active = ids

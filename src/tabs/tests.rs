@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn pane_tree_preserves_leaf_identity() {
+    use panes::{Axis::*, MAX_DEPTH, MAX_PANES, PaneTree};
+    let mut tabs = TabRegistry::<FakePty>::default();
+    let a = tabs.new_tab(2, 8).unwrap().tab;
+    let b = tabs.new_tab(2, 8).unwrap().tab;
+    let first = tabs.tree(a).unwrap().first().unwrap();
+    let other = tabs.tree(b).unwrap().first().unwrap();
+    assert_ne!(first, other);
+    let mut tree = PaneTree::new(a);
+    let right = tree.split(first, Horizontal).unwrap();
+    let bottom = tree.split(right, Vertical).unwrap();
+    let before = tree.clone();
+    assert_eq!(tree.split(other, Horizontal), None);
+    assert_eq!(tree.remove(other), None);
+    assert_eq!(tree, before);
+    assert_eq!(tree.remove(right), Some(false));
+    assert!(tree.contains(bottom));
+    assert_eq!(tree.remove(right), None);
+    let next = tree.split(bottom, Horizontal).unwrap();
+    assert_ne!(right, next);
+    assert_eq!(tree.remove(first), Some(false));
+    assert_eq!(tree.first(), Some(bottom));
+    assert_eq!(tree.remove(bottom), Some(false));
+    assert_eq!(tree.remove(next), Some(true));
+    assert_eq!(tree.first(), None);
+
+    let mut deep = PaneTree::new(a);
+    for _ in 0..MAX_DEPTH {
+        deep.split(first, Vertical).unwrap();
+    }
+    let before = deep.clone();
+    assert_eq!(deep.split(first, Horizontal), None);
+    assert_eq!(deep, before);
+    let mut wide = PaneTree::new(a);
+    let mut ids = vec![first];
+    for i in 0..MAX_PANES - 1 {
+        ids.push(wide.split(ids[i / 2], Horizontal).unwrap());
+    }
+    let before = wide.clone();
+    assert_eq!(wide.split(first, Horizontal), None);
+    assert_eq!(wide, before);
+}
+
+#[test]
 fn platform_boundaries_preserve_shared_core() {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
@@ -295,4 +339,263 @@ fn tab_registry_keeps_unique_entries() {
     }
     assert!(tabs.insert(TabId(MAX_TABS as u64 + 1), 2, 8).is_err());
     assert_eq!(tabs.ids().count(), MAX_TABS);
+}
+
+#[test]
+fn pane_layout_tiles_content_without_overlap() {
+    use panes::{Axis::*, PaneTree};
+    let mut tree = PaneTree::new(TabId(1));
+    let a = tree.first().unwrap();
+    let b = tree.split(a, Horizontal).unwrap();
+    tree.split(b, Vertical).unwrap();
+    let mut boxes = vec![];
+    assert!(tree.layout((102, 81), (8, 16), |id, r| boxes.push((id, r))));
+    assert_eq!(boxes.len(), 5);
+    assert_eq!(boxes[0].1.width, 50);
+    assert_eq!(boxes[4].1.width, 51);
+    let mut area = 0;
+    for (i, (_, r)) in boxes.iter().enumerate() {
+        assert!(boxes[..i].iter().all(|(_, prev)| !prev.intersects(*r)));
+        area += r.width * r.height;
+    }
+    assert_eq!(area, 102 * 81);
+    for size in [(1, 1), (32, 33), (33, 32), (u32::MAX, 1)] {
+        assert!(!tree.layout(size, (8, 16), |_, _| panic!()));
+    }
+    assert!(tree.layout((33, 33), (8, 16), |_, _| {}));
+}
+
+#[test]
+fn pane_focus_selects_adjacent_leaf() {
+    use panes::{Axis::*, Direction::*};
+    let mut tabs = TabRegistry::<FakePty>::default();
+    let t = tabs.new_tab(2, 8).unwrap().tab;
+    let other = tabs.new_tab(2, 8).unwrap().tab;
+    let tree = &mut tabs.groups[0];
+    let a = tree.focus().unwrap();
+    let b = tree.split(a, Horizontal).unwrap();
+    let c = tree.split(b, Vertical).unwrap();
+    let adjacent = |id, d| tree.neighbor(id, d, (101, 81), (8, 16));
+    assert_eq!(adjacent(a, Right), Some(b));
+    assert_eq!(adjacent(b, Down), Some(c));
+    assert_eq!(adjacent(c, Up), Some(b));
+    assert_eq!(adjacent(c, Left), Some(a));
+    assert_eq!(adjacent(a, Left), None);
+    assert!(tree.select(b));
+    tabs.activate(other);
+    assert_eq!(tabs.tree(t).unwrap().focus(), Some(b));
+    let tree = &mut tabs.groups[0];
+    assert_eq!(tree.focus(), Some(b));
+    tree.remove(b);
+    assert_eq!(tree.focus(), Some(c));
+    assert!(!tree.select(b));
+}
+
+#[test]
+fn pane_sessions_keep_terminal_state_separate() {
+    let mut tabs = TabRegistry::default();
+    let first = tabs.new_tab(3, 10).unwrap().tab;
+    tabs.attach_pty(FakePty(first)).unwrap();
+    let second = tabs.new_tab(3, 10).unwrap().tab;
+    tabs.attach_pty(FakePty(second)).unwrap();
+    let cells = tabs.reserved_cells();
+    let leaf = tabs
+        .join_pane(first, second, panes::Axis::Horizontal)
+        .unwrap();
+    assert_eq!(tabs.tab_ids().collect::<Vec<_>>(), vec![first]);
+    assert_eq!(tabs.session(leaf), Some(second));
+    assert_eq!(tabs.reserved_cells(), cells);
+    tabs.get_mut(second)
+        .unwrap()
+        .terminal_mut()
+        .feed(second, b"xyz\x1b[?2004h")
+        .unwrap();
+    assert_eq!(
+        tabs.get(first)
+            .unwrap()
+            .terminal()
+            .grid()
+            .unwrap()
+            .cursor
+            .point
+            .column
+            .0,
+        0
+    );
+    assert_eq!(
+        tabs.get(second)
+            .unwrap()
+            .terminal()
+            .grid()
+            .unwrap()
+            .cursor
+            .point
+            .column
+            .0,
+        3
+    );
+    assert_eq!(tabs.get(first).unwrap().pty().unwrap().tab(), first);
+    tabs.activate(second);
+    assert_eq!(tabs.tab_ids().collect::<Vec<_>>(), vec![second]);
+    assert_eq!(tabs.tree(second).unwrap().focus(), Some(leaf));
+}
+
+#[test]
+fn pane_spawn_rolls_back_failed_session() {
+    use panes::Axis::*;
+    let mut tabs = TabRegistry::<FakePty>::default();
+    let a = tabs.new_tab(4, 20).unwrap().tab;
+    tabs.attach_pty(FakePty(a)).unwrap();
+    let before = tabs.reserved_cells();
+    let original = tabs.tree(a).unwrap().clone();
+    let cell = (8, 16);
+    let size = (161, 64);
+    assert!(
+        tabs.spawn_pane(a, Horizontal, (32, 64), cell, |_| unreachable!())
+            .is_err()
+    );
+    assert!(
+        tabs.spawn_pane(a, Horizontal, size, cell, |_| Err("no PTY"))
+            .is_err()
+    );
+    assert!(
+        tabs.spawn_pane(a, Horizontal, size, cell, |_| Ok(FakePty(a)))
+            .is_err()
+    );
+    assert_eq!(tabs.tree(a).unwrap(), &original);
+    assert_eq!(tabs.active(), Some(a));
+    assert_eq!(tabs.reserved_cells(), before);
+    assert_eq!(tabs.ids().count(), 1);
+    let b = tabs
+        .spawn_pane(a, Horizontal, size, cell, |req| {
+            assert_eq!((req.rows, req.columns), (4, 10));
+            Ok(FakePty(req.tab))
+        })
+        .unwrap();
+    assert!(tabs.get(b).unwrap().pty().is_some());
+    assert!(tabs.tree(a).unwrap().is_split());
+    assert!(
+        tabs.spawn_pane(b, Vertical, size, cell, |_| unreachable!())
+            .is_err()
+    );
+}
+
+#[test]
+fn pane_resize_syncs_grid_pty_and_budget() {
+    use crate::{
+        config::Config,
+        pty::{PtyResizeError, PtyResizeResult, PtyResizeStatus, PtySize},
+        renderer::raster::Raster,
+    };
+    struct Pty(TabId, Option<PtySize>, bool);
+    impl TabPty for Pty {
+        fn tab(&self) -> TabId {
+            self.0
+        }
+    }
+    impl TabPtyResize for Pty {
+        fn resize(&mut self, size: PtySize) -> Result<PtyResizeResult, PtyResizeError> {
+            if self.2 {
+                return Err(PtyResizeError {
+                    tab: self.0,
+                    error: AppError::new(Component::Pty, ErrorKind::BrokenPipe),
+                });
+            }
+            let old = self.1.replace(size);
+            Ok(PtyResizeResult {
+                tab: self.0,
+                size,
+                status: if old == Some(size) {
+                    PtyResizeStatus::Unchanged
+                } else {
+                    PtyResizeStatus::Resized
+                },
+            })
+        }
+    }
+    let font = ab_glyph::FontVec::try_from_vec(
+        include_bytes!("../../tests/fixtures/fallback-primary.ttf").to_vec(),
+    )
+    .unwrap();
+    let raster = Raster::new(vec![font], &Config::default()).unwrap();
+    let cell = raster.ui_cell();
+    let size = (cell.0 * 20 + 1, cell.1 * 5);
+    let mut tabs = TabRegistry::default();
+    let a = tabs.new_tab(4, 20).unwrap().tab;
+    tabs.attach_pty(Pty(a, None, false)).ok().unwrap();
+    let b = tabs
+        .spawn_pane(a, panes::Axis::Horizontal, size, cell, |r| {
+            Ok(Pty(r.tab, None, true))
+        })
+        .unwrap();
+    tabs.resize_view(&raster, size).unwrap();
+    assert_eq!(
+        tabs.sync_pty_size(a).unwrap().size,
+        PtySize {
+            rows: 5,
+            columns: 10
+        }
+    );
+    assert!(tabs.sync_pty_size(b).is_err());
+    assert_eq!(
+        tabs.sync_pty_size(a).unwrap().status,
+        PtyResizeStatus::Unchanged
+    );
+    let budget = tabs.reserved_cells();
+    assert!(tabs.resize_view(&raster, (1, 1)).is_err());
+    assert_eq!(budget, tabs.reserved_cells());
+    assert_eq!(
+        tabs.get(b).unwrap().terminal().snapshot().unwrap().columns,
+        10
+    );
+}
+
+#[test]
+fn pane_divider_drag_respects_subtree_minima() {
+    use panes::{Axis::*, PaneTree};
+    let mut tree = PaneTree::new(TabId(1));
+    let a = tree.first().unwrap();
+    let b = tree.split(a, Horizontal).unwrap();
+    tree.split(a, Horizontal).unwrap();
+    let size = (121, 90);
+    let cell = (8, 16);
+    let drag = tree.divider(size, cell, (60, 45)).unwrap();
+    assert!(tree.divider(size, cell, (18, 45)).is_none());
+    assert!(tree.drag(drag, (-90, 40)));
+    assert_eq!(tree.rect(b, size, cell).unwrap().x, 34);
+    assert!(tree.drag(drag, (450, 40)));
+    assert_eq!(tree.rect(b, size, cell).unwrap().width, 16);
+    assert!(!tree.drag(drag, (410, 42)));
+    tree.remove(b);
+    assert!(!tree.drag(drag, (41, 44)));
+}
+
+#[test]
+fn pane_close_reaps_only_owned_session() {
+    let mut tabs = TabRegistry::<FakePty>::default();
+    let a = tabs.new_tab(2, 10).unwrap().tab;
+    tabs.attach_pty(FakePty(a)).unwrap();
+    let other = tabs.new_tab(3, 12).unwrap().tab;
+    let b = tabs
+        .spawn_pane(a, panes::Axis::Horizontal, (81, 33), (8, 16), |r| {
+            Ok(FakePty(r.tab))
+        })
+        .unwrap();
+    let c = tabs
+        .spawn_pane(a, panes::Axis::Vertical, (81, 33), (8, 16), |r| {
+            Ok(FakePty(r.tab))
+        })
+        .unwrap();
+    assert_eq!(tabs.pane_sessions(a), vec![a, b, c]);
+    let before = tabs.reserved_cells();
+    assert_eq!(tabs.close(a).unwrap().pty.unwrap().tab(), a);
+    assert!(tabs.close(a).is_none());
+    assert_eq!(tabs.active(), Some(c));
+    assert_eq!(tabs.tab_ids().collect::<Vec<_>>(), [c, other]);
+    assert!(tabs.reserved_cells() < before);
+    for id in tabs.pane_sessions(c) {
+        assert_eq!(tabs.close(id).unwrap().pty.unwrap().tab(), id)
+    }
+    assert_eq!(tabs.active(), Some(other));
+    assert_eq!(tabs.ids().count(), 1);
 }

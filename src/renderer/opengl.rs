@@ -78,6 +78,7 @@ pub struct Renderer {
     rgba: Option<glow::UniformLocation>,
 
     size: (u32, u32),
+    pane: Option<Rect>,
     atlas: Atlas,
     instances: Vec<f32>,
 }
@@ -100,6 +101,7 @@ impl Renderer {
             rgba: None,
 
             size: (1, 1),
+            pane: None,
             atlas: Atlas::new(),
             instances: Vec::with_capacity(MAX_QUADS * FLOATS_PER_QUAD),
         };
@@ -493,7 +495,26 @@ impl Renderer {
         )
     }
 
-    fn quad(&mut self, (x, y, w, h): Rect, [u0, v0, u1, v1]: [f32; 4], color: u32) -> Result<()> {
+    /// 入批次前套用窗格偏移同裁剪，唔需要額外 framebuffer 或每格 flush。
+    pub(crate) fn in_pane(
+        &mut self,
+        rect: Rect,
+        paint: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let previous = self.pane.replace(rect);
+        let result = paint(self);
+        self.pane = previous;
+        result
+    }
+    fn quad(&mut self, rect: Rect, uv: [f32; 4], color: u32) -> Result<()> {
+        let ((x, y, w, h), [u0, v0, u1, v1]) = if let Some(pane) = self.pane {
+            let Some(clipped) = pane_quad(pane, rect, uv) else {
+                return Ok(());
+            };
+            clipped
+        } else {
+            (rect, uv)
+        };
         if w == 0 || h == 0 {
             return Ok(());
         }
@@ -661,4 +682,36 @@ mod tests {
         }
         assert!(atlas.allocate(glyph(u32::MAX), 1, 1).is_none());
     }
+}
+
+fn pane_quad(
+    (left, top, width, height): Rect,
+    (x, y, w, h): Rect,
+    mut uv: [f32; 4],
+) -> Option<(Rect, [f32; 4])> {
+    if x >= width || y >= height || w == 0 || h == 0 {
+        return None;
+    }
+    let cw = w.min(width - x);
+    let ch = h.min(height - y);
+    if cw < w {
+        uv[2] = uv[0] + (uv[2] - uv[0]) * cw as f32 / w as f32;
+    }
+    if ch < h {
+        uv[3] = uv[1] + (uv[3] - uv[1]) * ch as f32 / h as f32;
+    }
+    Some(((left.checked_add(x)?, top.checked_add(y)?, cw, ch), uv))
+}
+
+#[test]
+fn pane_render_clips_to_visible_rectangles() {
+    let pane = (30, 42, 81, 39);
+    let uv = [0., 0., 1., 1.];
+    assert_eq!(
+        pane_quad(pane, (71, 29, 20, 20), uv),
+        Some(((101, 71, 10, 10), [0., 0., 0.5, 0.5]))
+    );
+    assert_eq!(pane_quad(pane, (81, 0, 1, 1), uv), None);
+    assert_eq!(pane_quad(pane, (0, 39, 1, 1), uv), None);
+    assert_eq!(pane_quad(pane, (0, 0, 81, 39), uv), Some((pane, uv)));
 }

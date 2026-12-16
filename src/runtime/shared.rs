@@ -68,11 +68,149 @@ pub(crate) fn new_tab_size<P: TabPty>(
     columns: u32,
 ) -> Option<crate::pty::PtySize> {
     let tab = tabs.get(tabs.active()?)?;
-    let (rows, columns) = if tab.failure().is_some() || tab.font_size.is_some() {
-        tabs.initial_size(rows, columns)
-    } else {
-        let snapshot = tab.terminal().snapshot()?;
-        (snapshot.rows as u16, snapshot.columns as u16)
-    };
+    let (rows, columns) =
+        if tab.failure().is_some() || tab.font_size.is_some() || tabs.tree(tab.id())?.is_split() {
+            tabs.initial_size(rows, columns)
+        } else {
+            let snapshot = tab.terminal().snapshot()?;
+            (snapshot.rows as u16, snapshot.columns as u16)
+        };
     Some(crate::pty::PtySize { rows, columns })
+}
+
+pub(crate) fn draw_panes<P: TabPty>(
+    tabs: &TabRegistry<P>,
+    raster: &mut crate::renderer::raster::Raster,
+    draw: &mut crate::renderer::opengl::Renderer,
+    size: (u32, u32),
+    top: u32,
+    cursor: (bool, bool),
+    preedit: Option<&crate::ime::ImePreedit>,
+) -> Result<()> {
+    let active = tabs.active().ok_or("missing active session")?;
+    let tree = tabs.tree(active).ok_or("missing pane tree")?;
+    let cell = (raster.cell_width, raster.cell_height);
+    let mut result = Ok(());
+    let fits = tree.layout(size, cell, |leaf, r| {
+        if result.is_err() {
+            return;
+        }
+        let region = (r.x as u32, top + r.y as u32, r.width, r.height);
+        let Some(leaf) = leaf else {
+            result = draw.solid(region, 0x778391);
+            return;
+        };
+        let Some(tab) = tabs.session(leaf).and_then(|id| tabs.get(id)) else {
+            result = Err("missing pane session");
+            return;
+        };
+        let focused = active == tab.id();
+        let local = (r.width, r.height);
+        result = draw.in_pane(region, |draw| {
+            if let Some(snapshot) = tab.frozen_selection() {
+                raster.draw_gl_history(snapshot, tab.id(), local, 0, draw)?;
+            } else {
+                raster.draw_gl(
+                    tab.terminal(),
+                    local,
+                    0,
+                    draw,
+                    (focused && cursor.0, focused && cursor.1),
+                )?;
+            }
+            crate::renderer::selection::draw_gl(tab, local, cell, 0, draw)?;
+            if focused {
+                if let Some(text) = preedit {
+                    raster.paint_preedit(
+                        tab.terminal(),
+                        local,
+                        &mut crate::renderer::raster::Canvas::Gl(draw, (0, 0)),
+                        text,
+                    )?;
+                }
+                draw.solid((0, 0, r.width, 1), 0x61afef)?;
+            }
+            Ok(())
+        });
+    });
+    if !fits {
+        return draw.solid((0, top, size.0, size.1), 0x191c20);
+    }
+    result
+}
+
+// 每格獨有、永不重用嘅 PTY 路由 ID 同原生焦點世代一齊驗證。
+pub(crate) struct ClosePrompt {
+    target: crate::input::FocusTarget,
+    epoch: std::sync::Arc<()>,
+    pub presented: bool,
+}
+impl ClosePrompt {
+    pub fn capture(focus: &crate::input::KeyboardFocus) -> Option<Self> {
+        Some(Self {
+            target: focus.target()?,
+            epoch: focus.epoch(),
+            presented: false,
+        })
+    }
+    pub fn resolve(
+        slot: &mut Option<Self>,
+        focus: &crate::input::KeyboardFocus,
+        active: Option<TabId>,
+        keys: &[u32],
+        mods: crate::keymap::Modifiers,
+    ) -> Option<TabId> {
+        let prompt = slot.as_ref()?;
+        if !focus.matches(prompt.target, &prompt.epoch)
+            || active != Some(prompt.target.tab)
+            || keys.contains(&0xff1b)
+        {
+            *slot = None;
+            return None;
+        }
+        if prompt.presented
+            && !mods.ctrl()
+            && !mods.alt()
+            && !mods.shift()
+            && keys.iter().any(|k| matches!(*k, 0xff0d | 0xff8d))
+        {
+            return slot.take().map(|prompt| prompt.target.tab);
+        }
+        None
+    }
+}
+
+pub(crate) fn pane_neighbor<P: TabPty>(
+    tabs: &TabRegistry<P>,
+    action: crate::config::bindings::BindingAction,
+    size: (u32, u32),
+    cell: (u32, u32),
+) -> Option<TabId> {
+    use crate::{config::bindings::BindingAction::*, tabs::panes::Direction};
+    let direction = match action {
+        PaneLeft => Direction::Left,
+        PaneRight => Direction::Right,
+        PaneUp => Direction::Up,
+        PaneDown => Direction::Down,
+        _ => return None,
+    };
+    let tree = tabs.tree(tabs.active()?)?;
+    tabs.session(tree.neighbor(tree.focus()?, direction, size, cell)?)
+}
+
+pub(crate) fn spawn_split<P: TabPty>(
+    tabs: &mut TabRegistry<P>,
+    action: crate::config::bindings::BindingAction,
+    size: (u32, u32),
+    cell: (u32, u32),
+    spawn: impl FnOnce(&SpawnTab) -> Result<P>,
+) -> Result<TabId> {
+    use crate::{config::bindings::BindingAction::*, tabs::panes::Axis};
+    let axis = match action {
+        SplitHorizontal => Axis::Horizontal,
+        SplitVertical => Axis::Vertical,
+        _ => return Err("invalid split action"),
+    };
+    let source = tabs.active().ok_or("missing active pane")?;
+    tabs.spawn_pane(source, axis, size, cell, spawn)
 }
