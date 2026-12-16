@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（257 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 346 atomic TASKS（258 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1768,14 +1768,15 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
 
 ## Windows 可選 MSYS2 POSIX PTY Helper（TASK-336–346）
 
-2026-12-16 使用者要求記錄實作任務。今次只更新任務清單，未批准實作、編譯、測試或更改本機設定。現有 Windows 預設繼續用系統 ConPTY。以下方案先用獨立 Helper 驗證 MSYS2 PTY，唔依賴 TASK-248、Rust OpenConsole 重寫或分割窗格。Linux 保持原有 Unix PTY。
+2026-12-16 使用者要求記錄實作任務。2026-12-17 使用者批准逐項實作、測試、勾選及提交 TASK-336–341。唔更改本機設定，Clipboard 免測。現有 Windows 預設繼續用系統 ConPTY。以下方案先用獨立 Helper 驗證 MSYS2 PTY，唔依賴 TASK-248、Rust OpenConsole 重寫或分割窗格。Linux 保持原有 Unix PTY。
 
 要分清三件事：工具有冇輸出 ANSI、PTY 傳送期間有冇轉換、Ptyra 最終點樣解碼及顯示。原生 Windows Rust 工具亦可以發送 ANSI。由 MSYS2 Fish 啟動原生程式時仍可能經 ConPTY，唔可以單憑 Shell 名稱判斷。記憶體及相容性改善要按工作量分開量度。
 
-- [ ] **TASK-336 — 用獨立 MSYS2 Helper 建立 POSIX PTY**
+- [x] **TASK-336 — 用獨立 MSYS2 Helper 建立 POSIX PTY**
   - **Platform:** Windows Only | **Dependencies:** `TASK-225`, `TASK-229` | **Unit Test:** `msys_helper_spawn_owns_one_controlling_tty`
   - **Done:** 獨立可執行檔透過 MSYS2 runtime 嘅 `forkpty` 啟動指定 Shell，主程式毋須連結 `msys-2.0.dll`。明確傳程式路徑、參數、工作目錄同初始行列，唔拼接 Shell 指令。記錄 runtime 版本、依賴授權及原生呼叫邊界。
   - **驗證:** 假 adapter 模擬 fork／exec 失敗及清理。另用 headless PoC 驗證 Fish 取得控制終端、前景程序組同雙向資料，記錄實際終端裝置。普通 pipe 能收發文字唔算通過。
+  - **2026-12-17** `msys-helper/helper.c`、`spawn_test.c`、`build.sh`。MSYS2 Runtime 3.6.12-1（套件標示 GPL-3.0-or-later，沿用本機安裝，無捆綁 DLL），MSYS GCC 16.2。只有 Helper 連結 MSYS，forkpty 後 execv，唔拼接命令。指定 C 測試通過，Fish 4.9.3 實測 `/dev/pty0`、前景程序組、27×92、雙向輸入及失敗回收。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 - [ ] **TASK-337 — 有界轉送 Helper 同 PTY 之間嘅資料**
   - **Platform:** Windows Only | **Dependencies:** `TASK-336`, `TASK-230`, `TASK-177` | **Unit Test:** `msys_bridge_preserves_bytes_under_backpressure`
