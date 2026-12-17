@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（258 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 346 atomic TASKS（259 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1778,10 +1778,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **驗證:** 假 adapter 模擬 fork／exec 失敗及清理。另用 headless PoC 驗證 Fish 取得控制終端、前景程序組同雙向資料，記錄實際終端裝置。普通 pipe 能收發文字唔算通過。
   - **2026-12-17** `msys-helper/helper.c`、`spawn_test.c`、`build.sh`。MSYS2 Runtime 3.6.12-1（套件標示 GPL-3.0-or-later，沿用本機安裝，無捆綁 DLL），MSYS GCC 16.2。只有 Helper 連結 MSYS，forkpty 後 execv，唔拼接命令。指定 C 測試通過，Fish 4.9.3 實測 `/dev/pty0`、前景程序組、27×92、雙向輸入及失敗回收。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
-- [ ] **TASK-337 — 有界轉送 Helper 同 PTY 之間嘅資料**
+- [x] **TASK-337 — 有界轉送 Helper 同 PTY 之間嘅資料**
   - **Platform:** Windows Only | **Dependencies:** `TASK-336`, `TASK-230`, `TASK-177` | **Unit Test:** `msys_bridge_preserves_bytes_under_backpressure`
   - **Done:** 每個 session 用私有通道，分隔控制訊息、診斷同終端資料。只繼承必要 handles。轉送層唔重編碼或改換行，雙向佇列設上限，支援部分讀寫、背壓、取消及 EOF。唔記錄使用者輸入或終端內容。
   - **驗證:** 固定分段輸入覆蓋 UTF-8、ESC、NUL、控制訊息相似內容及慢速接收。核對轉送前後位元組順序，另列 PTY 行規則造成嘅變化。
+  - **2026-12-17** `helper.c`、`bridge_test.py`。MSYS2 master 即使 O_NONBLOCK 亦可能停喺寫入，改用阻塞讀寫分流，雙向各 16 KiB 緩衝，無空閒輪詢。原始 TTY 2192 bytes 分段輸入及額外 256 KiB 輸出逐 byte 通過，行規則由 PTY 決定。大批輸入 280576 bytes 未能於 20 秒內完成，本機互動測試約 1 KiB/s，唔建議大批貼上。父程序限制繼承由 TASK-340 接入。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 - [ ] **TASK-338 — 同步 MSYS2 終端尺寸**
   - **Platform:** Windows Only | **Dependencies:** `TASK-337`, `TASK-231` | **Unit Test:** `msys_resize_updates_only_the_owned_pty`

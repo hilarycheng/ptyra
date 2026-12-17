@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pty.h>
+#include <pthread.h>
+#include <io.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +68,40 @@ static unsigned short dimension(char *s) {
     return !*end && v > 0 && v <= 32767 ? v : 0;
 }
 
+// MSYS2 master 即使設 O_NONBLOCK 亦可能等另一方向排空。
+// 讀寫各自阻塞，唔輪詢，每向只持有一個固定 16 KiB 緩衝。
+static int forward(int from, int to) {
+    unsigned char data[16384];
+    for (;;) {
+        ssize_t n = read(from, data, from == 0 ? 2048 : sizeof(data));
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (!n || (n < 0 && from != 0 && errno == EIO)) return 0;
+        if (n < 0) return -1;
+        for (ssize_t pos=0; pos<n;) {
+            ssize_t w = write(to, data+pos, n-pos);
+            if (w < 0 && errno == EINTR) continue;
+            if (w < 0 && errno == EAGAIN) { usleep(2000); continue; }
+            if (w <= 0) return -1;
+            pos += w;
+        }
+    }
+}
+
+static void *pump_input(void *arg) {
+    int master = (int)(intptr_t)arg;
+    if (forward(0,master)) _exit(125);
+    return NULL;
+}
+
+static int bridge(int master) {
+    signal(SIGPIPE, SIG_IGN);
+    for (int fd=0; fd<=2; ++fd) if (setmode(fd,O_BINARY)<0) return -1;
+    pthread_t input;
+    if (pthread_create(&input,NULL,pump_input,(void *)(intptr_t)master)) return -1;
+    if (write(2,"PTY1",4) != 4) return -1;
+    return forward(master,1);
+}
+
 int main(int argc, char **argv) {
     if (argc < 6 || argc > 262 || strcmp(argv[1], "ptyra-1")) return 125;
     struct winsize ws = {.ws_row=dimension(argv[2]), .ws_col=dimension(argv[3])};
@@ -74,7 +110,10 @@ int main(int argc, char **argv) {
     int master = -1;
     pid_t child = launch(&master, &ws, argv[4], argv+5);
     if (child < 0) return 126;
+    int failed = bridge(master);
+    if (failed) kill(child,SIGKILL);
     int result = reap(child);
+    if (failed) result = 125;
     close(master);
     return result;
 }
