@@ -1,6 +1,8 @@
 //! Native Windows presentation and ConPTY event loop; reducers retain all Tab ownership.
 #[path = "bar.rs"]
 mod bar;
+#[path = "windows_detect.rs"]
+mod detect;
 #[path = "windows_menu.rs"]
 mod menu;
 #[path = "mouse.rs"]
@@ -166,6 +168,7 @@ impl Runtime {
             .map(|_| match backend {
                 WindowsPty::Msys2 => notice::Notice::MsysUnavailable,
                 WindowsPty::Conpty => notice::Notice::InputRejected,
+                WindowsPty::Auto => notice::Notice::AutoUnavailable,
             });
         self.dirty = true;
     }
@@ -193,21 +196,30 @@ impl Runtime {
         backend: WindowsPty,
         split: Option<crate::config::bindings::BindingAction>,
     ) -> std::result::Result<TabId, String> {
-        let msys = backend == WindowsPty::Msys2;
-        let (program, args) = if let Some(shell) = self.profile(msys) {
+        // 自動選擇只決定傳輸方式，唔可以將原有 [shell] 偷換成 [msys2]。
+        let dedicated = backend == WindowsPty::Msys2
+            && self.msys2.is_some()
+            && (split.is_none()
+                || self
+                    .tabs
+                    .active()
+                    .and_then(|id| self.tabs.get(id)?.pty())
+                    .is_some_and(|pty| pty.msys_profile));
+        let (program, args) = if let Some(shell) = self.profile(dedicated) {
             shell.command()
-        } else if msys {
+        } else if backend == WindowsPty::Msys2 {
             return Err("MSYS2: configure [msys2] or [shell] first".into());
         } else {
             let (program, args) =
                 crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
             (program.into_os_string(), args)
         };
-        self.spawn_in(program.as_os_str(), &args, split, msys)
+        let msys = detect::resolve(backend, std::path::Path::new(&program)) == WindowsPty::Msys2;
+        self.spawn_in(program.as_os_str(), &args, split, msys, dedicated)
     }
     #[cfg(test)]
     fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
-        self.spawn_in(program, args, None, false)
+        self.spawn_in(program, args, None, false, false)
     }
     fn spawn_in(
         &mut self,
@@ -215,11 +227,12 @@ impl Runtime {
         args: &[OsString],
         split: Option<crate::config::bindings::BindingAction>,
         msys: bool,
+        dedicated: bool,
     ) -> std::result::Result<TabId, String> {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
         }
-        let cwd = crate::config::shell::working_directory(self.profile(msys))?;
+        let cwd = crate::config::shell::working_directory(self.profile(dedicated))?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
         let mut spawn_error = None;
@@ -238,6 +251,10 @@ impl Runtime {
                 },
                 msys,
             )
+            .map(|mut pty| {
+                pty.msys_profile = dedicated;
+                pty
+            })
             .map_err(|error| {
                 spawn_error = Some(error);
                 if msys {

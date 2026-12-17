@@ -36,6 +36,7 @@ impl FontZoom {
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowsPty {
+    Auto,
     Conpty,
     Msys2,
 }
@@ -79,7 +80,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             #[cfg(windows)]
-            windows_pty: WindowsPty::Conpty,
+            windows_pty: WindowsPty::Auto,
             #[cfg(windows)]
             msys2: None,
             shell: None,
@@ -211,9 +212,10 @@ impl Config {
                 #[cfg(windows)]
                 "windows_pty" => {
                     config.windows_pty = match value.as_str() {
+                        Some("auto") => WindowsPty::Auto,
                         Some("msys2") => WindowsPty::Msys2,
                         Some("conpty") => WindowsPty::Conpty,
-                        _ => return Err(error("windows_pty", "expected conpty or msys2")),
+                        _ => return Err(error("windows_pty", "expected auto, conpty or msys2")),
                     }
                 }
                 #[cfg(windows)]

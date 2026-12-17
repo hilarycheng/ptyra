@@ -85,6 +85,7 @@ pub struct PtySession {
     shutdown: Shutdown,
     clock: Instant,
     child_id: u32,
+    pub(crate) msys_profile: bool,
     pub(crate) fish_shell: bool,
 }
 impl PtySession {
@@ -190,6 +191,7 @@ impl PtySession {
             shutdown: Shutdown::default(),
             clock: Instant::now(),
             child_id,
+            msys_profile: false,
             fish_shell: Path::new(request.program)
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("fish.exe")),

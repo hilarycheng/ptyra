@@ -483,6 +483,7 @@ fn pane_split_native_conpty_keyboard_and_geometry() {
     let mut config = Config::default();
     let fish = std::env::var("PTYRA_TEST_FISH").ok();
     if let Some(program) = fish.clone() {
+        config.windows_pty = crate::config::WindowsPty::Conpty;
         config.shell = Some(crate::config::shell::Shell {
             program,
             args: vec![

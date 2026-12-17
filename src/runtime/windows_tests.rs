@@ -380,6 +380,7 @@ fn windows_mixed_pty_tabs_route_io_by_owner_native() {
             ],
             None,
             true,
+            false,
         )
         .unwrap();
     until(&mut app, |app| {
@@ -410,6 +411,7 @@ fn windows_mixed_pty_tabs_route_io_by_owner_native() {
             ],
             None,
             true,
+            false,
         )
         .unwrap();
     until(&mut app, |app| app.tabs.get(fast).is_none());
@@ -436,7 +438,7 @@ fn windows_pty_selection_is_explicit_and_session_local() {
 program='C:\msys64\usr\bin\fish.exe'",
     ))
     .unwrap();
-    assert_eq!(old.windows_pty, Conpty);
+    assert_eq!(old.windows_pty, Auto);
     let new = Config::from_toml(Some(
         r"windows_pty='msys2'
 [msys2]
@@ -447,7 +449,19 @@ cwd='C:\工作 目錄'",
     .unwrap();
     assert_eq!(new.windows_pty, Msys2);
     assert_eq!(new.msys2.unwrap().cwd.as_deref(), Some(r"C:\工作 目錄"));
-    assert!(Config::from_toml(Some("windows_pty='auto'")).is_err());
+    assert_eq!(
+        Config::from_toml(Some("windows_pty='auto'"))
+            .unwrap()
+            .windows_pty,
+        Auto
+    );
+    assert_eq!(
+        Config::from_toml(Some("windows_pty='conpty'"))
+            .unwrap()
+            .windows_pty,
+        Conpty
+    );
+    assert!(Config::from_toml(Some("windows_pty='unknown'")).is_err());
     assert!(Config::from_toml(Some("windows_pty='msys2'")).is_err());
     let mut app = Runtime::new(Config::default()).unwrap();
     let first = app.new_tab().unwrap();
@@ -455,6 +469,62 @@ cwd='C:\工作 目錄'",
     assert_eq!(app.tabs.active(), Some(first));
     assert_eq!(app.notice, Some(notice::Notice::MsysUnavailable));
     assert!(!app.tabs.get(first).unwrap().pty().unwrap().is_msys());
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "需要本機 MSYS2 Bash 同 Fish"]
+fn auto_pty_native_fish_bash_and_overrides() {
+    use crate::config::{WindowsPty::*, bindings::BindingAction, shell::Shell};
+    let fish = std::env::var("PTYRA_TEST_FISH").unwrap();
+    let bash = std::path::Path::new(&fish).with_file_name("bash.exe");
+    let (cmd, _) = crate::pty::default_shell().unwrap();
+    assert_eq!(super::detect::resolve(Auto, &cmd), Conpty);
+    assert_eq!(super::detect::resolve(Auto, &bash), Msys2);
+    let mut app = Runtime::new(Config {
+        shell: Some(Shell {
+            program: fish,
+            args: vec![
+                "--no-config".into(),
+                "-c".into(),
+                "echo auto-fish; read -l hold".into(),
+            ],
+            cwd: None,
+        }),
+        msys2: Some(Shell {
+            program: bash.to_str().unwrap().into(),
+            args: vec![
+                "--noprofile".into(),
+                "--norc".into(),
+                "-c".into(),
+                // 直接執行系統 ipconfig，唔將輸出寫入測試紀錄。
+                r#""$1" && echo alt-bash; read hold"#.into(),
+                "bash".into(),
+                cmd.with_file_name("ipconfig.exe")
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/"),
+            ],
+            cwd: None,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let first = app.new_tab().unwrap();
+    assert_eq!(app.active_backend(), Msys2);
+    until(&mut app, |app| text(app, first).contains("auto-fish"));
+    let split = app
+        .new_session(app.active_backend(), Some(BindingAction::SplitHorizontal))
+        .unwrap();
+    assert_eq!(app.active_backend(), Msys2);
+    until(&mut app, |app| text(app, split).contains("auto-fish"));
+    app.new_session(Conpty, None).unwrap();
+    assert_eq!(app.active_backend(), Conpty);
+    let alt = app.new_session(Msys2, None).unwrap();
+    assert_eq!(app.active_backend(), Msys2);
+    until(&mut app, |app| text(app, alt).contains("alt-bash"));
+    assert_eq!(app.active_backend(), Msys2);
     app.close_all();
     app.finish_shutdown().unwrap();
 }

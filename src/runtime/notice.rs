@@ -31,6 +31,8 @@ pub(super) enum Notice {
     Busy,
     ReplyRejected,
     #[cfg(windows)]
+    AutoUnavailable,
+    #[cfg(windows)]
     MsysUnavailable,
     SplitRejected,
     InputRejected,
@@ -115,6 +117,10 @@ impl Notice {
             Self::HyperlinkFailed => "Link could not be opened: unavailable or busy.",
             Self::FocusRejected => "Focus report rejected: input unavailable.",
             Self::MouseRejected => "Mouse report rejected: input unavailable.",
+            #[cfg(windows)]
+            Self::AutoUnavailable => {
+                "Cannot start shell. Check program, runtime and local helper cache."
+            }
             #[cfg(windows)]
             Self::MsysUnavailable => {
                 "MSYS2 failed. Check shell, msys-2.0.dll and local helper cache."

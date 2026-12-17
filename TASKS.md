@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 348 atomic TASKS（264 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 348 atomic TASKS（265 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1838,9 +1838,10 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** Windows 只派發 ptyra.exe。按版本同內容識別使用者快取，啟動前核對實際 bytes，測試損壞、並發同無旁置 Helper 嘅啟動。唔捆綁 MSYS2 runtime。
   - **2026-12-17** `src/pty/embedded.rs`、Windows 啟動路徑、`msys-helper/build.sh` 同設定例子。由 TASK-340 測試過嘅 Helper 源碼建置，MSYS GCC 16.2，內嵌 11264 bytes x64 映像，SHA-256 `bd74d88427a1a15b0a2f3bd7c246f5078f569b49dfabf5f20c13f64baf00ebe8`。修改 Helper 時用 MSYS GCC 執行 `bash msys-helper/build.sh` 更新 `.bin` 再編譯主程式。FNV-1a 只作快取名稱；逐 byte 比較，建立程序前鎖定檔案及目錄。損壞快取併發修復曾出現 OS error 32，加入有界重試後連跑 12 次通過。無旁置 Helper，繁中路徑、Fish 分割及混合 PowerShell 測試通過。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
-- [ ] **TASK-348 — 由 Shell 嘅 PE 匯入表自動選擇 PTY**
+- [x] **TASK-348 — 由 Shell 嘅 PE 匯入表自動選擇 PTY**
   - **Dependencies:** `TASK-347` | **Unit Test:** `auto_pty_checks_direct_imports_and_preserves_overrides`
   - **Done:** 未指定或 auto 時按直接匯入 msys-2.0.dll 選擇，未識別用 ConPTY。保留明確選擇及分割繼承。只讀取有界 PE 資料，唔載入待判斷程式。
+  - **2026-12-17** `src/config.rs`、`src/runtime/windows*.rs`、`notice.rs`、`src/pty/windows_native.rs` 同 `assets/config.example.toml`。預設 auto 取代 TASK-341 嘅預設 ConPTY，按 [shell] 直接匯入表揀後端，最多 96 節同 512 項，明確指定時略過偵測。分割沿用原後端同設定。PE 截斷、偽字串、明確覆寫、Fish 分割、混合分頁及 Bash 執行系統 ipconfig.exe 後繼續使用 MSYS2 PTY 嘅無畫面測試通過。Linux（WSL，跳過 Clipboard）回歸、fmt、Clippy 同 Windows 單檔 Release 建置通過。未做互動桌面驗收或效能比較。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 

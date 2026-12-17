@@ -1,6 +1,7 @@
 # 部分設定例子；其餘欄位沿用內置 defaults，包括 osc52_write = false。
-# Windows 預設用 ConPTY。改用 MSYS2 時取消下一行註解，放喺第一個表格之前。
-# windows_pty = "msys2"
+# Windows 預設 auto，直接匯入 msys-2.0.dll 嘅 [shell] 用 MSYS2 PTY，
+# 其他或無法識別嘅程式用 ConPTY。可明確改為 "conpty" 或 "msys2"。
+# windows_pty = "auto"
 font_size = 16.0
 scrollback_lines = 1000
 clipboard_bytes = 1048576
