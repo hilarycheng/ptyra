@@ -127,7 +127,12 @@ static void *control(void *arg) {
     }
 }
 
-static int bridge(int master, int duplex) {
+static void *pump_output(void *arg) {
+    if (forward((int)(intptr_t)arg,1)) _exit(125);
+    return NULL;
+}
+
+static int bridge(int master, int duplex, pid_t child) {
     signal(SIGPIPE, SIG_IGN);
     for (int fd=0; fd<=2; ++fd) if (setmode(fd,O_BINARY)<0) return -1;
     pthread_t input;
@@ -135,7 +140,15 @@ static int bridge(int master, int duplex) {
     pthread_t resize;
     if (duplex && pthread_create(&resize,NULL,control,(void *)(intptr_t)master)) return -1;
     if (write(2,"PTY1",4) != 4) return -1;
-    return forward(master,1);
+    pthread_t output;
+    if (pthread_create(&output,NULL,pump_output,(void *)(intptr_t)master)) return -1;
+    int result = reap(child);
+    // 背景程序可能繼續持有 slave，唔可以無限等 EOF。
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_REALTIME,&deadline)) return 125;
+    deadline.tv_sec += 2;
+    if (pthread_timedjoin_np(output,NULL,&deadline)) return 125;
+    return result;
 }
 
 int main(int argc, char **argv) {
@@ -146,10 +159,12 @@ int main(int argc, char **argv) {
     int master = -1;
     pid_t child = launch(&master, &ws, argv[4], argv+5);
     if (child < 0) return 126;
-    int failed = bridge(master, !strcmp(argv[1],"ptyra-1-control"));
-    if (failed) kill(child,SIGKILL);
-    int result = reap(child);
-    if (failed) result = 125;
-    close(master);
-    return result;
+    int result = bridge(master, !strcmp(argv[1],"ptyra-1-control"),child);
+    if (result<0) {
+        kill(child,SIGKILL);
+        reap(child);
+        result=125;
+    }
+    // 終止本 session 未完成嘅阻塞讀取，唔會重用已交畀其他執行緒嘅 FD。
+    _exit(result);
 }

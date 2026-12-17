@@ -14,6 +14,11 @@ def start(script, **kw):
                     creationflags=sp.CREATE_NO_WINDOW, **kw)
 
 class Bridge(unittest.TestCase):
+    def test_exit_status_and_tail(self):
+        with start("printf tail; exit 37") as child:
+            out,err=child.communicate(timeout=6)
+            self.assertEqual((out,err,child.returncode),(b"tail",b"PTY1",37))
+
     def test_msys_bridge_preserves_bytes_under_backpressure(self):
         data = (b"\x00\x1b[31mPTY1\r\n" + "繁中".encode() + bytes(range(256))) * 8
         with start("stty raw -echo; printf R; dd bs=1 count=77 2>/dev/null; head -c "+str(len(data)-77)+"; head -c 262144 /dev/zero") as child:

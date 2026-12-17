@@ -17,6 +17,7 @@ pub(super) trait ShutdownBackend {
 pub(super) struct Shutdown {
     started: Option<Duration>,
     closed: bool,
+    requested: bool,
 }
 impl Shutdown {
     pub(super) fn begin(
@@ -24,13 +25,15 @@ impl Shutdown {
         now: Duration,
         backend: &mut impl ShutdownBackend,
     ) -> io::Result<()> {
-        if self.closed {
+        if self.closed || self.requested {
             return Ok(());
         }
         self.started.get_or_insert(now);
         let cancel = backend.cancel();
         let terminate = backend.terminate();
-        cancel.and(terminate)
+        cancel.and(terminate)?;
+        self.requested = true;
+        Ok(())
     }
     pub(super) fn poll(
         &mut self,
@@ -92,6 +95,34 @@ mod tests {
         fn release(&mut self) {
             assert!(self.io_done && self.exited);
             self.calls.push("release");
+        }
+    }
+    #[test]
+    fn msys_shutdown_reaps_owned_processes_once() {
+        for (io_done, exited) in [(true, false), (false, true)] {
+            let mut fake = Fake {
+                io_done,
+                exited,
+                ..Default::default()
+            };
+            let mut state = Shutdown::default();
+            state.begin(Duration::ZERO, &mut fake).unwrap();
+            state.begin(Duration::from_millis(100), &mut fake).unwrap();
+            assert_eq!(fake.calls, ["cancel", "terminate"]);
+            assert_eq!(
+                state.poll(Duration::from_millis(1500), &mut fake).unwrap(),
+                ShutdownStatus::Pending
+            );
+            assert!(state.poll(Duration::from_secs(2), &mut fake).is_err());
+            fake.io_done = true;
+            fake.exited = true;
+            for _ in 0..2 {
+                assert_eq!(
+                    state.poll(Duration::from_secs(3), &mut fake).unwrap(),
+                    ShutdownStatus::Closed
+                );
+            }
+            assert_eq!(fake.calls.iter().filter(|s| **s == "release").count(), 1);
         }
     }
     #[test]

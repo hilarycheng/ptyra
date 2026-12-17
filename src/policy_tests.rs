@@ -21,6 +21,7 @@ fn reviewed_dependencies(manifest: &toml::Table) -> bool {
                             "Win32_System_Memory",
                             "Win32_System_Pipes",
                             "Win32_System_IO",
+                            "Win32_System_JobObjects",
                             "Win32_Graphics_Dwm",
                             "Win32_Graphics_Gdi",
                             "Win32_Graphics_OpenGL",

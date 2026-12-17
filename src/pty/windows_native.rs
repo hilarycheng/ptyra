@@ -6,6 +6,9 @@ use super::{
     transport::{Reader, Writer},
     write::WriteQueue,
 };
+#[cfg(test)]
+#[path = "msys.rs"]
+mod msys;
 #[path = "windows_pipe.rs"]
 mod pipe;
 use std::{
