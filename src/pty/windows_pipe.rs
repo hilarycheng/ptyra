@@ -38,6 +38,14 @@ fn last_error() -> io::Error {
 }
 
 pub(super) fn pair(read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
+    connect(read_async, false)
+}
+
+pub(super) fn control_pair() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    connect(true, true)
+}
+
+fn connect(read_async: bool, duplex: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name: Vec<u16> = format!(
         r"\\.\pipe\ptyra-{}-{}",
@@ -54,15 +62,25 @@ pub(super) fn pair(read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
             name.as_ptr(),
             FILE_FLAG_FIRST_PIPE_INSTANCE
                 | FILE_FLAG_OVERLAPPED
-                | if read_async {
+                | if duplex {
+                    PIPE_ACCESS_INBOUND | PIPE_ACCESS_OUTBOUND
+                } else if read_async {
                     PIPE_ACCESS_INBOUND
                 } else {
                     PIPE_ACCESS_OUTBOUND
                 },
             PIPE_REJECT_REMOTE_CLIENTS,
             1,
-            MAX_PTY_READ_BYTES as u32,
-            MAX_PTY_READ_BYTES as u32,
+            if duplex {
+                64
+            } else {
+                MAX_PTY_READ_BYTES as u32
+            },
+            if duplex {
+                64
+            } else {
+                MAX_PTY_READ_BYTES as u32
+            },
             0,
             null(),
         );
@@ -72,7 +90,9 @@ pub(super) fn pair(read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let server = OwnedHandle::from_raw_handle(server);
         let client = CreateFileW(
             name.as_ptr(),
-            if read_async {
+            if duplex {
+                GENERIC_READ | GENERIC_WRITE
+            } else if read_async {
                 GENERIC_WRITE
             } else {
                 GENERIC_READ
@@ -87,7 +107,7 @@ pub(super) fn pair(read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
             return Err(io::Error::last_os_error());
         }
         let client = OwnedHandle::from_raw_handle(client);
-        let mut connection = Operation::new(server)?;
+        let mut connection = Buffer::<1>::new(server)?;
         if ConnectNamedPipe(
             connection.handle.as_raw_handle(),
             connection.overlapped.get(),
@@ -122,15 +142,16 @@ pub(super) fn pair(read_async: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
     }
 }
 
-pub(super) struct Operation {
+pub(super) type Operation = Buffer<MAX_PTY_READ_BYTES>;
+pub(super) struct Buffer<const N: usize> {
     handle: OwnedHandle,
     event: OwnedHandle,
     // Kernel writes while pending; the addresses stay stable when the session moves.
     overlapped: Box<UnsafeCell<OVERLAPPED>>,
-    buffer: Box<UnsafeCell<[u8; MAX_PTY_READ_BYTES]>>,
+    buffer: Box<UnsafeCell<[u8; N]>>,
     pending: bool,
 }
-impl Operation {
+impl<const N: usize> Buffer<N> {
     pub(super) fn new(handle: OwnedHandle) -> io::Result<Self> {
         // SAFETY: unnamed, non-inheritable manual-reset event; no external pointers.
         let event = unsafe { CreateEventW(null(), 1, 0, null()) };
@@ -147,7 +168,7 @@ impl Operation {
             handle,
             event,
             overlapped: Box::new(UnsafeCell::new(overlapped)),
-            buffer: Box::new(UnsafeCell::new([0; MAX_PTY_READ_BYTES])),
+            buffer: Box::new(UnsafeCell::new([0; N])),
             pending: false,
         })
     }
@@ -175,7 +196,7 @@ impl Operation {
         }
     }
 }
-impl PipeIo for Operation {
+impl<const N: usize> PipeIo for Buffer<N> {
     fn start(&mut self, input: Option<&[u8]>) -> io::Result<Option<usize>> {
         assert!(!self.pending);
         let buffer = self.buffer.get_mut();
@@ -266,7 +287,7 @@ impl PipeIo for Operation {
         Ok(())
     }
 }
-impl Drop for Operation {
+impl<const N: usize> Drop for Buffer<N> {
     fn drop(&mut self) {
         if self.pending {
             let _ = self.cancel();

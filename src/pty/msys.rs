@@ -99,6 +99,121 @@ pub(super) fn start(plan: &mut Plan, stdio: [OwnedHandle; 3]) -> io::Result<(Chi
     }
 }
 
+use super::transport::PipeIo;
+
+pub(super) struct Session {
+    job: Option<OwnedHandle>,
+    pipe: pipe::Buffer<8>,
+    seq: u32,
+}
+impl Session {
+    pub(super) fn terminate(&mut self) {
+        self.job.take();
+    }
+    fn exchange(&mut self, bytes: Option<&[u8]>, timeout: u32) -> io::Result<usize> {
+        if self.pipe.pending_event().is_some() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        if let Some(n) = self.pipe.start(bytes)? {
+            return Ok(n);
+        }
+        // SAFETY: 借用本 session 嘅完成事件。逾時會取消並由 Operation 回收。
+        if unsafe { WaitForSingleObject(self.pipe.event().as_raw_handle(), timeout) } != 0 {
+            self.pipe.cancel()?;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.pipe
+            .complete()?
+            .ok_or(io::ErrorKind::WouldBlock.into())
+    }
+    fn expect(&mut self, expected: [u8; 4], timeout: u32) -> io::Result<()> {
+        let n = self.exchange(None, timeout)?;
+        if self.pipe.data()[..n] != expected {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+    pub(super) fn resize(&mut self, size: PtySize) -> io::Result<()> {
+        self.seq = self.seq.checked_add(1).ok_or(io::ErrorKind::InvalidData)?;
+        let mut msg = [0u8; 8];
+        let seq = self.seq.to_le_bytes();
+        msg[..4].copy_from_slice(&seq);
+        msg[4..6].copy_from_slice(&size.rows.to_le_bytes());
+        msg[6..].copy_from_slice(&size.columns.to_le_bytes());
+        if self.exchange(Some(&msg), 250)? != msg.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.expect(seq, 250)
+    }
+}
+
+pub(super) fn connect(
+    mut plan: Plan,
+    path: &Path,
+    r: &PtySpawnRequest<'_>,
+) -> io::Result<(Spawned<Native>, Session)> {
+    if !path.is_absolute() || !path.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let program = Path::new(r.program);
+    let bin = program.parent().ok_or_else(invalid)?;
+    if !bin.join("msys-2.0.dll").is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<_>>();
+    let helper = path.as_os_str();
+    if helper.encode_wide().any(|u| u == 0 || u == 34) {
+        return Err(invalid());
+    }
+    // 只以已選定嘅 MSYS bin 作載入目錄；shell 自行 chdir 到要求嘅工作目錄。
+    plan.cwd = wide(bin.as_os_str());
+    plan.program = wide(helper);
+    let mut line = vec![34];
+    line.extend(helper.encode_wide());
+    line.extend(format!("\" ptyra-1-control {} {}", r.size.rows, r.size.columns).encode_utf16());
+    for arg in [r.cwd.as_os_str(), r.program]
+        .into_iter()
+        .chain(r.args.iter().map(OsString::as_os_str))
+    {
+        let text = arg.to_str().ok_or_else(invalid)?;
+        if line.len() + 2 + 2 * text.len() >= MAX_COMMAND_UNITS {
+            return Err(invalid());
+        }
+        line.extend([32, 120]);
+        for &byte in text.as_bytes() {
+            let digits = b"0123456789abcdef";
+            line.push(digits[(byte >> 4) as usize] as u16);
+            line.push(digits[(byte & 15) as usize] as u16);
+        }
+    }
+    line.push(0);
+    plan.command_line = line;
+    let (stdin, input) = pipe::pair(false)?;
+    let (output, stdout) = pipe::pair(true)?;
+    let (host, control) = pipe::control_pair()?;
+    let pipe = pipe::Buffer::new(host)?;
+    let (child, job) = start(&mut plan, [stdin, stdout, control])?;
+    let mut session = Session {
+        job: Some(job),
+        pipe,
+        seq: 0,
+    };
+    session.expect(*b"PTY1", 4000)?;
+    Ok((
+        Spawned {
+            tab: r.tab,
+            child: Some(child),
+            input: Some(input),
+            output: Some(output),
+            console: None,
+            console_input: None,
+            console_output: None,
+        },
+        session,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

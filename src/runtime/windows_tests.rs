@@ -352,3 +352,79 @@ fn idle(window: &mut NativeWindow) {
         );
     }
 }
+
+#[test]
+#[ignore = "需要本機 MSYS2 Fish 同已建置嘅 Helper"]
+fn windows_mixed_pty_tabs_route_io_by_owner_native() {
+    let helper = std::path::PathBuf::from(std::env::var_os("PTYRA_TEST_HELPER").unwrap());
+    let fish = std::env::var_os("PTYRA_TEST_FISH").unwrap();
+    let mut app = Runtime::new(Config::default()).unwrap();
+    let ps = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let first = app
+        .spawn(
+            ps.as_os_str(),
+            &[
+                "-NoProfile".into(),
+                "-Command".into(),
+                "'ps-ready'; Read-Host".into(),
+            ],
+        )
+        .unwrap();
+    let other = app
+        .spawn_in(
+            &fish,
+            &[
+                "--no-config".into(),
+                "-c".into(),
+                "echo fish-ready; read -l value; echo received-$value; read -l wait".into(),
+            ],
+            None,
+            Some(&helper),
+        )
+        .unwrap();
+    until(&mut app, |app| {
+        text(app, other).contains("fish-ready") && text(app, first).contains("ps-ready")
+    });
+    assert!(app.tabs.get(other).unwrap().pty().unwrap().is_msys());
+    assert!(!app.tabs.get(first).unwrap().pty().unwrap().is_msys());
+    let pty = app.tabs.get_mut(other).unwrap().pty_mut().unwrap();
+    let size = crate::pty::PtySize {
+        rows: 31,
+        columns: 97,
+    };
+    pty.resize(size).unwrap();
+    assert_eq!(pty.current_size(), size);
+    assert!(app.tabs.enqueue_active_input(other, b"abc\r"));
+    app.activate_tab(first);
+    until(&mut app, |app| text(app, other).contains("received-abc"));
+    assert!(!text(&app, first).contains("received-abc"));
+    app.close_tab(other);
+    assert_eq!(app.tabs.active(), Some(first));
+    let fast = app
+        .spawn_in(
+            &fish,
+            &[
+                "--no-config".into(),
+                "-c".into(),
+                "echo tail; exit 37".into(),
+            ],
+            None,
+            Some(&helper),
+        )
+        .unwrap();
+    until(&mut app, |app| app.tabs.get(fast).is_none());
+    assert_eq!(
+        app.history
+            .0
+            .iter()
+            .find(|(id, _)| *id == fast)
+            .unwrap()
+            .1
+            .unwrap()
+            .code(),
+        Some(37)
+    );
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}

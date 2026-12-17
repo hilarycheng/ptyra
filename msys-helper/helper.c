@@ -137,9 +137,10 @@ static int bridge(int master, int duplex, pid_t child) {
     for (int fd=0; fd<=2; ++fd) if (setmode(fd,O_BINARY)<0) return -1;
     pthread_t input;
     if (pthread_create(&input,NULL,pump_input,(void *)(intptr_t)master)) return -1;
+    // 同步雙向 handle 上嘅 ReadFile 會阻塞同一 handle 嘅 write，先完成握手。
+    if (write(2,"PTY1",4) != 4) return -1;
     pthread_t resize;
     if (duplex && pthread_create(&resize,NULL,control,(void *)(intptr_t)master)) return -1;
-    if (write(2,"PTY1",4) != 4) return -1;
     pthread_t output;
     if (pthread_create(&output,NULL,pump_output,(void *)(intptr_t)master)) return -1;
     int result = reap(child);
@@ -166,5 +167,7 @@ int main(int argc, char **argv) {
         result=125;
     }
     // 終止本 session 未完成嘅阻塞讀取，唔會重用已交畀其他執行緒嘅 FD。
-    _exit(result);
+    // 原生控制管道可能仍阻塞於 ReadFile。資料已經由 write 同步送完，
+    // 只結束本 Helper，唔等待 MSYS 擁有嘅 FD 鎖。
+    ExitProcess((UINT)result);
 }

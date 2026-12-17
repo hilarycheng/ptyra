@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（261 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 346 atomic TASKS（262 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1794,10 +1794,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Done:** 分開處理 Shell 正常退出、Helper 異常退出、關 Tab 同父程序消失。有界讀完尾段輸出，回報真實退出狀態或明確錯誤，取消阻塞 I/O，釋放本 session 資源。用假時鐘覆蓋 EOF／退出先後次序及重複關閉，原生檢查殘留程序同 handles。
   - **2026-12-17** `helper.c`、`bridge_test.py`、`src/pty/{msys,windows_native,windows_shutdown}.rs`、`Cargo.toml`、`src/policy_tests.rs`。只啟用現有 windows-sys 嘅 JobObjects，無新增套件。無名 Job 於建立程序時綁定，只繼承三個必要 handle。假時鐘重複關閉、真 Job 最後 handle 關閉、Shell 尾段及退出碼 37 通過。尾段排空限兩秒，逾時回報 125。下一項接入 runtime。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
-- [ ] **TASK-340 — 將 MSYS2 session 接入 Windows 事件迴圈**
+- [x] **TASK-340 — 將 MSYS2 session 接入 Windows 事件迴圈**
   - **Platform:** Windows Only | **Dependencies:** `TASK-338`, `TASK-339`, `TASK-233`, `TASK-160` | **Unit Test:** `windows_mixed_pty_tabs_route_io_by_owner`
   - **Done:** 沿用 `TabPty`、現有等待及資源上限，容許同一視窗同時持有 ConPTY 同 MSYS2 session。共用終端核心及繪圖，輸出、輸入、查詢回覆、取消同失敗按原 Tab 分派。唔另開高頻輪詢。
   - **驗證:** 注入兩種假 session，交錯背景輸出、貼上、IME、切換、關閉及過期通知。另以 Fish 同 PowerShell 同時運行驗證互不影響。
+  - **2026-12-17** `src/pty/{msys,windows_native,windows_pipe}.rs`、`src/runtime/{windows,shared_tests,windows_tests}.rs`、`helper.c`。沿用既有 overlapped I/O、wait set、TabId 及配額，控制緩衝 8 bytes。解決同步控制管道握手競態同 EOF 早於退出事件。假 session 路由通過，隱藏視窗 PowerShell + Fish 同時執行、背景輸入回覆、resize、關閉及退出碼 37 連續三次通過。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 - [ ] **TASK-341 — 明確選擇新 Tab 嘅 PTY 後端**
   - **Platform:** Windows Only | **Dependencies:** `TASK-340` | **Unit Test:** `windows_pty_selection_is_explicit_and_session_local`

@@ -6,7 +6,6 @@ use super::{
     transport::{Reader, Writer},
     write::WriteQueue,
 };
-#[cfg(test)]
 #[path = "msys.rs"]
 mod msys;
 #[path = "windows_pipe.rs"]
@@ -77,6 +76,7 @@ pub struct PtySession {
     write_queue: WriteQueue,
     read_state: ReadState,
     owned: Spawned<Native>,
+    msys: Option<msys::Session>,
     resize_state: ResizeState,
     exit_state: ExitState,
     exit_status: Option<ExitStatus>,
@@ -87,6 +87,15 @@ pub struct PtySession {
 }
 impl PtySession {
     pub fn spawn(request: PtySpawnRequest<'_>) -> Result<Self, PtySpawnError> {
+        Self::spawn_with_helper(request, None)
+    }
+    pub fn is_msys(&self) -> bool {
+        self.msys.is_some()
+    }
+    pub(crate) fn spawn_with_helper(
+        request: PtySpawnRequest<'_>,
+        helper: Option<&Path>,
+    ) -> Result<Self, PtySpawnError> {
         let invalid = || {
             failure(
                 request.tab,
@@ -150,9 +159,15 @@ impl PtySession {
                 }
             },
         )?;
-        let mut backend =
-            Native::load().map_err(|e| failure(request.tab, SpawnStage::Console, e))?;
-        let mut owned = spawn_with_backend(plan, &mut backend)?;
+        let (mut owned, msys) = if let Some(path) = helper {
+            let (owned, session) = msys::connect(plan, path, &request)
+                .map_err(|e| failure(request.tab, SpawnStage::Spawn, e))?;
+            (owned, Some(session))
+        } else {
+            let mut backend =
+                Native::load().map_err(|e| failure(request.tab, SpawnStage::Console, e))?;
+            (spawn_with_backend(plan, &mut backend)?, None)
+        };
         let io_error = |error| failure(request.tab, SpawnStage::Io, error);
         let mut reader =
             Reader::new(pipe::Operation::new(owned.output.take().unwrap()).map_err(io_error)?);
@@ -166,6 +181,7 @@ impl PtySession {
             write_queue: WriteQueue::default(),
             read_state: ReadState::default(),
             owned,
+            msys,
             resize_state: ResizeState { size: request.size },
             exit_state: ExitState::default(),
             exit_status: None,
@@ -208,6 +224,9 @@ impl PtySession {
                 }
             },
             |size| {
+                if let Some(session) = &mut self.msys {
+                    return session.resize(size);
+                }
                 let console = self
                     .owned
                     .console
@@ -346,6 +365,10 @@ impl ShutdownBackend for PtySession {
         self.cancel_io().map_err(|e| e.kind().into())
     }
     fn terminate(&mut self) -> io::Result<()> {
+        if let Some(session) = &mut self.msys {
+            session.terminate();
+            return Ok(());
+        }
         self.owned.child.as_ref().map_or(Ok(()), Child::terminate)
     }
     fn io_done(&mut self) -> io::Result<bool> {
@@ -372,6 +395,7 @@ impl ShutdownBackend for PtySession {
         self.writer.take();
         self.owned.child.take();
         self.owned.console.take();
+        self.msys.take();
     }
 }
 impl crate::tabs::TabPty for PtySession {

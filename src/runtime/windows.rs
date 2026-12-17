@@ -164,17 +164,18 @@ impl Runtime {
                 crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
             (program.into_os_string(), args)
         };
-        self.spawn_in(program.as_os_str(), &args, split)
+        self.spawn_in(program.as_os_str(), &args, split, None)
     }
     #[cfg(test)]
     fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
-        self.spawn_in(program, args, None)
+        self.spawn_in(program, args, None, None)
     }
     fn spawn_in(
         &mut self,
         program: &OsStr,
         args: &[OsString],
         split: Option<crate::config::bindings::BindingAction>,
+        helper: Option<&std::path::Path>,
     ) -> std::result::Result<TabId, String> {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
@@ -184,17 +185,20 @@ impl Runtime {
         let layout = self.layout();
         let mut spawn_error = None;
         let spawn = |r: &crate::tabs::SpawnTab| {
-            PtySession::spawn(PtySpawnRequest {
-                tab: r.tab,
-                program,
-                args,
-                cwd: &cwd,
-                environment: &environment,
-                size: crate::pty::PtySize {
-                    rows: r.rows,
-                    columns: r.columns,
+            PtySession::spawn_with_helper(
+                PtySpawnRequest {
+                    tab: r.tab,
+                    program,
+                    args,
+                    cwd: &cwd,
+                    environment: &environment,
+                    size: crate::pty::PtySize {
+                        rows: r.rows,
+                        columns: r.columns,
+                    },
                 },
-            })
+                helper,
+            )
             .map_err(|error| {
                 spawn_error = Some(error);
                 "cannot start Windows Shell PTY"
@@ -481,8 +485,22 @@ impl Runtime {
                                 continue;
                             }
                         };
-                        self.history.record(&mut self.tabs, id, status);
-                        self.close_tab(id);
+                        if status.is_none()
+                            && self
+                                .tabs
+                                .get(id)
+                                .and_then(|t| t.pty())
+                                .is_some_and(PtySession::is_msys)
+                        {
+                            // Helper 嘅 stdout 可能比 process handle 早一步關閉。
+                            self.exiting.push((
+                                id,
+                                Deadline::after(&self.clock, Duration::from_secs(2)).unwrap(),
+                            ));
+                        } else {
+                            self.history.record(&mut self.tabs, id, status);
+                            self.close_tab(id);
+                        }
                     }
                     _ => {}
                 },
@@ -500,6 +518,10 @@ impl Runtime {
             match pty.take_exit_event() {
                 Ok(Some(crate::AppEvent::PtyExited { status, .. })) => {
                     self.history.record(&mut self.tabs, id, Some(status));
+                    if self.exiting.iter().any(|(tab, _)| *tab == id) {
+                        self.close_tab(id);
+                        continue;
+                    }
                     self.exiting.push((
                         id,
                         Deadline::after(&self.clock, Duration::from_secs(2)).unwrap(),
@@ -517,6 +539,7 @@ impl Runtime {
             .map(|(id, _)| *id)
             .collect();
         for id in expired {
+            self.history.record(&mut self.tabs, id, None);
             self.close_tab(id);
         }
         self.reap()?;

@@ -309,3 +309,44 @@ fn pane_split_shortcuts_create_one_focused_shell() {
     assert!(tabs.visible(original) && tabs.visible(right));
     assert_eq!(tabs.pane_sessions(original).len(), 2);
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_mixed_pty_tabs_route_io_by_owner() {
+    use crate::input::KeyboardFocus;
+    let mut tabs = TabRegistry::<Adapter<true>>::default();
+    let mut spawn = |name: &str| {
+        crate::runtime_shared::spawn_tab(&mut tabs, 4, 60, |r| {
+            Ok(Adapter {
+                id: r.tab,
+                input: vec![],
+                output: format!("{name}\x1b[6n").into_bytes(),
+            })
+        })
+        .unwrap()
+    };
+    let con = spawn("conpty");
+    let msys = spawn("msys");
+    let mut focus = KeyboardFocus::default();
+    focus.enter(WindowId(1), con);
+    let old = focus.target().unwrap();
+    let epoch = focus.epoch();
+    tabs.activate(msys);
+    focus.enter(WindowId(1), msys);
+    for id in [msys, con] {
+        tabs.drain_output(id, &mut [0; 64]).unwrap();
+        tabs.enqueue_terminal_replies(id).unwrap();
+    }
+    assert!(!focus.matches(old, &epoch));
+    assert!(!tabs.enqueue_active_input(con, b"stale paste"));
+    assert!(tabs.enqueue_active_input(msys, "輸入".as_bytes()));
+    assert_eq!(tabs.get(con).unwrap().pty().unwrap().input, b"\x1b[1;7R");
+    assert_eq!(
+        tabs.get(msys).unwrap().pty().unwrap().input,
+        "\x1b[1;5R輸入".as_bytes()
+    );
+    tabs.close(msys);
+    assert!(tabs.drain_output(msys, &mut [0; 64]).is_err());
+    assert!(!tabs.enqueue_active_input(msys, b"stale commit"));
+    assert_eq!(tabs.active(), Some(con));
+}
