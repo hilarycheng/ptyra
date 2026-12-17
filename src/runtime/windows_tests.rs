@@ -354,9 +354,8 @@ fn idle(window: &mut NativeWindow) {
 }
 
 #[test]
-#[ignore = "需要本機 MSYS2 Fish 同已建置嘅 Helper"]
+#[ignore = "需要本機 MSYS2 Fish"]
 fn windows_mixed_pty_tabs_route_io_by_owner_native() {
-    let helper = std::path::PathBuf::from(std::env::var_os("PTYRA_TEST_HELPER").unwrap());
     let fish = std::env::var_os("PTYRA_TEST_FISH").unwrap();
     let mut app = Runtime::new(Config::default()).unwrap();
     let ps = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
@@ -380,7 +379,7 @@ fn windows_mixed_pty_tabs_route_io_by_owner_native() {
                 "echo fish-ready; read -l value; echo received-$value; read -l wait".into(),
             ],
             None,
-            Some(&helper),
+            true,
         )
         .unwrap();
     until(&mut app, |app| {
@@ -410,7 +409,7 @@ fn windows_mixed_pty_tabs_route_io_by_owner_native() {
                 "echo tail; exit 37".into(),
             ],
             None,
-            Some(&helper),
+            true,
         )
         .unwrap();
     until(&mut app, |app| app.tabs.get(fast).is_none());

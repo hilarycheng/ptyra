@@ -593,7 +593,7 @@ fn pane_split_native_conpty_keyboard_and_geometry() {
 }
 
 #[test]
-#[ignore = "需要 ptyra-msys.exe 放喺測試程式旁邊及本機 Fish"]
+#[ignore = "需要本機 MSYS2 Fish"]
 fn windows_pty_selection_native_menu_and_split() {
     use crate::config::WindowsPty::*;
     use crate::runtime::pointer_tests::send;

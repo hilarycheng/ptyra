@@ -6,6 +6,8 @@ use super::{
     transport::{Reader, Writer},
     write::WriteQueue,
 };
+#[path = "embedded.rs"]
+mod embedded;
 #[path = "msys.rs"]
 mod msys;
 #[path = "windows_pipe.rs"]
@@ -87,14 +89,14 @@ pub struct PtySession {
 }
 impl PtySession {
     pub fn spawn(request: PtySpawnRequest<'_>) -> Result<Self, PtySpawnError> {
-        Self::spawn_with_helper(request, None)
+        Self::spawn_with_helper(request, false)
     }
     pub fn is_msys(&self) -> bool {
         self.msys.is_some()
     }
     pub(crate) fn spawn_with_helper(
         request: PtySpawnRequest<'_>,
-        helper: Option<&Path>,
+        msys: bool,
     ) -> Result<Self, PtySpawnError> {
         let invalid = || {
             failure(
@@ -159,8 +161,8 @@ impl PtySession {
                 }
             },
         )?;
-        let (mut owned, msys) = if let Some(path) = helper {
-            let (owned, session) = msys::connect(plan, path, &request)
+        let (mut owned, msys) = if msys {
+            let (owned, session) = msys::connect(plan, &request)
                 .map_err(|e| failure(request.tab, SpawnStage::Spawn, e))?;
             (owned, Some(session))
         } else {

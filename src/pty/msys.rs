@@ -149,12 +149,8 @@ impl Session {
 
 pub(super) fn connect(
     mut plan: Plan,
-    path: &Path,
     r: &PtySpawnRequest<'_>,
 ) -> io::Result<(Spawned<Native>, Session)> {
-    if !path.is_absolute() || !path.is_file() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let program = Path::new(r.program);
     let bin = program.parent().ok_or_else(invalid)?;
@@ -162,7 +158,8 @@ pub(super) fn connect(
         return Err(io::ErrorKind::NotFound.into());
     }
     let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<_>>();
-    let helper = path.as_os_str();
+    let image = embedded::cached()?;
+    let helper = image.path.as_os_str();
     if helper.encode_wide().any(|u| u == 0 || u == 34) {
         return Err(invalid());
     }
@@ -194,6 +191,7 @@ pub(super) fn connect(
     let (host, control) = pipe::control_pair()?;
     let pipe = pipe::Buffer::new(host)?;
     let (child, job) = start(&mut plan, [stdin, stdout, control])?;
+    drop(image);
     let mut session = Session {
         job: Some(job),
         pipe,

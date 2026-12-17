@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（263 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 348 atomic TASKS（264 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1828,6 +1828,19 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **Platform:** Windows Only | **Dependencies:** `TASK-343`, `TASK-244` | **Unit Test:** `windows_pty_benchmark_counts_each_session_process_once`
   - **Done:** 沿用 Windows 資源收集器，按本次 session 歸屬列出 Ptyra、Helper、Shell、Rust 工具及實際參與嘅 Console Host，包括巢狀 ConPTY。按程序去重，分列 private bytes、私人工作集、總工作集、單核 CPU、handles、啟動及輸入延遲。唔將共享頁重複加總當實體 RAM，無法歸屬嘅程序列為未知。
   - **驗證:** 假計數器覆蓋共用程序、缺值同退出。固定同機、版本、視窗、字型、歷史上限及輸出量，兩後端各重複量度 1／5／10 Tabs 嘅閒置、連續輸出、執行原生 Rust 工具及關閉後回收。報告中位數、峰值同每新增一個 Tab 嘅差額，唔預設 Helper 較省 RAM。
+
+## Windows 單檔發佈同自動選擇後端
+
+2026-12-17 使用者批准逐項實作、無畫面測試、勾選同本機提交。跳過 Clipboard，唔推送。
+
+- [x] **TASK-347 — 內嵌並按需快取 MSYS2 Helper**
+  - **Dependencies:** `TASK-341` | **Unit Test:** `embedded_helper_is_verified_and_reused`
+  - **Done:** Windows 只派發 ptyra.exe。按版本同內容識別使用者快取，啟動前核對實際 bytes，測試損壞、並發同無旁置 Helper 嘅啟動。唔捆綁 MSYS2 runtime。
+  - **2026-12-17** `src/pty/embedded.rs`、Windows 啟動路徑、`msys-helper/build.sh` 同設定例子。由 TASK-340 測試過嘅 Helper 源碼建置，MSYS GCC 16.2，內嵌 11264 bytes x64 映像，SHA-256 `bd74d88427a1a15b0a2f3bd7c246f5078f569b49dfabf5f20c13f64baf00ebe8`。修改 Helper 時用 MSYS GCC 執行 `bash msys-helper/build.sh` 更新 `.bin` 再編譯主程式。FNV-1a 只作快取名稱；逐 byte 比較，建立程序前鎖定檔案及目錄。損壞快取併發修復曾出現 OS error 32，加入有界重試後連跑 12 次通過。無旁置 Helper，繁中路徑、Fish 分割及混合 PowerShell 測試通過。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
+
+- [ ] **TASK-348 — 由 Shell 嘅 PE 匯入表自動選擇 PTY**
+  - **Dependencies:** `TASK-347` | **Unit Test:** `auto_pty_checks_direct_imports_and_preserves_overrides`
+  - **Done:** 未指定或 auto 時按直接匯入 msys-2.0.dll 選擇，未識別用 ConPTY。保留明確選擇及分割繼承。只讀取有界 PE 資料，唔載入待判斷程式。
 
 ## Completion Record Template（填於 Pull Request，不塞入 Checkbox）
 

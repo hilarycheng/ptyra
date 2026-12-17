@@ -19,8 +19,8 @@ background = "#101820"
 
 # Windows 右鍵 New MSYS2 Tab 使用以下獨立設定。無此表時沿用 [shell]。
 # New ConPTY Tab 永遠用 [shell] 或系統預設。分割沿用原格後端。
-# 在 MSYS2 /usr/bin/gcc 環境執行 bash msys-helper/build.sh。
-# ptyra-msys.exe 要放喺 ptyra.exe 旁邊，以下程式要同 msys-2.0.dll 同目錄。
+# Helper 內嵌於 ptyra.exe，首次使用時快取到 %LOCALAPPDATA%\ptyra。
+# 以下程式要同本機 MSYS2 嘅 msys-2.0.dll 同目錄。
 # [msys2]
 # program = 'C:\msys64\usr\bin\fish.exe'
 # args = ['--login']

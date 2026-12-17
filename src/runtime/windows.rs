@@ -194,18 +194,6 @@ impl Runtime {
         split: Option<crate::config::bindings::BindingAction>,
     ) -> std::result::Result<TabId, String> {
         let msys = backend == WindowsPty::Msys2;
-        let helper = if msys {
-            // 只使用應用程式旁邊嘅固定檔名，唔搜尋 cwd、PATH 或由終端輸出選擇。
-            let path = std::env::current_exe()
-                .map_err(|_| "cannot locate Ptyra")?
-                .with_file_name("ptyra-msys.exe");
-            if !path.is_absolute() || !path.is_file() || path.is_symlink() {
-                return Err("MSYS2: matching ptyra-msys.exe missing beside Ptyra".into());
-            }
-            Some(path)
-        } else {
-            None
-        };
         let (program, args) = if let Some(shell) = self.profile(msys) {
             shell.command()
         } else if msys {
@@ -215,23 +203,23 @@ impl Runtime {
                 crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
             (program.into_os_string(), args)
         };
-        self.spawn_in(program.as_os_str(), &args, split, helper.as_deref())
+        self.spawn_in(program.as_os_str(), &args, split, msys)
     }
     #[cfg(test)]
     fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
-        self.spawn_in(program, args, None, None)
+        self.spawn_in(program, args, None, false)
     }
     fn spawn_in(
         &mut self,
         program: &OsStr,
         args: &[OsString],
         split: Option<crate::config::bindings::BindingAction>,
-        helper: Option<&std::path::Path>,
+        msys: bool,
     ) -> std::result::Result<TabId, String> {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
         }
-        let cwd = crate::config::shell::working_directory(self.profile(helper.is_some()))?;
+        let cwd = crate::config::shell::working_directory(self.profile(msys))?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
         let mut spawn_error = None;
@@ -248,12 +236,12 @@ impl Runtime {
                         columns: r.columns,
                     },
                 },
-                helper,
+                msys,
             )
             .map_err(|error| {
                 spawn_error = Some(error);
-                if helper.is_some() {
-                    "MSYS2: cannot start shell or incompatible ptyra-msys.exe"
+                if msys {
+                    "MSYS2: check shell, runtime and local helper cache"
                 } else {
                     "cannot start Windows Shell PTY"
                 }

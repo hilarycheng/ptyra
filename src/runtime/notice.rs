@@ -117,7 +117,7 @@ impl Notice {
             Self::MouseRejected => "Mouse report rejected: input unavailable.",
             #[cfg(windows)]
             Self::MsysUnavailable => {
-                "MSYS2 failed. Check shell, msys-2.0.dll and matching ptyra-msys.exe."
+                "MSYS2 failed. Check shell, msys-2.0.dll and local helper cache."
             }
             Self::SplitRejected => {
                 "Cannot split pane. Check window size, session limit and shell settings."
