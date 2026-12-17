@@ -1,4 +1,6 @@
 # 部分設定例子；其餘欄位沿用內置 defaults，包括 osc52_write = false。
+# Windows 預設用 ConPTY。改用 MSYS2 時取消下一行註解，放喺第一個表格之前。
+# windows_pty = "msys2"
 font_size = 16.0
 scrollback_lines = 1000
 clipboard_bytes = 1048576
@@ -14,3 +16,12 @@ background = "#101820"
 # [shell]
 # program = 'C:\msys64\usr\bin\bash.exe'
 # args = ['--login']
+
+# Windows 右鍵 New MSYS2 Tab 使用以下獨立設定。無此表時沿用 [shell]。
+# New ConPTY Tab 永遠用 [shell] 或系統預設。分割沿用原格後端。
+# 在 MSYS2 /usr/bin/gcc 環境執行 bash msys-helper/build.sh。
+# ptyra-msys.exe 要放喺 ptyra.exe 旁邊，以下程式要同 msys-2.0.dll 同目錄。
+# [msys2]
+# program = 'C:\msys64\usr\bin\fish.exe'
+# args = ['--login']
+# cwd = 'C:\Projects'

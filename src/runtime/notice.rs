@@ -30,6 +30,8 @@ pub(super) enum Notice {
     TargetChanged,
     Busy,
     ReplyRejected,
+    #[cfg(windows)]
+    MsysUnavailable,
     SplitRejected,
     InputRejected,
     MouseRejected,
@@ -113,6 +115,10 @@ impl Notice {
             Self::HyperlinkFailed => "Link could not be opened: unavailable or busy.",
             Self::FocusRejected => "Focus report rejected: input unavailable.",
             Self::MouseRejected => "Mouse report rejected: input unavailable.",
+            #[cfg(windows)]
+            Self::MsysUnavailable => {
+                "MSYS2 failed. Check shell, msys-2.0.dll and matching ptyra-msys.exe."
+            }
             Self::SplitRejected => {
                 "Cannot split pane. Check window size, session limit and shell settings."
             }

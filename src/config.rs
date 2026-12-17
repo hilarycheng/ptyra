@@ -33,8 +33,19 @@ impl FontZoom {
     }
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsPty {
+    Conpty,
+    Msys2,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    #[cfg(windows)]
+    pub windows_pty: WindowsPty,
+    #[cfg(windows)]
+    pub msys2: Option<shell::Shell>,
     pub shell: Option<shell::Shell>,
     pub bindings: bindings::Bindings,
     pub colors: palette::Palette,
@@ -67,6 +78,10 @@ fn error(field: &'static str, reason: &'static str) -> ConfigError {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            #[cfg(windows)]
+            windows_pty: WindowsPty::Conpty,
+            #[cfg(windows)]
+            msys2: None,
             shell: None,
             bindings: bindings::Bindings::default(),
             colors: palette::Palette::default(),
@@ -119,6 +134,12 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         if let Some(shell) = &self.shell {
             shell.validate()?;
+        }
+        #[cfg(windows)]
+        if let Some(profile) = &self.msys2 {
+            profile.validate()?;
+        } else if self.windows_pty == WindowsPty::Msys2 && self.shell.is_none() {
+            return Err(error("windows_pty", "msys2 needs a configured shell"));
         }
         self.bindings.validate()?;
         self.colors.validate()?;
@@ -187,6 +208,16 @@ impl Config {
         let mut config = Self::default();
         for (key, value) in table {
             match key.as_str() {
+                #[cfg(windows)]
+                "windows_pty" => {
+                    config.windows_pty = match value.as_str() {
+                        Some("msys2") => WindowsPty::Msys2,
+                        Some("conpty") => WindowsPty::Conpty,
+                        _ => return Err(error("windows_pty", "expected conpty or msys2")),
+                    }
+                }
+                #[cfg(windows)]
+                "msys2" => config.msys2 = Some(shell::Shell::from_value(&value)?),
                 "shell" => config.shell = Some(shell::Shell::from_value(&value)?),
                 "bindings" => config.bindings = bindings::Bindings::from_value(&value)?,
                 "colors" => config.colors = palette::Palette::from_value(&value)?,

@@ -591,3 +591,52 @@ fn pane_split_native_conpty_keyboard_and_geometry() {
     app.close_all();
     app.finish_shutdown().unwrap();
 }
+
+#[test]
+#[ignore = "需要 ptyra-msys.exe 放喺測試程式旁邊及本機 Fish"]
+fn windows_pty_selection_native_menu_and_split() {
+    use crate::config::WindowsPty::*;
+    use crate::runtime::pointer_tests::send;
+    let _keyboard = KeyboardState::save();
+    let dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("測試 目錄");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = Runtime::new(Config {
+        msys2: Some(crate::config::shell::Shell {
+            program: std::env::var("PTYRA_TEST_FISH").unwrap(),
+            args: vec![
+                "--no-config".into(),
+                "-c".into(),
+                "pwd; read -l wait".into(),
+            ],
+            cwd: Some(dir.to_str().unwrap().to_owned()),
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let first = app.new_tab().unwrap();
+    send(&mut app, WM_SETFOCUS, 0, 0, 0);
+    app.draw().unwrap();
+    let y = app.layout().height as i32 + 4;
+    let h = app.raster.ui_cell().1 as i32;
+    send(&mut app, WM_RBUTTONDOWN, 2, 4, y);
+    send(&mut app, WM_RBUTTONUP, 0, 4, y);
+    assert!(app.menu.is_some());
+    send(&mut app, WM_LBUTTONDOWN, 1, 8, y + 5 * h + 1);
+    assert_eq!(app.active_backend(), Msys2, "{:?}", app.notice);
+    let fish = app.tabs.active().unwrap();
+    until(&mut app, |app| text(app, fish).contains("測試 目錄"));
+    press(&mut app, VK_H, 5);
+    assert_ne!(app.tabs.active(), Some(fish));
+    assert_eq!(app.active_backend(), Msys2);
+    press(&mut app, VK_T, 3);
+    assert_eq!(app.active_backend(), Conpty);
+    assert_eq!(app.tabs.tab_ids().count(), 3);
+    assert!(!app.tabs.get(first).unwrap().pty().unwrap().is_msys());
+    app.close_all();
+    app.finish_shutdown().unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

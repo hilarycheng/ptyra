@@ -100,8 +100,8 @@ impl Runtime {
             {
                 self.notice = Some(Notice::MouseRejected);
             }
-            if menu.pointer(&routed) {
-                self.menu = None;
+            if let Some(action) = menu.pointer(&routed) {
+                self.menu_action(action);
             }
             self.dirty = true;
             return;

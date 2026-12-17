@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（262 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 346 atomic TASKS（263 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1800,10 +1800,11 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **驗證:** 注入兩種假 session，交錯背景輸出、貼上、IME、切換、關閉及過期通知。另以 Fish 同 PowerShell 同時運行驗證互不影響。
   - **2026-12-17** `src/pty/{msys,windows_native,windows_pipe}.rs`、`src/runtime/{windows,shared_tests,windows_tests}.rs`、`helper.c`。沿用既有 overlapped I/O、wait set、TabId 及配額，控制緩衝 8 bytes。解決同步控制管道握手競態同 EOF 早於退出事件。假 session 路由通過，隱藏視窗 PowerShell + Fish 同時執行、背景輸入回覆、resize、關閉及退出碼 37 連續三次通過。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
-- [ ] **TASK-341 — 明確選擇新 Tab 嘅 PTY 後端**
+- [x] **TASK-341 — 明確選擇新 Tab 嘅 PTY 後端**
   - **Platform:** Windows Only | **Dependencies:** `TASK-340` | **Unit Test:** `windows_pty_selection_is_explicit_and_session_local`
   - **Done:** 建立 session 時可指定後端同 Shell，未指定後端沿用 ConPTY。提供明確途徑喺同一視窗開兩種 Tab，唔靠副檔名猜測，唔切換運行中嘅 session。只從可信完整路徑啟動 Helper，缺檔、版本不符或啟動失敗要提示，唔靜默轉用另一後端。
   - **驗證:** 舊設定、無 MSYS2、含空格及繁中路徑、錯誤版本同混合 Tab。唔修改全域環境或使用者現有設定。
+  - **2026-12-17** `src/config.rs`、`assets/config.example.toml`、`src/runtime/windows*.rs`、`notice.rs`、`src/pty/msys.rs`。Windows 右鍵可開兩種 Tab，預設 ConPTY，`windows_pty` 選預設，`[msys2]` 可獨立指定程式參數及 cwd。分割跟隨目前後端，固定載入主程式旁邊嘅 `ptyra-msys.exe`，協議 PTY1。缺檔、無設定、版本不符、繁中空格路徑、隱藏視窗選單及分割測試通過。Windows 及 Linux（WSL）回歸、Release 版 Windows 主程式同 Helper 建置通過。額外啟用 Fish 嘅既有 ConPTY 三格測試曾兩次超時，單項、library 同最終完整組合重跑通過，未確定超時原因。未驗互動桌面或資源比較。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 - [ ] **TASK-342 — 建立 MSYS2 ANSI／VT 自動比較工具**
   - **Platform:** Windows Only | **Dependencies:** `TASK-340` | **Unit Test:** `msys_vt_probe_separates_transport_from_rendering`

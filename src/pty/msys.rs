@@ -218,6 +218,23 @@ pub(super) fn connect(
 mod tests {
     use super::*;
     #[test]
+    fn windows_pty_selection_rejects_wrong_protocol() {
+        use std::io::Write;
+        let (host, peer) = pipe::control_pair().unwrap();
+        let mut session = Session {
+            job: None,
+            pipe: pipe::Buffer::new(host).unwrap(),
+            seq: 0,
+        };
+        let mut file = std::fs::File::from(peer);
+        file.write_all(b"PTY0").unwrap();
+        assert_eq!(
+            session.expect(*b"PTY1", 1000).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
     fn msys_shutdown_job_closes_on_last_parent_handle() {
         let (cmd, _) = default_shell().unwrap();
         let mut plan = prepare(

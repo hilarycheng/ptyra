@@ -50,6 +50,7 @@ mod windows_paste;
 mod raster {
     pub(super) use crate::renderer::raster::Raster;
 }
+use crate::config::WindowsPty;
 use crate::{
     TabId, WindowId,
     clock::{Deadline, MonotonicClock},
@@ -85,6 +86,8 @@ struct Runtime {
     pane_resize: bool,
     candidate: Option<crate::damage::Rect>,
     reports: focus_reports::FocusReports,
+    windows_pty: WindowsPty,
+    msys2: Option<crate::config::shell::Shell>,
     shell: Option<crate::config::shell::Shell>,
     window: Window,
     tabs: TabRegistry<PtySession>,
@@ -126,6 +129,8 @@ impl Runtime {
             reports: Default::default(),
             keyboard: crate::input::windows::Keyboard::new(config.bindings),
             ime: Default::default(),
+            windows_pty: config.windows_pty,
+            msys2: config.msys2,
             shell: config.shell,
             window,
             tabs,
@@ -151,20 +156,66 @@ impl Runtime {
         })
     }
     fn new_tab(&mut self) -> std::result::Result<TabId, String> {
-        self.new_session(None)
+        self.new_session(self.windows_pty, None)
+    }
+    fn open_backend(&mut self, backend: WindowsPty) {
+        self.menu = None;
+        self.notice = self
+            .new_session(backend, None)
+            .err()
+            .map(|_| match backend {
+                WindowsPty::Msys2 => notice::Notice::MsysUnavailable,
+                WindowsPty::Conpty => notice::Notice::InputRejected,
+            });
+        self.dirty = true;
+    }
+    fn active_backend(&self) -> WindowsPty {
+        if self
+            .tabs
+            .active()
+            .and_then(|id| self.tabs.get(id)?.pty())
+            .is_some_and(PtySession::is_msys)
+        {
+            WindowsPty::Msys2
+        } else {
+            WindowsPty::Conpty
+        }
+    }
+    fn profile(&self, msys: bool) -> Option<&crate::config::shell::Shell> {
+        if msys {
+            self.msys2.as_ref().or(self.shell.as_ref())
+        } else {
+            self.shell.as_ref()
+        }
     }
     fn new_session(
         &mut self,
+        backend: WindowsPty,
         split: Option<crate::config::bindings::BindingAction>,
     ) -> std::result::Result<TabId, String> {
-        let (program, args) = if let Some(shell) = &self.shell {
+        let msys = backend == WindowsPty::Msys2;
+        let helper = if msys {
+            // 只使用應用程式旁邊嘅固定檔名，唔搜尋 cwd、PATH 或由終端輸出選擇。
+            let path = std::env::current_exe()
+                .map_err(|_| "cannot locate Ptyra")?
+                .with_file_name("ptyra-msys.exe");
+            if !path.is_absolute() || !path.is_file() || path.is_symlink() {
+                return Err("MSYS2: matching ptyra-msys.exe missing beside Ptyra".into());
+            }
+            Some(path)
+        } else {
+            None
+        };
+        let (program, args) = if let Some(shell) = self.profile(msys) {
             shell.command()
+        } else if msys {
+            return Err("MSYS2: configure [msys2] or [shell] first".into());
         } else {
             let (program, args) =
                 crate::pty::default_shell().map_err(|_| "Windows default Shell unavailable")?;
             (program.into_os_string(), args)
         };
-        self.spawn_in(program.as_os_str(), &args, split, None)
+        self.spawn_in(program.as_os_str(), &args, split, helper.as_deref())
     }
     #[cfg(test)]
     fn spawn(&mut self, program: &OsStr, args: &[OsString]) -> std::result::Result<TabId, String> {
@@ -180,7 +231,7 @@ impl Runtime {
         if self.tabs.ids().count() + self.closing.len() >= crate::tabs::MAX_TABS {
             return Err("Tab session limit reached".into());
         }
-        let cwd = crate::config::shell::working_directory(self.shell.as_ref())?;
+        let cwd = crate::config::shell::working_directory(self.profile(helper.is_some()))?;
         let environment: Vec<_> = std::env::vars_os().collect();
         let layout = self.layout();
         let mut spawn_error = None;
@@ -201,7 +252,11 @@ impl Runtime {
             )
             .map_err(|error| {
                 spawn_error = Some(error);
-                "cannot start Windows Shell PTY"
+                if helper.is_some() {
+                    "MSYS2: cannot start shell or incompatible ptyra-msys.exe"
+                } else {
+                    "cannot start Windows Shell PTY"
+                }
             })
         };
         let id = if let Some(action) = split {

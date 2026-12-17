@@ -56,8 +56,8 @@ impl Runtime {
             && let Some(menu) = self.menu.as_mut()
             && let Some(key) = event.key()
         {
-            if menu.key(key) {
-                self.menu = None;
+            if let Some(action) = menu.key(key) {
+                self.menu_action(action);
             }
             self.dirty = true;
         }
@@ -90,10 +90,7 @@ impl Runtime {
         self.window.native_window().discard_dead_key();
         match action {
             BindingAction::NewTab => {
-                if let Err(error) = self.new_tab() {
-                    eprintln!("Ptyra: {error}");
-                    self.notice = Some(Notice::InputRejected);
-                }
+                self.open_backend(self.windows_pty);
             }
             BindingAction::ClosePane => {
                 self.cancel_pointer();
@@ -118,8 +115,13 @@ impl Runtime {
                 }
             }
             BindingAction::SplitHorizontal | BindingAction::SplitVertical => {
-                if self.new_session(Some(action)).is_err() {
-                    self.notice = Some(Notice::SplitRejected);
+                let backend = self.active_backend();
+                if self.new_session(backend, Some(action)).is_err() {
+                    self.notice = Some(if backend == crate::config::WindowsPty::Msys2 {
+                        Notice::MsysUnavailable
+                    } else {
+                        Notice::SplitRejected
+                    });
                     self.dirty = true;
                 } else {
                     self.notice = None;

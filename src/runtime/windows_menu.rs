@@ -6,6 +6,28 @@ use super::{
 };
 use crate::{TabId, input::Point, keymap::KeyState, terminal::Terminal};
 
+use crate::config::WindowsPty;
+const LABELS: [&str; 6] = [
+    "Settings (unavailable)",
+    "SSH Session (unavailable)",
+    "Help (unavailable)",
+    "About (unavailable)",
+    "New ConPTY Tab",
+    "New MSYS2 Tab",
+];
+
+pub(super) enum Action {
+    Dismiss,
+    Open(WindowsPty),
+}
+impl super::Runtime {
+    pub(super) fn menu_action(&mut self, action: Action) {
+        match action {
+            Action::Dismiss => self.menu = None,
+            Action::Open(backend) => self.open_backend(backend),
+        }
+    }
+}
 pub(super) struct Menu {
     origin: (u32, u32),
     size: (u32, u32),
@@ -15,7 +37,7 @@ pub(super) struct Menu {
 impl Menu {
     pub(super) fn new(anchor: Point, size: (u32, u32), cell: (u32, u32)) -> Option<Self> {
         let width = (size.0 / cell.0).min(29) * cell.0;
-        let height = 4 * cell.1;
+        let height = LABELS.len() as u32 * cell.1;
         if width < cell.0 * 2 || height > size.1 {
             return None;
         }
@@ -29,26 +51,42 @@ impl Menu {
             selected: 0,
         })
     }
-    pub(super) fn pointer(&mut self, event: &Routed) -> bool {
+    fn select(&self) -> Option<Action> {
+        match self.selected {
+            4 => Some(Action::Open(WindowsPty::Conpty)),
+            5 => Some(Action::Open(WindowsPty::Msys2)),
+            _ => None,
+        }
+    }
+    pub(super) fn pointer(&mut self, event: &Routed) -> Option<Action> {
         let x = event.position.x() - f64::from(self.origin.0);
         let y = event.position.y() - f64::from(self.origin.1);
         let inside = x >= 0. && y >= 0. && x < f64::from(self.size.0) && y < f64::from(self.size.1);
         if inside {
             self.selected = y as usize / self.cell.1 as usize;
         }
-        !inside && matches!(event.kind, Kind::Button { pressed: true, .. })
+        match event.kind {
+            Kind::Button { pressed: true, .. } if !inside => Some(Action::Dismiss),
+            Kind::Button {
+                pressed: true,
+                button: 272,
+                ..
+            } => self.select(),
+            _ => None,
+        }
     }
-    pub(super) fn key(&mut self, key: &crate::input::windows::Key) -> bool {
+    pub(super) fn key(&mut self, key: &crate::input::windows::Key) -> Option<Action> {
         if key.state == KeyState::Released {
-            return false;
+            return None;
         }
         match key.symbol {
-            0xff1b => return true,
-            0xff52 => self.selected = (self.selected + 3) % 4,
-            0xff54 => self.selected = (self.selected + 1) % 4,
-            _ => {} // Enter on an unavailable entry deliberately has no action.
+            0xff1b => return Some(Action::Dismiss),
+            0xff52 => self.selected = (self.selected + LABELS.len() - 1) % LABELS.len(),
+            0xff54 => self.selected = (self.selected + 1) % LABELS.len(),
+            0xff0d | 0xff8d if key.state == KeyState::Pressed => return self.select(),
+            _ => {}
         }
-        false
+        None
     }
     pub(super) fn draw(
         &self,
@@ -56,19 +94,16 @@ impl Menu {
         draw: &mut crate::renderer::opengl::Renderer,
     ) -> Result<()> {
         let columns = (self.size.0 / self.cell.0) as u16;
-        let mut surface = Terminal::with_scrollback(TabId(0), 4, columns, 0)
+        let mut surface = Terminal::with_scrollback(TabId(0), LABELS.len() as u16, columns, 0)
             .map_err(|_| "menu allocation failed")?;
         let mut text = String::from("\x1b[?25l");
-        for (index, name) in ["Settings", "SSH Session", "Help", "About"]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, name) in LABELS.into_iter().enumerate() {
             let color = if index == self.selected {
                 "\x1b[90;44m"
             } else {
                 "\x1b[90;40m"
             };
-            let label: String = format!(" {name} (unavailable)")
+            let label: String = format!(" {name}")
                 .chars()
                 .take(usize::from(columns))
                 .collect();

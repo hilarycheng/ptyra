@@ -428,3 +428,34 @@ fn windows_mixed_pty_tabs_route_io_by_owner_native() {
     app.close_all();
     app.finish_shutdown().unwrap();
 }
+
+#[test]
+fn windows_pty_selection_is_explicit_and_session_local() {
+    use crate::config::WindowsPty::*;
+    let old = Config::from_toml(Some(
+        r"[shell]
+program='C:\msys64\usr\bin\fish.exe'",
+    ))
+    .unwrap();
+    assert_eq!(old.windows_pty, Conpty);
+    let new = Config::from_toml(Some(
+        r"windows_pty='msys2'
+[msys2]
+program='C:\使用者 工具\bin\fish.exe'
+args=['--login']
+cwd='C:\工作 目錄'",
+    ))
+    .unwrap();
+    assert_eq!(new.windows_pty, Msys2);
+    assert_eq!(new.msys2.unwrap().cwd.as_deref(), Some(r"C:\工作 目錄"));
+    assert!(Config::from_toml(Some("windows_pty='auto'")).is_err());
+    assert!(Config::from_toml(Some("windows_pty='msys2'")).is_err());
+    let mut app = Runtime::new(Config::default()).unwrap();
+    let first = app.new_tab().unwrap();
+    app.open_backend(Msys2);
+    assert_eq!(app.tabs.active(), Some(first));
+    assert_eq!(app.notice, Some(notice::Notice::MsysUnavailable));
+    assert!(!app.tabs.get(first).unwrap().pty().unwrap().is_msys());
+    app.close_all();
+    app.finish_shutdown().unwrap();
+}
