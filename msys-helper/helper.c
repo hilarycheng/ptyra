@@ -4,6 +4,8 @@
 #include <pty.h>
 #include <pthread.h>
 #include <io.h>
+#include <sys/ioctl.h>
+#include <windows.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,24 +95,58 @@ static void *pump_input(void *arg) {
     return NULL;
 }
 
-static int bridge(int master) {
+// 私有雙向控制管道，固定 little endian，唔解析 PTY 內容。
+struct resize_msg { unsigned seq; unsigned short rows, cols; };
+_Static_assert(sizeof(struct resize_msg)==8, "resize protocol");
+static int resize_pty(int fd, unsigned *last, struct resize_msg msg) {
+    if (msg.seq <= *last || !msg.rows || !msg.cols || msg.rows>32767 || msg.cols>32767)
+        return -1;
+    struct winsize ws;
+    if (ioctl(fd,TIOCGWINSZ,&ws)) return -1;
+    if (ws.ws_row != msg.rows || ws.ws_col != msg.cols) {
+        ws.ws_row=msg.rows;
+        ws.ws_col=msg.cols;
+        if (ioctl(fd,TIOCSWINSZ,&ws)) return -1;
+    }
+    *last=msg.seq;
+    return 0;
+}
+
+static void *control(void *arg) {
+    // 同步 Win32 I/O 只借用本程序啟動時獲派嘅 stderr handle。
+    HANDLE h=GetStdHandle(STD_ERROR_HANDLE);
+    unsigned last=0;
+    for (;;) {
+        struct resize_msg msg;
+        DWORD n;
+        for (size_t used=0; used<sizeof(msg); used+=n)
+            if (!ReadFile(h,(char *)&msg+used,sizeof(msg)-used,&n,NULL) || !n)
+                return NULL;
+        unsigned ack=resize_pty((int)(intptr_t)arg,&last,msg) ? 0 : last;
+        if (!WriteFile(h,&ack,sizeof(ack),&n,NULL) || n!=sizeof(ack)) return NULL;
+    }
+}
+
+static int bridge(int master, int duplex) {
     signal(SIGPIPE, SIG_IGN);
     for (int fd=0; fd<=2; ++fd) if (setmode(fd,O_BINARY)<0) return -1;
     pthread_t input;
     if (pthread_create(&input,NULL,pump_input,(void *)(intptr_t)master)) return -1;
+    pthread_t resize;
+    if (duplex && pthread_create(&resize,NULL,control,(void *)(intptr_t)master)) return -1;
     if (write(2,"PTY1",4) != 4) return -1;
     return forward(master,1);
 }
 
 int main(int argc, char **argv) {
-    if (argc < 6 || argc > 262 || strcmp(argv[1], "ptyra-1")) return 125;
+    if (argc < 6 || argc > 262 || (strcmp(argv[1], "ptyra-1") && strcmp(argv[1],"ptyra-1-control"))) return 125;
     struct winsize ws = {.ws_row=dimension(argv[2]), .ws_col=dimension(argv[3])};
     if (!ws.ws_row || !ws.ws_col) return 125;
     for (int i=4; i<argc; i++) if (decode(argv[i])) return 125;
     int master = -1;
     pid_t child = launch(&master, &ws, argv[4], argv+5);
     if (child < 0) return 126;
-    int failed = bridge(master);
+    int failed = bridge(master, !strcmp(argv[1],"ptyra-1-control"));
     if (failed) kill(child,SIGKILL);
     int result = reap(child);
     if (failed) result = 125;

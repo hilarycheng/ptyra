@@ -14,7 +14,7 @@
 - 新增 TASK 一律以 `[ ]` 起始，表示尚未實作、未通過測試。
 - 2026-12-03 起新增或未完成嘅 TASK 標示 **Platform**：`雙平台共用`、`Linux Only` 或 `Windows Only`；共用 TASK 另列 Windows 影響，未有 Windows 證據唔當作 Windows 已完成。
 
-**Total:** 346 atomic TASKS（259 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
+**Total:** 346 atomic TASKS（260 已勾選）。整體 Integration / Acceptance gates 仍按下方 Matrix 獨立驗收。
 
 ## A. Foundation / 測試基礎
 
@@ -1784,9 +1784,10 @@ TASK-130–140 其後獲使用者明確 APPROVE 實作、更新 checkbox 同逐�
   - **驗證:** 固定分段輸入覆蓋 UTF-8、ESC、NUL、控制訊息相似內容及慢速接收。核對轉送前後位元組順序，另列 PTY 行規則造成嘅變化。
   - **2026-12-17** `helper.c`、`bridge_test.py`。MSYS2 master 即使 O_NONBLOCK 亦可能停喺寫入，改用阻塞讀寫分流，雙向各 16 KiB 緩衝，無空閒輪詢。原始 TTY 2192 bytes 分段輸入及額外 256 KiB 輸出逐 byte 通過，行規則由 PTY 決定。大批輸入 280576 bytes 未能於 20 秒內完成，本機互動測試約 1 KiB/s，唔建議大批貼上。父程序限制繼承由 TASK-340 接入。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
-- [ ] **TASK-338 — 同步 MSYS2 終端尺寸**
+- [x] **TASK-338 — 同步 MSYS2 終端尺寸**
   - **Platform:** Windows Only | **Dependencies:** `TASK-337`, `TASK-231` | **Unit Test:** `msys_resize_updates_only_the_owned_pty`
   - **Done:** 將有效行列同步到指定 PTY，前景程式可取得新尺寸及收到尺寸變更通知。模擬連續 resize、重複值、零尺寸、失敗及過期請求，唔誤改其他 session；另以真 PTY 查回尺寸。
+  - **2026-12-17** `helper.c`、`spawn_test.c`。指定 C 測試驗證兩個真 PTY 隔離、前景 SIGWINCH、30×100 讀回、連續調整、重複值、零值、無效 FD 同過期序號。使用每 session 私有控制管道，固定 8 bytes 要求及 4 bytes 回覆。 Windows workspace（跳過 Clipboard）、fmt、Clippy 通過。
 
 - [ ] **TASK-339 — 回收 Helper、Shell 同未完成 I/O**
   - **Platform:** Windows Only | **Dependencies:** `TASK-337`, `TASK-232` | **Unit Test:** `msys_shutdown_reaps_owned_processes_once`
